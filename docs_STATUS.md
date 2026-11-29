@@ -103,3 +103,9 @@ V14: unified the user-facing concept of queue/booking into one turn workflow con
 - الشاشة وPDF يستخدمان snapshot واحدة. PDF رسمي واحد يضم جدول المستفيدين ثم جدول الشركاء. أضيف دعم الأقسام ذات الجداول الإضافية في القالب الرسمي، دون تغيير التقارير الأخرى.
 - أضيف اختبار حسابي في `test/global_financial_report_math_test.dart` وتوثيق تفصيلي في `docs/GLOBAL_FINANCIAL_REPORT_2026-11-28.md`.
 - **التحقق:** GitHub Actions (Flutter Analyze وBuild Flutter APK) انطلقت على الفرع؛ النتائج ما زالت قيد الانتظار عند كتابة هذا التوثيق. لم يُشغّل Flutter محليًا.
+
+
+## خطة النسخ الاحتياطي السحابي التلقائي
+
+- الخطة المعمارية والتقسيم المرحلي والتشفير وGoogle Drive للمستخدم والنسخة المركزية والاستعادة على جهاز جديد وإصلاح النسخة التالفة: [`docs/AUTOMATIC_CLOUD_BACKUP_RESTORE_PLAN.md`](docs/AUTOMATIC_CLOUD_BACKUP_RESTORE_PLAN.md).
+- الحالة: توثيق/تخطيط فقط؛ التنفيذ غير موجود بعد ويجب البدء بمرحلة تدقيق (Phase 0) على الفرع المستهدف.
