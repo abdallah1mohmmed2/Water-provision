@@ -116,3 +116,10 @@ V14: unified the user-facing concept of queue/booking into one turn workflow con
 - تم إصلاح طابور إعلان وقت البداية والنهاية في Android: FIFO وعدم قطع الإعلان السابق عند اختيار وقت جديد، وإعادة إعلان الوقت كاملًا بعد تنبيهات ERP التي تقاطعه.
 - اختبار Flutter جديد يثبت أن البداية والنهاية تصلان إلى قناة الصوت؛ آخر SHA للكود `91b0d91135d219c9fc5026839f085db85c38eb94`؛ يتضمن fallback عربي TTS وحماية generation-token للـ callbacks المتأخرة. استعلامات CI المتاحة لا تعرض statuses أو workflow runs لهذا الفرع/commit؛ لذلك CI والبناء والاستماع على جهاز حقيقي **غير متحقق**.
 - التفاصيل في `docs/irrigation-time-voice.md` وسجل العمل الإلزامي.
+
+
+## إصلاح صوت وقت السقاية — 2026-11-29 (متابعة)
+- إصلاح generation-token/identity guard لجميع callbacks غير المتزامنة في Android MediaPlayer ومؤقت قص الصمت لمنع callback قديمة من التداخل مع إعلان أحدث.
+- Cache marker للمقاطع البديلة إلى v2 لإعادة استخراج الأصول بعد التحديث.
+- الكود SHA: `d7831a9aa514d04d9d6b525cd5be289de291a661`. توثيق مفصل في `docs/audio-system.md` و`docs/irrigation-time-voice.md` وسجل العمل.
+- CI وAPK والاستماع على الهاتف: غير متحقق حتى تظهر أدلة فعلية.
