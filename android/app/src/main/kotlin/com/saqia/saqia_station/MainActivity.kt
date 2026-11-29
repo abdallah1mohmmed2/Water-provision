@@ -522,13 +522,16 @@ class MainActivity : FlutterFragmentActivity() {
         val utteranceId = "saqia-time-" + (++timeVoiceSequence)
         engine.setOnUtteranceProgressListener(
             object : android.speech.tts.UtteranceProgressListener() {
-                private fun complete() {
-                    irrigationAudioHandler.post { finishIrrigationTimeAnnouncement() }
+                private fun complete(callbackId: String?) {
+                    if (callbackId != utteranceId) return
+                    irrigationAudioHandler.post {
+                        if (activeIrrigationAnnouncement?.text == text) finishIrrigationTimeAnnouncement()
+                    }
                 }
                 override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) = complete()
-                override fun onError(utteranceId: String?) = complete()
-                override fun onError(utteranceId: String?, errorCode: Int) = complete()
+                override fun onDone(utteranceId: String?) = complete(utteranceId)
+                override fun onError(utteranceId: String?) = complete(utteranceId)
+                override fun onError(utteranceId: String?, errorCode: Int) = complete(utteranceId)
             }
         )
         val status = engine.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, utteranceId)
@@ -538,10 +541,10 @@ class MainActivity : FlutterFragmentActivity() {
     override fun onDestroy() {
         pendingTimeVoiceResult?.success(false)
         pendingTimeVoiceResult = null
-        stopIrrigationAudio()
-        stopErpAlertAudio()
         irrigationTimeAnnouncements.clear()
         activeIrrigationAnnouncement = null
+        stopIrrigationAudio()
+        stopErpAlertAudio()
         erpAlertAudioTts?.shutdown()
         erpAlertAudioTts = null
         irrigationTimeTts?.stop()
