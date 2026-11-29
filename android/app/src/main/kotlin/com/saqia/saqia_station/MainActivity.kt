@@ -587,7 +587,7 @@ class MainActivity : FlutterFragmentActivity() {
             val language = tts.setLanguage(java.util.Locale("ar"))
             if (language == android.speech.tts.TextToSpeech.LANG_MISSING_DATA ||
                 language == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
-                finishIrrigationTimeAnnouncement()
+                finishIrrigationTimeAnnouncement(success = false)
                 return@TextToSpeech
             }
             speakIrrigationText(tts, text)
@@ -601,7 +601,7 @@ class MainActivity : FlutterFragmentActivity() {
         engine.setOnUtteranceProgressListener(
             object : android.speech.tts.UtteranceProgressListener() {
                 private fun complete(callbackId: String?, success: Boolean) {
-                    if (token != irrigationTimeTtsToken || (callbackId != null && callbackId != utteranceId)) return
+                    if (token != irrigationTimeTtsToken || callbackId != utteranceId) return
                     irrigationAudioHandler.post {
                         if (token == irrigationTimeTtsToken && activeIrrigationAnnouncement?.text == text) {
                             finishIrrigationTimeAnnouncement(success)
