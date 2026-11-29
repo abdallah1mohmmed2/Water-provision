@@ -36,6 +36,8 @@ class MainActivity : FlutterFragmentActivity() {
     private var erpAlertAudioTtsPending: (() -> Unit)? = null
     private var erpAlertAudioToken = 0
     private var erpAlertAudioTtsSpeaking = false
+    private var pendingIrrigationClips: List<String>? = null
+    private var pendingIrrigationText: String? = null
 
 
     // Measured audible-end positions (ms) in the original MP3s, after their long trailing silence.
@@ -119,20 +121,29 @@ class MainActivity : FlutterFragmentActivity() {
         irrigationAudioPlayer = null
     }
 
-    private fun playIrrigationClips(clips: List<String>, result: MethodChannel.Result) {
+    private fun playIrrigationClips(clips: List<String>, result: MethodChannel.Result?) {
         val safeClip = Regex("^(from|to|and|am|pm|h_(1[0-2]|[1-9])|n_([1-9]|[1-5][0-9]))$")
         if (clips.isEmpty() || clips.any { !safeClip.matches(it) }) {
-            result.success(false)
+            result?.success(false)
             return
         }
+        if (erpAlertAudioPlayer != null || erpAlertAudioQueue.isNotEmpty() || erpAlertAudioTtsSpeaking) {
+            pendingIrrigationClips = clips
+            pendingIrrigationText = null
+            result?.success(true)
+            return
+        }
+        pendingIrrigationClips = null
+        pendingIrrigationText = null
         try {
             val cache = cachedIrrigationAudio()
             stopIrrigationAudio()
+            irrigationTimeTts?.stop()
             irrigationAudioQueue.addAll(clips.map { File(cache, "$it.mp3") })
             playNextIrrigationClip(result)
         } catch (_: Exception) {
             stopIrrigationAudio()
-            result.success(false)
+            result?.success(false)
         }
     }
 
@@ -262,6 +273,8 @@ class MainActivity : FlutterFragmentActivity() {
         erpAlertAudioPlayer = null
         erpAlertAudioTtsPending = null
         erpAlertAudioTtsSpeaking = false
+        pendingIrrigationClips = null
+        pendingIrrigationText = null
         erpAlertAudioTts?.stop()
     }
 
@@ -292,7 +305,10 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun playNextErpAlertClip() {
-        if (erpAlertAudioQueue.isEmpty()) return
+        if (erpAlertAudioQueue.isEmpty()) {
+            startPendingIrrigationAnnouncement()
+            return
+        }
         val token = erpAlertAudioToken
         val clip = erpAlertAudioQueue.removeAt(0)
         if (clip.startsWith("tts:")) {
@@ -421,7 +437,26 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun announceIrrigationTime(text: String, result: MethodChannel.Result) {
+    private fun startPendingIrrigationAnnouncement() {
+        if (erpAlertAudioPlayer != null || erpAlertAudioQueue.isNotEmpty() || erpAlertAudioTtsSpeaking) return
+        val clips = pendingIrrigationClips
+        val text = pendingIrrigationText
+        pendingIrrigationClips = null
+        pendingIrrigationText = null
+        when {
+            clips != null -> playIrrigationClips(clips, null)
+            text != null -> announceIrrigationTime(text, null)
+        }
+    }
+
+    private fun announceIrrigationTime(text: String, result: MethodChannel.Result?) {
+        if (erpAlertAudioPlayer != null || erpAlertAudioQueue.isNotEmpty() || erpAlertAudioTtsSpeaking) {
+            pendingIrrigationText = text
+            pendingIrrigationClips = null
+            result?.success(true)
+            return
+        }
+        stopIrrigationAudio()
         val current = irrigationTimeTts
         if (current != null) {
             speakIrrigationText(current, text, result)
@@ -431,14 +466,14 @@ class MainActivity : FlutterFragmentActivity() {
         created = android.speech.tts.TextToSpeech(this) { status ->
             val engine = created
             if (engine == null || status != android.speech.tts.TextToSpeech.SUCCESS) {
-                result.success(false)
+                result?.success(false)
                 return@TextToSpeech
             }
             irrigationTimeTts = engine
             val language = engine.setLanguage(java.util.Locale("ar"))
             if (language == android.speech.tts.TextToSpeech.LANG_MISSING_DATA ||
                 language == android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED) {
-                result.success(false)
+                result?.success(false)
                 return@TextToSpeech
             }
             speakIrrigationText(engine, text, result)
@@ -449,11 +484,11 @@ class MainActivity : FlutterFragmentActivity() {
     private fun speakIrrigationText(
         engine: android.speech.tts.TextToSpeech,
         text: String,
-        result: MethodChannel.Result,
+        result: MethodChannel.Result?,
     ) {
         val utteranceId = "saqia-time-${++timeVoiceSequence}"
         val status = engine.speak(text, android.speech.tts.TextToSpeech.QUEUE_ADD, null, utteranceId)
-        result.success(status != android.speech.tts.TextToSpeech.ERROR)
+        result?.success(status != android.speech.tts.TextToSpeech.ERROR)
     }
 
     override fun onDestroy() {
@@ -644,7 +679,10 @@ class MainActivity : FlutterFragmentActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saqia/irrigation_time_voice")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "playTimeClips" -> {\n                        stopErpAlertAudio()\n                        irrigationTimeTts?.stop()\n                        playIrrigationClips(call.argument<List<String>>("clips") ?: emptyList(), result)\n                    }
+                    "playTimeClips" -> {
+                        irrigationTimeTts?.stop()
+                        playIrrigationClips(call.argument<List<String>>("clips") ?: emptyList(), result)
+                    }
                     "announceTime" -> {
                         val text = call.argument<String>("text")?.trim()
                         if (text.isNullOrEmpty()) result.error("EMPTY_TIME_TEXT", "لا يوجد وقت للنطق", null)
