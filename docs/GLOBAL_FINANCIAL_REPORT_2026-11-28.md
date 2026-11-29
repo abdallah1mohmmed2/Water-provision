@@ -86,7 +86,7 @@
 
 ## نتيجة التحقق التنفيذي الأخيرة — 2026-11-29
 
-- GitHub Analyze على commit `eba26b26b834904?` — **Success** (Run 46260465634).
+- GitHub Analyze على commit `eba26b26b8342cb50a3dcbcf1e2f212bafd22349` — **Success** (Run 46260465634).
 - اختبارات المحاسبة والتكامل على SQLite — **Success** في Analyze run.
 - اختبارات الحسابات والأرصدة — **Success**.
 - اختبارات Flutter الكاملة في Build workflow — **Success**.
