@@ -6633,6 +6633,10 @@ int? parseClock(String raw) {
       nextStartFromPreviousEnd = effectiveEnd;
       if (mounted) setState(() => saved = true);
       unawaited(ErpAlertAudioService.announceDuration(minutes, enabled: AppPrefs.current.sound));
+      final irrigationReceipt = partyType == 'beneficiary' ? (int.tryParse(paid.text) ?? 0) : 0;
+      if (irrigationReceipt > 0) {
+        unawaited(ErpAlertAudioService.announceReceipt(irrigationReceipt, enabled: AppPrefs.current.sound));
+      }
       msg('تم حفظ السقاية والقيد المحاسبي بنجاح');
       await _refreshAfterSave();
       if (partyType == 'beneficiary') {
