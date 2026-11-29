@@ -15,7 +15,7 @@ import 'package:saqia_station/domain/accounting/calculations.dart';
 import 'package:saqia_station/domain/accounting/reconciliation_service.dart';
 import 'package:saqia_station/services/admin_service.dart';
 import 'package:saqia_station/services/backup_service.dart';
-import 'package:saqia_station/services/report_service.dart';
+import 'package:saqia_station/services/report_service.dart';\nimport 'package:saqia_station/features/global_financial_report.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -133,7 +133,46 @@ void main() {
     );
   }
 
-  test('دفع راتب لعامل ينقص الصندوق ويقيّد مدين المستحقات / دائن الصندوق', () async {
+
+  test('التقرير المالي العام يضم يوم النهاية ويظل للقراءة فقط ويحد قبض الدين السابق لكل مستفيد', () async {
+    final stationId = await svc.currentStationId();
+    final priorDay = DateTime(2043, 6, 10);
+    final reportDay = DateTime(2043, 6, 12);
+    final beneficiaryId = await db.insert('beneficiaries', {
+      'station_id': stationId, 'name': 'اختبار تقرير مالي عام',
+      'opening_balance': 1000, 'carried_balance': 0, 'status': 'active',
+      'created_at': priorDay.toIso8601String(), 'updated_at': priorDay.toIso8601String(),
+    });
+    Future<int> irrigation(DateTime date, int amount) => db.insert('irrigations', {
+      'station_id': stationId, 'pump_id': 1, 'beneficiary_id': beneficiaryId,
+      'party_type': 'beneficiary', 'date': date.toIso8601String(),
+      'start_datetime': date.toIso8601String(), 'end_datetime': date.add(const Duration(hours: 1)).toIso8601String(),
+      'minutes': 60, 'system_type': 'solar', 'chargeable_minutes': 60,
+      'total_amount': amount, 'paid_amount': 0, 'status': 'posted',
+      'created_at': date.toIso8601String(), 'updated_at': date.toIso8601String(),
+    });
+    await irrigation(priorDay, 5000);
+    final inPeriodIrrigationId = await irrigation(reportDay, 3000);
+    final paymentId = await svc.receivePayment(beneficiaryId: beneficiaryId, amount: 2500, paymentMethodId: 1, cashboxId: 1);
+    await db.update('payments', {'date': reportDay.toIso8601String()}, 'id=?', [paymentId]);
+    final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
+    final paymentCountBefore = (await db.query('SELECT COUNT(*) n FROM payments')).single['n'];
+    final journalCountBefore = (await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'];
+    final report = await GlobalFinancialReportService(StationRepository(db)).load(from: reportDay, to: reportDay);
+    final party = report.beneficiaries.singleWhere((r) => r['id'] == beneficiaryId);
+    expect(party['irrigation_total'], 3000); // same-day irrigation included
+    expect(party['collections'], 2500); // same-day receipt included
+    expect(party['closing_balance'], 6500); // opening + prior + period irrigation - receipt
+    expect(report.previousDebtCollected, 2500); // cap estimate by debt before period
+    expect(report.revenue, 3000);
+    expect(report.collections, 2500);
+    expect(report.receivable, 6500);
+    expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
+    expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
+    expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);
+    expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
+  });
+\n  test('دفع راتب لعامل ينقص الصندوق ويقيّد مدين المستحقات / دائن الصندوق', () async {
     final w = await db.insert('workers', {
       'name': 'عامل',
       'pay_type': 'fixed',
