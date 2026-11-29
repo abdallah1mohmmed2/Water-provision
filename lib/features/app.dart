@@ -462,9 +462,9 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
       final stationId = await repository.accounting.currentStationId();
       final oil = await DieselOilService(repository.db).load(stationId);
       if (oil.state != 'warning' && oil.state != 'due') return;
-      if (!await ErpAlertAudioService.oilReminderDue()) return;
+      if (!await ErpAlertAudioService.oilReminderDue(stationId: stationId)) return;
       if (await ErpAlertAudioService.oilChangeAlert(enabled: AppPrefs.current.sound)) {
-        await ErpAlertAudioService.markOilReminder();
+        await ErpAlertAudioService.markOilReminder(stationId: stationId);
       }
     } catch (_) {
       // Oil reminder remains optional; never block app startup or business screens.
