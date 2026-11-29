@@ -415,6 +415,7 @@ class SaqiaApp extends StatefulWidget {
 
 class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
   Timer? _oilReminderTimer;
+  bool _oilReminderCheckInProgress = false;
 
   @override
   void initState() {
@@ -454,7 +455,8 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
   }
 
   Future<void> _checkOilReminder() async {
-    if (!AppPrefs.current.sound) return;
+    if (!AppPrefs.current.sound || _oilReminderCheckInProgress) return;
+    _oilReminderCheckInProgress = true;
     try {
       final repository = StationRepository();
       final settings = await repository.settings();
@@ -469,6 +471,8 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
       }
     } catch (_) {
       // Oil reminder remains optional; never block app startup or business screens.
+    } finally {
+      _oilReminderCheckInProgress = false;
     }
   }
 
