@@ -1413,3 +1413,11 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - Flutter Analyze `45904483682`: SUCCESS. Build Flutter APK `45904483637`: SUCCESS؛ سجل البناء يثبت Flutter tests ناجحة، Android Release build ناجح، ورفع artifact.
 - Artifact `Saqia-App-Release-ZIP` رقم `15157712435`، الحجم 37,824,775 bytes، SHA-256 `48908611d149c0e4e666890978bc147f5511f2103432f4563b8e3261c77c9065`، مرتبط بنفس head SHA `d4acd0d6...`، الاحتفاظ حتى 2027-02-24.
 - القبول البرمجي/CI: نجاح. الاستماع على جهاز Android غير منفذ بعد، لذا يجب أن يراجع المستخدم طبيعية الإيقاع وعدم قص نهايات المقاطع على الهاتف قبل اعتماد جودة الصوت نهائيًا. لا بيانات مالية أو إعدادات أو قاعدة بيانات تغيرت.
+
+
+## 2026-11-29 — تخطيط النسخ السحابي التلقائي والاستعادة (وثيقة فقط)
+
+- أضيفت `docs/AUTOMATIC_CLOUD_BACKUP_RESTORE_PLAN.md` لتحديد التصميم الكامل: Google Drive المستخدم + Drive مركزي للمالك، الهوية ونوع المنظومة immutable، snapshot SQLite متسق، manifest وبصمات، تشفير envelope، جدولة/طابور offline، فحص integrity، repair للنسخة التالفة في نفس اليوم ضمن شروط الاتصال والجهاز، الاستعادة التلقائية لجهاز جديد مع fallback وrollback، retention، APIs، المراحل والاختبارات والقبول.
+- الحالة: **خطة معمارية فقط؛ لم تنفذ أي cloud backup/restore أو OAuth أو scheduler أو backend في هذا التوثيق.** لا تعلن هذه الوثيقة اكتمال أو نجاح CI.
+- نقطة بدء التنفيذ التالية: Phase 0 audit المذكورة في الوثيقة، مع فحص أحدث كود backup/identity/auth/isolation على الفرع قبل أي تغيير.
+- الفرع: `feature/app-audio-system`; لا فرع جديد ولا تعديل `main`.
