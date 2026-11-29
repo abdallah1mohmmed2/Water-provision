@@ -37,7 +37,13 @@ void main() {
       ]);
     });
 
-    test('fractional diesel stock is read through TTS fallback', () {\n      expect(ErpAlertAudioService.dieselRemainingSequence(2.5), [\n        'diesel_rem_prefix', 'tts:2.5', 'liter',\n      ]);\n    });\n\n    test('irrigation duration includes only nonzero units', () {
+    test('fractional diesel stock is read through TTS fallback', () {
+      expect(ErpAlertAudioService.dieselRemainingSequence(2.5), [
+        'diesel_rem_prefix', 'tts:2.5', 'liter',
+      ]);
+    });
+
+    test('irrigation duration includes only nonzero units', () {
       expect(ErpAlertAudioService.irrigationDurationSequence(65), [
         'total_duration_prefix', 'num_1', 'hour_unit', 'num_5', 'minute_unit',
       ]);
@@ -55,6 +61,9 @@ void main() {
       ]);
       expect(ErpAlertAudioService.moneySequence(receipt: false, amount: 45), [
         'expense_prefix', 'num_45', 'riyal',
+      ]);
+      expect(ErpAlertAudioService.moneySequence(receipt: true, amount: 0), [
+        'receipt_prefix', 'tts:0', 'riyal',
       ]);
     });
 
