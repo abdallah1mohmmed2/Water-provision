@@ -6758,6 +6758,8 @@ int? parseClock(String raw) {
       final errorText = friendlyError(e);
       if (errorText.contains('تعارض زمني') || errorText.contains('يتعارض الوقت المحدد')) {
         unawaited(ErpAlertAudioService.conflictOwner(enabled: AppPrefs.current.sound));
+      } else if (errorText.contains('وقت النهاية') || errorText.contains('منتصف الليل')) {
+        unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
       }
       msg(errorText);
     } finally {
