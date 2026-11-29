@@ -1,0 +1,72 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqia_station/services/erp_alert_audio_service.dart';
+
+void main() {
+  setUp(ErpAlertAudioService.resetForTesting);
+
+  group('ERP number clip sequences', () {
+    test('uses recorded 1..99 clips', () {
+      expect(ErpAlertAudioService.numberClips(1), ['num_1']);
+      expect(ErpAlertAudioService.numberClips(99), ['num_99']);
+    });
+
+    test('uses hundred clips and remainder', () {
+      expect(ErpAlertAudioService.numberClips(100), ['hundred_1']);
+      expect(ErpAlertAudioService.numberClips(105), ['hundred_1', 'num_5']);
+      expect(ErpAlertAudioService.numberClips(999), ['hundred_9', 'num_99']);
+    });
+
+    test('uses special thousand clips and remainder', () {
+      expect(ErpAlertAudioService.numberClips(1000), ['thousand_1']);
+      expect(ErpAlertAudioService.numberClips(2000), ['thousand_2']);
+      expect(ErpAlertAudioService.numberClips(3000), ['num_3', 'thousand_unit']);
+      expect(ErpAlertAudioService.numberClips(1234), ['thousand_1', 'hundred_2', 'num_34']);
+      expect(ErpAlertAudioService.numberClips(12000), ['num_12', 'thousand_unit']);
+      expect(ErpAlertAudioService.numberClips(100000), ['hundred_1', 'thousand_unit']);
+    });
+
+    test('large values use TTS segment', () {
+      expect(ErpAlertAudioService.numberClips(1000000), ['tts:1000000']);
+    });
+  });
+
+  group('ERP alert phrase sequences', () {
+    test('diesel remaining amount and liter unit', () {
+      expect(ErpAlertAudioService.dieselRemainingSequence(23), [
+        'diesel_rem_prefix', 'num_23', 'liter',
+      ]);
+    });
+
+    test('irrigation duration includes only nonzero units', () {
+      expect(ErpAlertAudioService.irrigationDurationSequence(65), [
+        'total_duration_prefix', 'num_1', 'hour_unit', 'num_5', 'minute_unit',
+      ]);
+      expect(ErpAlertAudioService.irrigationDurationSequence(45), [
+        'total_duration_prefix', 'num_45', 'minute_unit',
+      ]);
+      expect(ErpAlertAudioService.irrigationDurationSequence(120), [
+        'total_duration_prefix', 'num_2', 'hour_unit',
+      ]);
+    });
+
+    test('receipt and expense read the amount with correct prefix', () {
+      expect(ErpAlertAudioService.moneySequence(receipt: true, amount: 120), [
+        'receipt_prefix', 'hundred_1', 'num_20', 'riyal',
+      ]);
+      expect(ErpAlertAudioService.moneySequence(receipt: false, amount: 45), [
+        'expense_prefix', 'num_45', 'riyal',
+      ]);
+    });
+
+    test('player receives clip list and sound-disabled alerts are skipped', () async {
+      List<String>? received;
+      ErpAlertAudioService.playerForTesting = (clips) async {
+        received = clips;
+        return true;
+      };
+      expect(await ErpAlertAudioService.conflictOwner(enabled: true), isTrue);
+      expect(received, ['conflict_owner']);
+      expect(await ErpAlertAudioService.endBeforeStart(enabled: false), isFalse);
+    });
+  });
+}
