@@ -26,7 +26,7 @@ class ErpAlertAudioService {
   static List<String> numberClips(int value) {
     if (value <= 0) return const [];
     if (value > 999999) return ['tts:$value'];
-    return _under1000(value <= 999 ? value : value % 1000).takeIfNonEmpty(value);
+    return _numberSequence(value);
   }
 
   static List<String> _under1000(int value) {
@@ -37,8 +37,6 @@ class ErpAlertAudioService {
     if (remainder > 0) result.add('num_$remainder');
     return result;
   }
-
-  static List<String> _takeIfNonEmpty(List<String> value) => value;
 
   static List<String> _numberWithThousands(int value) {
     if (value <= 999) return _under1000(value);
