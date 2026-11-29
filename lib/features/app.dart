@@ -12,6 +12,7 @@ import '../domain/accounting/beneficiary_irrigation_actions.dart';
 import 'diesel_delivery_page.dart';
 import 'diesel_oil_page.dart';
 import '../domain/maintenance/diesel_oil_service.dart';
+import '../domain/maintenance/diesel_delivery_service.dart';
 import 'beneficiary_statement_card.dart';
 import '../services/party_statement_balance_display.dart';
 import '../domain/accounting/beneficiary_statement_totals.dart';
@@ -5164,7 +5165,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
       loading = true,
       saved = false,
       useSession = false;
-  double beneficiaryDiesel = 0;
+  double partyDieselBalance = 0;
   // رصيد صاحب الحساب الحالي (مستفيد: الموجب عليه، عامل/شريك: الموجب له).
   int partyBalance = 0;
   Map<String, String> settings = {};
@@ -5319,9 +5320,9 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
 
   Future<void> selectBeneficiary(int id) async {
     final h = await widget.r.irrigations(beneficiaryId: id);
-    final d = await widget.r.db.query(
-      "SELECT COALESCE(b.opening_diesel_liters, 0)+COALESCE(b.carried_diesel_liters,0)+COALESCE((SELECT SUM(liters) FROM diesel_movements WHERE beneficiary_id=? AND ((kind='delivery' OR (kind='receipt' AND party_receipt=1)) OR (kind='advance' AND irrigation_id IS NULL))),0)-COALESCE((SELECT SUM(liters) FROM diesel_movements WHERE beneficiary_id=? AND kind='consumption'),0) stock FROM beneficiaries b WHERE b.id=?",
-      args: [id, id, id],
+    final station = await widget.r.accounting.currentStationId();
+    final dieselBalance = await DieselDeliveryService(widget.r.db).balance(
+      station, 'beneficiary', id,
     );
     final bal = await widget.r.accounting.beneficiaryBalance(id);
     if (!mounted) return;
@@ -5332,16 +5333,14 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
       partnerId = null;
       partyBalance = bal['balance'] ?? 0;
       history = h;
-      beneficiaryDiesel = d.isEmpty
-          ? 0
-          : (d.first['stock'] as num?)?.toDouble() ?? 0;
+      partyDieselBalance = dieselBalance;
       _dropStaleLinks();
     });
     final dieselSelected = type == 'diesel' ||
         (type == 'equivalent_hybrid' && hybridSource == 'diesel');
-    if (dieselSelected && beneficiaryDiesel > 0) {
+    if (dieselSelected && partyDieselBalance > 0) {
       unawaited(ErpAlertAudioService.announceDieselRemaining(
-        beneficiaryDiesel,
+        partyDieselBalance,
         enabled: AppPrefs.current.sound,
       ));
     }
@@ -5377,6 +5376,20 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
       return;
     }
     await _loadPartyBalance();
+    final station = await widget.r.accounting.currentStationId();
+    final dieselBalance = await DieselDeliveryService(widget.r.db).balance(
+      station, selectedType, id,
+    );
+    if (!mounted) return;
+    setState(() => partyDieselBalance = dieselBalance);
+    final dieselSelected = type == 'diesel' ||
+        (type == 'equivalent_hybrid' && hybridSource == 'diesel');
+    if (dieselSelected && dieselBalance > 0) {
+      unawaited(ErpAlertAudioService.announceDieselRemaining(
+        dieselBalance,
+        enabled: AppPrefs.current.sound,
+      ));
+    }
   }
 
   // ---- الدور/الحجز/الجلسة: تخص المستفيد المختار فقط ----
