@@ -1465,3 +1465,8 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - CI: فحص ZIP الأصلي 76، replacement overlay 5 بأسماء محددة، تطبيق overlay وإعادة فحص 76 اسمًا، ffprobe لكل الملف النهائي.
 - الملفات: `MainActivity.kt`, `.github/workflows/build-apk.yml`, `docs/audio-system.md`, `docs/irrigation-time-voice.md`.
 - لا تغيير للمحاسبة أو SQLite أو بيانات المستخدم. لم يتم اختبار تشغيل الصوت على جهاز فعلي؛ CI بعد هذا commit مطلوب قبل اعتماد البناء.
+
+
+## متابعة إصلاح TTS — 2026-11-29
+- إصلاح إضافي: LANG_MISSING_DATA/LANG_NOT_SUPPORTED كان يُنهِي الإعلان افتراضيًا بنجاح؛ أصبح false لتفعيل fallback في Flutter.
+- callbacks TTS تتطلب utteranceId مطابقًا، وترفض null/المعرفات القديمة.
