@@ -1,0 +1,149 @@
+import 'dart:io';
+import 'package:flutter/services.dart';
+import 'package:path_provider/path_provider.dart';
+
+/// Recorded ERP voice prompts, assembled from the MP3 clips supplied by the user.
+class ErpAlertAudioService {
+  ErpAlertAudioService._();
+
+  static const MethodChannel _channel = MethodChannel('saqia/erp_alert_voice');
+  static Future<bool> Function(List<String> clips)? playerForTesting;
+
+  static Future<bool> play(List<String> clips, {bool? enabled}) async {
+    if ((enabled ?? true) == false || clips.isEmpty) return false;
+    try {
+      final testPlayer = playerForTesting;
+      if (testPlayer != null) return await testPlayer(clips);
+      return (await _channel.invokeMethod<bool>('playAlertClips', {'clips': clips})) ?? false;
+    } catch (_) {
+      // Voice alerts are optional and must never block a form or accounting transaction.
+      return false;
+    }
+  }
+
+  /// MP3 number clips cover 1..99, hundreds, and thousands through 999,999.
+  /// Large values use the Android Arabic TTS fallback segment (tts:<digits>).
+  static List<String> numberClips(int value) {
+    if (value <= 0) return const [];
+    if (value > 999999) return ['tts:$value'];
+    return _under1000(value <= 999 ? value : value % 1000).takeIfNonEmpty(value);
+  }
+
+  static List<String> _under1000(int value) {
+    if (value <= 0) return const [];
+    if (value <= 99) return ['num_$value'];
+    final result = <String>['hundred_${value ~/ 100}'];
+    final remainder = value % 100;
+    if (remainder > 0) result.add('num_$remainder');
+    return result;
+  }
+
+  static List<String> _takeIfNonEmpty(List<String> value) => value;
+
+  static List<String> _numberWithThousands(int value) {
+    if (value <= 999) return _under1000(value);
+    final thousands = value ~/ 1000;
+    final remainder = value % 1000;
+    final result = <String>[];
+    if (thousands == 1) {
+      result.add('thousand_1');
+    } else if (thousands == 2) {
+      result.add('thousand_2');
+    } else {
+      result.addAll(_under1000(thousands));
+      result.add('thousand_unit');
+    }
+    if (remainder > 0) result.addAll(_under1000(remainder));
+    return result;
+  }
+
+  static List<String> _numberSequence(int value) =>
+      value <= 999 ? _under1000(value) : _numberWithThousands(value);
+
+  static List<String> dieselRemainingSequence(num liters) {
+    final rounded = liters.round();
+    if (rounded <= 0) return const [];
+    return ['diesel_rem_prefix', ..._numberSequence(rounded), 'liter'];
+  }
+
+  static List<String> irrigationDurationSequence(int minutes) {
+    if (minutes <= 0) return const [];
+    final hours = minutes ~/ 60;
+    final rest = minutes % 60;
+    final clips = <String>['total_duration_prefix'];
+    if (hours > 0) clips.addAll([..._numberSequence(hours), 'hour_unit']);
+    if (rest > 0) clips.addAll([..._numberSequence(rest), 'minute_unit']);
+    return clips;
+  }
+
+  static List<String> moneySequence({required bool receipt, required int amount}) {
+    if (amount < 0) return const [];
+    return [receipt ? 'receipt_prefix' : 'expense_prefix', ..._numberSequence(amount), 'riyal'];
+  }
+
+  static Future<bool> announceDieselRemaining(num liters, {bool? enabled}) =>
+      play(dieselRemainingSequence(liters), enabled: enabled);
+
+  static Future<bool> announceDuration(int minutes, {bool? enabled}) =>
+      play(irrigationDurationSequence(minutes), enabled: enabled);
+
+  static Future<bool> announceReceipt(int amount, {bool? enabled}) =>
+      play(moneySequence(receipt: true, amount: amount), enabled: enabled);
+
+  static Future<bool> announceDisbursement(int amount, {bool? enabled}) =>
+      play(moneySequence(receipt: false, amount: amount), enabled: enabled);
+
+  static Future<bool> announceExpense(int amount, {bool? enabled}) =>
+      announceDisbursement(amount, enabled: enabled);
+
+  static Future<bool> conflictOwner({bool? enabled}) =>
+      play(const ['conflict_owner'], enabled: enabled);
+
+  static Future<bool> endBeforeStart({bool? enabled}) =>
+      play(const ['end_before_start'], enabled: enabled);
+
+  static Future<bool> workerSalaryRequired({bool? enabled}) =>
+      play(const ['worker_salary_required'], enabled: enabled);
+
+  static Future<bool> partnerShareRequired({bool? enabled}) =>
+      play(const ['partner_share_required'], enabled: enabled);
+
+  static Future<bool> oilChangeAlert({bool? enabled}) =>
+      play(const ['oil_change_alert'], enabled: enabled);
+
+  /// Plays the promotional recording once per installation (not once per station).
+  static Future<bool> welcomeOnce({bool? enabled}) async {
+    if ((enabled ?? true) == false) return false;
+    final marker = await _markerFile('welcome_promo_v1');
+    if (await marker.exists()) return false;
+    final played = await play(const ['welcome_promo'], enabled: enabled);
+    if (played) await marker.writeAsString('played');
+    return played;
+  }
+
+  /// Prevent oil reminders from being repeated more often than every three hours.
+  static Future<bool> oilReminderDue({DateTime? now}) async {
+    final marker = await _markerFile('oil_change_alert_last_at');
+    final lastText = await marker.exists() ? await marker.readAsString() : '';
+    final last = DateTime.tryParse(lastText);
+    final current = now ?? DateTime.now();
+    if (last != null && current.difference(last) < const Duration(hours: 3)) return false;
+    return true;
+  }
+
+  static Future<void> markOilReminder({DateTime? now}) async {
+    final marker = await _markerFile('oil_change_alert_last_at');
+    await marker.writeAsString((now ?? DateTime.now()).toIso8601String());
+  }
+
+  static Future<File> _markerFile(String name) async {
+    final directory = await getApplicationSupportDirectory();
+    final folder = Directory('${directory.path}/erp_alert_audio_state');
+    if (!await folder.exists()) await folder.create(recursive: true);
+    return File('${folder.path}/$name');
+  }
+
+  static void resetForTesting() {
+    playerForTesting = null;
+  }
+}
