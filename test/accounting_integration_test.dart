@@ -15,7 +15,8 @@ import 'package:saqia_station/domain/accounting/calculations.dart';
 import 'package:saqia_station/domain/accounting/reconciliation_service.dart';
 import 'package:saqia_station/services/admin_service.dart';
 import 'package:saqia_station/services/backup_service.dart';
-import 'package:saqia_station/services/report_service.dart';\nimport 'package:saqia_station/features/global_financial_report.dart';
+import 'package:saqia_station/services/report_service.dart';
+import 'package:saqia_station/features/global_financial_report.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -136,8 +137,8 @@ void main() {
 
   test('التقرير المالي العام يضم يوم النهاية ويظل للقراءة فقط ويحد قبض الدين السابق لكل مستفيد', () async {
     final stationId = await StationRepository(db).accounting.currentStationId();
-    final priorDay = DateTime(2043, 6, 10);
-    final reportDay = DateTime(2043, 6, 12);
+    final priorDay = DateTime(2089, 12, 30);
+    final reportDay = DateTime(2090, 1, 12);
     final beneficiaryId = await db.insert('beneficiaries', {
       'station_id': stationId, 'name': 'اختبار تقرير مالي عام',
       'opening_balance': 1000, 'carried_balance': 0, 'status': 'active',
@@ -172,7 +173,8 @@ void main() {
     expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);
     expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
   });
-\n  test('دفع راتب لعامل ينقص الصندوق ويقيّد مدين المستحقات / دائن الصندوق', () async {
+
+  test('دفع راتب لعامل ينقص الصندوق ويقيّد مدين المستحقات / دائن الصندوق', () async {
     final w = await db.insert('workers', {
       'name': 'عامل',
       'pay_type': 'fixed',
@@ -3211,7 +3213,8 @@ void main() {
       month: month,
       openingBalance: 1000,
       manualPaid: 1300,
-      openingDetails: 'يناير 2098: 400 ريال\nفبراير 2098: 600 ريال',
+      openingDetails: 'يناير 2098: 400 ريال
+فبراير 2098: 600 ريال',
       userId: 1,
     );
     final result = await reconciliation.loadMonth(month);
