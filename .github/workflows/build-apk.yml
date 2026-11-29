@@ -45,6 +45,8 @@ jobs:
           set -euo pipefail
           ARCHIVE="assets/audio/irrigation_time/erp_alerts_audio.zip"
           test -s "$ARCHIVE"
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
           echo "ERP alert bundle entries:"
           unzip -Z1 "$ARCHIVE" | sort
           mkdir -p "$RUNNER_TEMP/erp_alert_audio"
