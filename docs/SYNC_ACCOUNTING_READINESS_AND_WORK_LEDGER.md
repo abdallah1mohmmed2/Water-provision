@@ -1444,3 +1444,14 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - آخر commit كود: `91b0d91135d219c9fc5026839f085db85c38eb94`. أضيف generation token لتجاهل callbacks القديمة/المتأخرة من Android TTS، وتجنب إنهاء إعلان أحدث عند callback قديم أو ID null. حذف parameter غير مستخدم من مشغل الوقت.
 - HEAD الحالي للفرع وقت التوثيق: `91b0d91135d219c9fc5026839f085db85c38eb94`. لا PR مفتوح للفرع؛ لا merge أو main تعديل.
 - CI: GitHub combined status فارغ وworkflow-runs connector لا يعرض runs لهذا SHA. لا Flutter SDK محلي؛ **Flutter Analyze/Tests/Android Release Build غير متحقق**. استماع على الهاتف غير متحقق.
+
+
+## 2026-11-29 — إصلاح دورة حياة مشغل صوت وقت السقاية (generation guard)
+
+- الفرع: `feature/app-audio-system`; لم يُنشأ فرع ولم يحدث تبديل أو تعديل/دمج إلى `main`.
+- سبب الخلل المرجح من source review: callbacks غير المتزامنة لـ MediaPlayer (prepare/seek/completion/error) ومؤقت قص الصمت لم تكن جميعها تتحقق من صلاحية المشغل/الإعلان؛ callback متأخرة بعد إيقاف أو مقاطعة كان يمكن أن تدفع queue أو fallback على إعلان أحدث.
+- إصلاح Android في `MainActivity.kt`: generation token يُبطل callbacks عند stop/interruption/fallback؛ تحقق من generation وهوية player في prepare/seek/completion/error/trim runnable؛ تحرير آمن للمشغل stale؛ وتطبيق fallback TTS فقط على الخطأ الخاص بالمشغل الحالي.
+- تم تغيير cache marker للمقاطع الخمسة البديلة إلى `.replacement_audio_v2` حتى تُستخرج النسخة المحدثة على الأجهزة ذات cache القديم.
+- Commits: الكود `d7831a9aa514d04d9d6b525cd5be289de291a661`; docs/audio-system `86d53d4776fc9895efc442ca6df2e5898db7bc7a`; docs/irrigation-time-voice `878b9692ef3037cab364bedb2cfa4c003081f206`.
+- الملفات: `android/app/src/main/kotlin/com/saqia/saqia_station/MainActivity.kt`, `docs/audio-system.md`, `docs/irrigation-time-voice.md`, وهذا السجل.
+- Flutter Analyze/Tests/Android Release Build ونتائج Actions على الكود الجديد: **غير متحقق حتى ظهور نتائج فعلية**. تجربة الصوت على هاتف Android: **غير متحقق**. لا تغيير في المحاسبة أو SQLite أو بيانات المستخدم.
