@@ -27,6 +27,8 @@ class MainActivity : FlutterFragmentActivity() {
     private val irrigationAudioQueue = mutableListOf<File>()
     private val irrigationAudioHandler = Handler(Looper.getMainLooper())
     private var irrigationAudioTrimRunnable: Runnable? = null
+    // Invalidates asynchronous MediaPlayer callbacks after stop/interruption/fallback.
+    private var irrigationAudioGeneration = 0
 
     private var erpAlertAudioPlayer: MediaPlayer? = null
     private val erpAlertAudioQueue = mutableListOf<String>()
@@ -71,7 +73,7 @@ class MainActivity : FlutterFragmentActivity() {
     private fun cachedIrrigationAudio(): File {
         val cache = File(cacheDir, "irrigation_time_audio")
         val expected = 76
-        val replacementMarker = File(cache, ".replacement_audio_v1")
+        val replacementMarker = File(cache, ".replacement_audio_v2")
         if (cache.exists() &&
             (cache.listFiles()?.count { it.extension == "mp3" } ?: 0) == expected &&
             replacementMarker.exists()
@@ -110,19 +112,21 @@ class MainActivity : FlutterFragmentActivity() {
             cache.deleteRecursively()
             throw IllegalStateException("Irrigation audio bundle incomplete")
         }
-        replacementMarker.writeText("v1")
+        replacementMarker.writeText("v2")
         return cache
     }
 
     private fun stopIrrigationAudio() {
+        // Increment before releasing: callbacks from prepare/seek/completion/error may still arrive.
+        irrigationAudioGeneration++
         irrigationAudioTrimRunnable?.let { irrigationAudioHandler.removeCallbacks(it) }
         irrigationAudioTrimRunnable = null
         irrigationAudioQueue.clear()
         irrigationAudioPlayer?.let { player ->
+            irrigationAudioPlayer = null
             try { player.stop() } catch (_: Exception) { }
-            player.release()
+            try { player.release() } catch (_: Exception) { }
         }
-        irrigationAudioPlayer = null
     }
 
     private fun playIrrigationClips(clips: List<String>, result: MethodChannel.Result?) {
@@ -205,9 +209,17 @@ class MainActivity : FlutterFragmentActivity() {
             finishIrrigationTimeAnnouncement()
             return
         }
+        val generation = irrigationAudioGeneration
         val file = irrigationAudioQueue.removeAt(0)
         val player = MediaPlayer()
         irrigationAudioPlayer = player
+        fun isCurrent(candidate: MediaPlayer): Boolean =
+            generation == irrigationAudioGeneration && irrigationAudioPlayer === candidate
+        fun releaseIfStale(candidate: MediaPlayer) {
+            if (!isCurrent(candidate)) {
+                try { candidate.release() } catch (_: Exception) { }
+            }
+        }
         val clipId = file.nameWithoutExtension
         val startTrimMs = when (clipId) {
             "am" -> 175
@@ -220,12 +232,20 @@ class MainActivity : FlutterFragmentActivity() {
         try {
             player.setDataSource(file.absolutePath)
             player.setOnPreparedListener { prepared ->
+                if (!isCurrent(prepared)) {
+                    releaseIfStale(prepared)
+                    return@setOnPreparedListener
+                }
                 try {
                     val speed = if (clipId == "from" || clipId == "to" || clipId == "and") 0.92f else 1.0f
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         prepared.playbackParams = prepared.playbackParams.setSpeed(speed)
                     }
                     prepared.setOnSeekCompleteListener { seeked ->
+                        if (!isCurrent(seeked)) {
+                            releaseIfStale(seeked)
+                            return@setOnSeekCompleteListener
+                        }
                         try {
                             seeked.start()
                             val audibleEnd = audibleEndMs[clipId] ?: (seeked.duration - 120)
@@ -233,48 +253,63 @@ class MainActivity : FlutterFragmentActivity() {
                             val connectorPause = if (clipId == "and") 140L else 0L
                             val playbackMs = (((audibleEnd - startTrimMs - margin).coerceAtLeast(180)) / speed).toLong() + connectorPause
                             val trim = Runnable {
-                                if (irrigationAudioPlayer === player) {
+                                if (isCurrent(player)) {
                                     try { player.stop() } catch (_: Exception) { }
-                                    player.release()
+                                    try { player.release() } catch (_: Exception) { }
                                     irrigationAudioPlayer = null
+                                    irrigationAudioTrimRunnable = null
                                     playNextIrrigationClip()
                                 }
                             }
                             irrigationAudioTrimRunnable = trim
                             irrigationAudioHandler.postDelayed(trim, playbackMs)
                         } catch (_: Exception) {
-                            stopIrrigationAudio()
-                            fallbackActiveTimeAnnouncement()
+                            if (isCurrent(player)) {
+                                stopIrrigationAudio()
+                                fallbackActiveTimeAnnouncement()
+                            } else releaseIfStale(player)
                         }
                     }
                     prepared.seekTo(startTrimMs)
                 } catch (_: Exception) {
-                    stopIrrigationAudio()
-                    fallbackActiveTimeAnnouncement()
+                    if (isCurrent(player)) {
+                        stopIrrigationAudio()
+                        fallbackActiveTimeAnnouncement()
+                    } else releaseIfStale(player)
                 }
             }
-            player.setOnCompletionListener {
+            player.setOnCompletionListener { completed ->
+                if (!isCurrent(completed)) {
+                    releaseIfStale(completed)
+                    return@setOnCompletionListener
+                }
                 irrigationAudioTrimRunnable?.let { runnable -> irrigationAudioHandler.removeCallbacks(runnable) }
                 irrigationAudioTrimRunnable = null
-                it.release()
-                if (irrigationAudioPlayer === it) irrigationAudioPlayer = null
+                irrigationAudioPlayer = null
+                try { completed.release() } catch (_: Exception) { }
                 playNextIrrigationClip()
             }
             player.setOnErrorListener { failed, _, _ ->
+                if (!isCurrent(failed)) {
+                    releaseIfStale(failed)
+                    return@setOnErrorListener true
+                }
                 irrigationAudioTrimRunnable?.let { runnable -> irrigationAudioHandler.removeCallbacks(runnable) }
                 irrigationAudioTrimRunnable = null
-                failed.release()
-                if (irrigationAudioPlayer === failed) irrigationAudioPlayer = null
+                irrigationAudioPlayer = null
+                try { failed.release() } catch (_: Exception) { }
                 stopIrrigationAudio()
                 fallbackActiveTimeAnnouncement()
                 true
             }
             player.prepareAsync()
         } catch (_: Exception) {
-            player.release()
-            if (irrigationAudioPlayer === player) irrigationAudioPlayer = null
-            stopIrrigationAudio()
-            fallbackActiveTimeAnnouncement()
+            if (isCurrent(player)) {
+                irrigationAudioPlayer = null
+                try { player.release() } catch (_: Exception) { }
+                stopIrrigationAudio()
+                fallbackActiveTimeAnnouncement()
+            } else releaseIfStale(player)
         }
     }
 
