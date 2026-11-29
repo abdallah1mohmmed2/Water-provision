@@ -25,6 +25,19 @@ void main() {
     ), 'بداية السقاية، الساعة 8 و25 دقيقة صباحاً');
   });
 
+  test('start and end time announcements both reach native playback', () async {
+    calls.clear();
+    await IrrigationTimeVoiceService.announce(
+      DateTime(2026, 11, 29, 8, 15), isStart: true, enabled: true,
+    );
+    await IrrigationTimeVoiceService.announce(
+      DateTime(2026, 11, 29, 9, 45), isStart: false, enabled: true,
+    );
+    expect(calls.map((call) => call.method), ['playTimeClips', 'playTimeClips']);
+    expect(calls[0].arguments['clips'], ['from', 'h_8', 'and', 'n_15', 'am']);
+    expect(calls[1].arguments['clips'], ['to', 'h_9', 'and', 'n_45', 'am']);
+  });
+
   test('midnight and noon use hour 12 and correct period', () {
     expect(IrrigationTimeVoiceService.clipSequence(
       DateTime(2026, 11, 26, 0, 0), isStart: false,
