@@ -135,3 +135,5 @@ V14: unified the user-facing concept of queue/booking into one turn workflow con
 ## متابعة موثوقية fallback — 2026-11-29
 - عدم توفر بيانات/دعم اللغة العربية في Android TTS يعيد false، لا نجاحًا، لكي يطلق Flutter fallback.
 - TTS callbacks لا تتقدم في FIFO إلا إذا كان utteranceId مطابقًا للإعلان الحالي.
+
+- TTS callback بلا معرف يفشل الإعلان الجاري لتفادي تعليق FIFO؛ المعرفات القديمة/غير المطابقة تتجاهل.
