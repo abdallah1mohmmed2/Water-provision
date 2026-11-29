@@ -302,6 +302,8 @@ class MainActivity : FlutterFragmentActivity() {
             }
             stopIrrigationAudio()
             irrigationTimeTts?.stop()
+            erpAlertAudioRunnable?.let { erpAlertAudioHandler.removeCallbacks(it) }
+            erpAlertAudioRunnable = null
             erpAlertAudioQueue.addAll(clips)
             erpAlertAudioQueue.add("__event_pause__")
             if (erpAlertAudioPlayer == null && !erpAlertAudioTtsSpeaking) playNextErpAlertClip()
