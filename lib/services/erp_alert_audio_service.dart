@@ -134,7 +134,7 @@ class ErpAlertAudioService {
     final lastText = await marker.exists() ? await marker.readAsString() : '';
     final last = DateTime.tryParse(lastText);
     final current = now ?? DateTime.now();
-    if (last != null && current.difference(last) < const Duration(hours: 3)) return false;
+    if (last != null && !current.isBefore(last) && current.difference(last) < const Duration(hours: 3)) return false;
     return true;
   }
 
