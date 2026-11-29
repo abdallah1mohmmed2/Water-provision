@@ -9,4 +9,4 @@ Expected original names:
 
 The prepared ZIP places them under the intended Flutter destination: `assets/audio/irrigation_time/`.
 
-**The binaries are not yet committed in this repository and playback is not wired to the app.** Android Arabic TTS is still the current temporary fallback. See `docs/irrigation-time-voice.md` for the status and remaining steps.
+The original 76-clip bundle is included and playback is wired through Android `MediaPlayer`. The five user-provided replacement clips are stored in `extras_audio (1).zip` and overlaid at cache extraction time. Arabic TTS remains a fallback if MP3 playback fails. See `docs/irrigation-time-voice.md` for implementation notes and remaining verification.
