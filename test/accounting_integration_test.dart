@@ -153,7 +153,7 @@ void main() {
       'created_at': date.toIso8601String(), 'updated_at': date.toIso8601String(),
     });
     await irrigation(priorDay, 5000);
-    final inPeriodIrrigationId = await irrigation(reportDay, 3000);
+    final inPeriodIrrigationId = await irrigation(reportDay, 3000);\n    await irrigation(reportDay, 1000); // Diesel type\n    await db.update('irrigations', {'system_type': 'diesel'}, 'id=?', [(await db.query('SELECT id FROM irrigations WHERE beneficiary_id=? AND date=? ORDER BY id DESC LIMIT 1', args: [beneficiaryId, reportDay.toIso8601String()])).single['id']]);\n    await irrigation(reportDay, 2000); // Hybrid type 3\n    await db.update('irrigations', {'system_type': 'equivalent_hybrid', 'hybrid_source': 'solar'}, 'id=?', [(await db.query('SELECT id FROM irrigations WHERE beneficiary_id=? AND date=? ORDER BY id DESC LIMIT 1', args: [beneficiaryId, reportDay.toIso8601String()])).single['id']]);\n    await svc.addExpense(category: 'maintenance', title: 'مصروف محطة اختبار التقرير', amount: 300, date: reportDay, paymentMethodId: 1, cashboxId: 1);
     final paymentId = await svc.receivePayment(beneficiaryId: beneficiaryId, amount: 2500, paymentMethodId: 1, cashboxId: 1);
     await db.update('payments', {'date': reportDay.toIso8601String()}, 'id=?', [paymentId]);
     final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
@@ -162,13 +162,13 @@ void main() {
     final expenseCountBefore = (await db.query('SELECT COUNT(*) n FROM expenses')).single['n'];
     final report = await GlobalFinancialReportService(StationRepository(db)).load(from: reportDay, to: reportDay);
     final party = report.beneficiaries.singleWhere((r) => r['id'] == beneficiaryId);
-    expect(party['irrigation_total'], 3000); // same-day irrigation included
+    expect(party['irrigation_total'], 6000); // includes solar, diesel and hybrid system irrigations on end date
     expect(party['collections'], 2500); // same-day receipt included
-    expect(party['closing_balance'], 6500); // opening + prior + period irrigation - receipt
+    expect(party['closing_balance'], 9500); // opening + prior + all current-type irrigations - receipt
     expect(report.previousDebtCollected, 2500); // cap estimate by debt before period
-    expect(report.revenue, 3000);
+    expect(report.revenue, 6000);
     expect(report.collections, 2500);
-    expect(report.receivable, greaterThanOrEqualTo(6500));
+    expect(report.expenses, 300);\n    expect(report.net, 2200);\n    expect(report.receivable, greaterThanOrEqualTo(9500));
     expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
     expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
     expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);
