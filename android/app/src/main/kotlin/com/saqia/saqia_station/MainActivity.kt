@@ -331,7 +331,12 @@ class MainActivity : FlutterFragmentActivity() {
         val token = erpAlertAudioToken
         val clip = erpAlertAudioQueue.removeAt(0)
         if (clip == "__event_pause__") {
-            val pause = Runnable { if (token == erpAlertAudioToken) playNextErpAlertClip() }
+            val pause = Runnable {
+                if (token == erpAlertAudioToken) {
+                    erpAlertAudioRunnable = null
+                    playNextErpAlertClip()
+                }
+            }
             erpAlertAudioRunnable = pause
             erpAlertAudioHandler.postDelayed(pause, 350)
             return
@@ -370,7 +375,10 @@ class MainActivity : FlutterFragmentActivity() {
                 completed.release()
                 if (erpAlertAudioPlayer === completed) erpAlertAudioPlayer = null
                 val pause = Runnable {
-                    if (token == erpAlertAudioToken) playNextErpAlertClip()
+                    if (token == erpAlertAudioToken) {
+                        erpAlertAudioRunnable = null
+                        playNextErpAlertClip()
+                    }
                 }
                 erpAlertAudioRunnable = pause
                 erpAlertAudioHandler.postDelayed(pause, 70)
