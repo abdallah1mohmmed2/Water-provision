@@ -1421,3 +1421,14 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - الحالة: **خطة معمارية فقط؛ لم تنفذ أي cloud backup/restore أو OAuth أو scheduler أو backend في هذا التوثيق.** لا تعلن هذه الوثيقة اكتمال أو نجاح CI.
 - نقطة بدء التنفيذ التالية: Phase 0 audit المذكورة في الوثيقة، مع فحص أحدث كود backup/identity/auth/isolation على الفرع قبل أي تغيير.
 - الفرع: `feature/app-audio-system`; لا فرع جديد ولا تعديل `main`.
+
+
+## 2026-11-29 — إصلاح طابور صوت وقت السقاية بعد دمج تنبيهات ERP
+
+- الفرع: `feature/app-audio-system`; تم فحص HEAD قبل التغيير، ولم يُنشأ فرع جديد ولم يُعدل `main`.
+- السبب المرصود: مسار تشغيل وقت جديد كان يوقف/يستبدل إعلان الوقت الجاري، كما كان التداخل مع تنبيهات ERP يعتمد على خانة pending واحدة؛ هذا يعرّض إعلان «من» و«إلى» للقطع أو فقد الطلب.
+- إصلاح Android في `MainActivity.kt`: FIFO مستقل لطلبات الوقت (MP3 وTTS)، لا يبدأ إعلان وقت آخر قبل اكتمال الحالي، وإذا بدأ ERP يُعاد إعلان الوقت الجاري كاملاً إلى مقدمة الطابور ويُستكمل بعد تنبيهات ERP، مع حماية callbacks TTS المتأخرة وتنظيف الطوابير عند الإغلاق.
+- اختبار Flutter جديد في `test/irrigation_time_voice_service_test.dart` يثبت أن إعلان البداية والنهاية كلاهما يرسل تسلسل المقاطع إلى القناة.
+- commits: `492d32afe68604bd1a12f1955eba617e3ecedded` (إصلاح الطابور)، `99c67682257edd57dbed201797856d7a6aa08ac2` (حماية callbacks/teardown)، `f75f684b0b13a791c7ff512c127cb97a680020b2` (اختبار)، `448c56e97a85dee34c163ea3e1ff25e576e36af4` و`478026996eae6d47975fa04e53db5c945a8bce2f` (التوثيق).
+- الملفات: `android/app/src/main/kotlin/com/saqia/saqia_station/MainActivity.kt`, `test/irrigation_time_voice_service_test.dart`, `docs/audio-system.md`, `docs/irrigation-time-voice.md`.
+- CI Flutter Analyze / tests / Android build: **بانتظار التحقق على HEAD الجديد**. تجربة استماع فعلية على الهاتف: **غير متحققة**. لا تغيير في قاعدة البيانات أو المحاسبة.
