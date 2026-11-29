@@ -144,16 +144,16 @@ void main() {
       'opening_balance': 1000, 'carried_balance': 0, 'status': 'active',
       'created_at': priorDay.toIso8601String(), 'updated_at': priorDay.toIso8601String(),
     });
-    Future<int> irrigation(DateTime date, int amount) => db.insert('irrigations', {
+    Future<int> irrigation(DateTime date, int amount, {String type = 'solar', String? hybridSource}) => db.insert('irrigations', {
       'station_id': stationId, 'pump_id': 1, 'beneficiary_id': beneficiaryId,
       'party_type': 'beneficiary', 'date': date.toIso8601String(),
       'start_datetime': date.toIso8601String(), 'end_datetime': date.add(const Duration(hours: 1)).toIso8601String(),
-      'minutes': 60, 'system_type': 'solar', 'chargeable_minutes': 60,
+      'minutes': 60, 'system_type': type, 'hybrid_source': hybridSource, 'chargeable_minutes': 60,
       'total_amount': amount, 'paid_amount': 0, 'status': 'posted',
       'created_at': date.toIso8601String(), 'updated_at': date.toIso8601String(),
     });
     await irrigation(priorDay, 5000);
-    final inPeriodIrrigationId = await irrigation(reportDay, 3000);\n    await irrigation(reportDay, 1000); // Diesel type\n    await db.update('irrigations', {'system_type': 'diesel'}, 'id=?', [(await db.query('SELECT id FROM irrigations WHERE beneficiary_id=? AND date=? ORDER BY id DESC LIMIT 1', args: [beneficiaryId, reportDay.toIso8601String()])).single['id']]);\n    await irrigation(reportDay, 2000); // Hybrid type 3\n    await db.update('irrigations', {'system_type': 'equivalent_hybrid', 'hybrid_source': 'solar'}, 'id=?', [(await db.query('SELECT id FROM irrigations WHERE beneficiary_id=? AND date=? ORDER BY id DESC LIMIT 1', args: [beneficiaryId, reportDay.toIso8601String()])).single['id']]);\n    await svc.addExpense(category: 'maintenance', title: 'مصروف محطة اختبار التقرير', amount: 300, date: reportDay, paymentMethodId: 1, cashboxId: 1);
+    final inPeriodIrrigationId = await irrigation(reportDay, 3000);\n    await irrigation(reportDay, 1000, type: 'diesel');\n    await irrigation(reportDay, 2000, type: 'equivalent_hybrid', hybridSource: 'solar');\n    await svc.addExpense(category: 'maintenance', title: 'مصروف محطة اختبار التقرير', amount: 300, date: reportDay, paymentMethodId: 1, cashboxId: 1);
     final paymentId = await svc.receivePayment(beneficiaryId: beneficiaryId, amount: 2500, paymentMethodId: 1, cashboxId: 1);
     await db.update('payments', {'date': reportDay.toIso8601String()}, 'id=?', [paymentId]);
     final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
