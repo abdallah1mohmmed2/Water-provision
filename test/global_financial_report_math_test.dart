@@ -4,7 +4,12 @@ import 'package:saqia_station/domain/accounting/calculations.dart';
 
 void main() {
   group('Global financial report arithmetic', () {
-    test('end date filter is inclusive and converts to next-day exclusive boundary', () {\n      expect(GlobalFinancialReportService.inclusiveEndExclusive(DateTime(2026, 11, 28)), DateTime(2026, 11, 29));\n      expect(GlobalFinancialReportService.inclusiveEndExclusive(null, now: DateTime(2026, 11, 28, 23, 59)), DateTime(2026, 11, 29));\n    });\n\n    test('net is collections minus period expenses, not irrigation revenue', () {
+    test('end date filter is inclusive and converts to next-day exclusive boundary', () {
+      expect(GlobalFinancialReportService.inclusiveEndExclusive(DateTime(2026, 11, 28)), DateTime(2026, 11, 29));
+      expect(GlobalFinancialReportService.inclusiveEndExclusive(null, now: DateTime(2026, 11, 28, 23, 59)), DateTime(2026, 11, 29));
+    });
+
+    test('net is collections minus period expenses, not irrigation revenue', () {
       expect(GlobalFinancialReportService.netDistributable(500000, 50000), 450000);
       expect(GlobalFinancialReportService.netDistributable(10000, 12000), -2000);
     });
@@ -24,7 +29,15 @@ void main() {
       expect(AccountingCalculations.partnerDistributionAmounts(distributable: 0, partners: partners), {1: 0, 2: 0, 3: 0});
     });
 
-    test('previous-debt estimate never allocates collections to parties with no prior debt', () {\n      expect(GlobalFinancialReportService.estimatePreviousDebtCollected([\n        {'prior_debt': 0, 'period_collections': 100000},\n        {'prior_debt': 25000, 'period_collections': 40000},\n        {'prior_debt': -1000, 'period_collections': 10000},\n      ]), 25000);\n    });\n\n    test('previous-debt collection estimate caps collections by prior debt per party', () {
+    test('previous-debt estimate never allocates collections to parties with no prior debt', () {
+      expect(GlobalFinancialReportService.estimatePreviousDebtCollected([
+        {'prior_debt': 0, 'period_collections': 100000},
+        {'prior_debt': 25000, 'period_collections': 40000},
+        {'prior_debt': -1000, 'period_collections': 10000},
+      ]), 25000);
+    });
+
+    test('previous-debt collection estimate caps collections by prior debt per party', () {
       expect(GlobalFinancialReportService.estimatePreviousDebtCollected([
         {'prior_debt': 100000, 'period_collections': 40000},
         {'prior_debt': 0, 'period_collections': 50000},
