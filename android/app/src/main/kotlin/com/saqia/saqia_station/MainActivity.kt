@@ -550,7 +550,7 @@ class MainActivity : FlutterFragmentActivity() {
         engine.setOnUtteranceProgressListener(
             object : android.speech.tts.UtteranceProgressListener() {
                 private fun complete(callbackId: String?) {
-                    if (callbackId != utteranceId) return
+                    if (callbackId != null && callbackId != utteranceId) return
                     irrigationAudioHandler.post {
                         if (activeIrrigationAnnouncement?.text == text) finishIrrigationTimeAnnouncement()
                     }
