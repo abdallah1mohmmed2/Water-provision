@@ -1438,3 +1438,9 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - SHA الكود الأخير: `12c170a712f821b026d83af6e6520f065bca98c0`؛ إضافة تحويل تسلسل المقاطع إلى نص عربي عند تعذر استخراج/تشغيل MP3، ثم TTS، ومعالجة callback Android الذي قد يرجع utterance ID null. إلغاء إيقاف TTS عند استلام طلب MP3 جديد حتى يلتزم الطابور.
 - CI على SHA الأخير: استعلام combined status **لا يعرض statuses**؛ أداة workflow-runs المتاحة لا تُرجع runs لهذا commit (وتقتصر على PR-triggered runs). **CI غير متحقق**، ولا Flutter SDK متوفر في بيئة التنفيذ الحالية؛ لم يتم تشغيل analyze/tests/build محليًا.
 - اختبار الاستماع على هاتف Android: **غير متحقق**. لا إصدار APK جديد معتمد حتى تظهر نتائج Actions.
+
+
+### الحالة النهائية للكود — 2026-11-29
+- آخر commit كود: `91b0d91135d219c9fc5026839f085db85c38eb94`. أضيف generation token لتجاهل callbacks القديمة/المتأخرة من Android TTS، وتجنب إنهاء إعلان أحدث عند callback قديم أو ID null. حذف parameter غير مستخدم من مشغل الوقت.
+- HEAD الحالي للفرع وقت التوثيق: `91b0d91135d219c9fc5026839f085db85c38eb94`. لا PR مفتوح للفرع؛ لا merge أو main تعديل.
+- CI: GitHub combined status فارغ وworkflow-runs connector لا يعرض runs لهذا SHA. لا Flutter SDK محلي؛ **Flutter Analyze/Tests/Android Release Build غير متحقق**. استماع على الهاتف غير متحقق.
