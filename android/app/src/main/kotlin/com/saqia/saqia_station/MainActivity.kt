@@ -27,6 +27,17 @@ class MainActivity : FlutterFragmentActivity() {
     private val irrigationAudioHandler = Handler(Looper.getMainLooper())
     private var irrigationAudioTrimRunnable: Runnable? = null
 
+    private var erpAlertAudioPlayer: MediaPlayer? = null
+    private val erpAlertAudioQueue = mutableListOf<String>()
+    private val erpAlertAudioHandler = Handler(Looper.getMainLooper())
+    private var erpAlertAudioRunnable: Runnable? = null
+    private var erpAlertAudioTts: android.speech.tts.TextToSpeech? = null
+    private var erpAlertAudioTtsReady = false
+    private var erpAlertAudioTtsPending: (() -> Unit)? = null
+    private var erpAlertAudioToken = 0
+    private var erpAlertAudioTtsSpeaking = false
+
+
     // Measured audible-end positions (ms) in the original MP3s, after their long trailing silence.
     // Keep originals unchanged; trim silence at runtime to avoid awkward gaps between words.
     private val audibleEndMs = mapOf(
@@ -209,6 +220,207 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    private fun cachedErpAlertAudio(): File {
+        val cache = File(cacheDir, "erp_alert_voice_audio")
+        val expected = 125
+        val marker = File(cache, ".erp_alert_voice_v1")
+        if (cache.exists() &&
+            (cache.listFiles()?.count { it.extension == "mp3" } ?: 0) == expected &&
+            marker.exists()
+        ) return cache
+
+        cache.deleteRecursively()
+        cache.mkdirs()
+        ZipInputStream(assets.open("flutter_assets/assets/audio/irrigation_time/erp_alerts_audio.zip")).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val name = File(entry.name).name
+                if (!entry.isDirectory && name.endsWith(".mp3") && !entry.name.contains("..")) {
+                    FileOutputStream(File(cache, name)).use { output -> zip.copyTo(output) }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        if ((cache.listFiles()?.count { it.extension == "mp3" } ?: 0) != expected) {
+            cache.deleteRecursively()
+            throw IllegalStateException("ERP alert voice bundle incomplete")
+        }
+        marker.writeText("v1")
+        return cache
+    }
+
+    private fun stopErpAlertAudio() {
+        erpAlertAudioToken++
+        erpAlertAudioRunnable?.let { erpAlertAudioHandler.removeCallbacks(it) }
+        erpAlertAudioRunnable = null
+        erpAlertAudioQueue.clear()
+        erpAlertAudioPlayer?.let { player ->
+            try { player.stop() } catch (_: Exception) { }
+            player.release()
+        }
+        erpAlertAudioPlayer = null
+        erpAlertAudioTtsPending = null
+        erpAlertAudioTtsSpeaking = false
+        erpAlertAudioTts?.stop()
+    }
+
+    private fun playErpAlertClips(clips: List<String>, result: MethodChannel.Result) {
+        val clipPattern = Regex("^[a-z][a-z0-9_]*$")
+        val ttsPattern = Regex("^tts:[0-9]+(?:\\.[0-9]+)?$")
+        if (clips.isEmpty() || clips.any { !clipPattern.matches(it) && !ttsPattern.matches(it) }) {
+            result.success(false)
+            return
+        }
+        try {
+            val cache = cachedErpAlertAudio()
+            for (clip in clips) {
+                if (!clip.startsWith("tts:") && !File(cache, "$clip.mp3").exists()) {
+                    result.success(false)
+                    return
+                }
+            }
+            stopIrrigationAudio()
+            irrigationTimeTts?.stop()
+            erpAlertAudioQueue.addAll(clips)
+            if (erpAlertAudioPlayer == null && !erpAlertAudioTtsSpeaking) playNextErpAlertClip()
+            result.success(true)
+        } catch (_: Exception) {
+            stopErpAlertAudio()
+            result.success(false)
+        }
+    }
+
+    private fun playNextErpAlertClip() {
+        if (erpAlertAudioQueue.isEmpty()) return
+        val token = erpAlertAudioToken
+        val clip = erpAlertAudioQueue.removeAt(0)
+        if (clip.startsWith("tts:")) {
+            speakErpAlertNumber(clip.substringAfter("tts:"), token) {
+                if (token == erpAlertAudioToken) playNextErpAlertClip()
+            }
+            return
+        }
+        val cache = try { cachedErpAlertAudio() } catch (_: Exception) {
+            stopErpAlertAudio()
+            return
+        }
+        val file = File(cache, "$clip.mp3")
+        if (!file.exists()) {
+            playNextErpAlertClip()
+            return
+        }
+        val player = MediaPlayer()
+        erpAlertAudioPlayer = player
+        try {
+            player.setDataSource(file.absolutePath)
+            player.setOnPreparedListener { prepared ->
+                if (token != erpAlertAudioToken) {
+                    prepared.release()
+                    return@setOnPreparedListener
+                }
+                try { prepared.start() } catch (_: Exception) {
+                    prepared.release()
+                    if (erpAlertAudioPlayer === prepared) erpAlertAudioPlayer = null
+                    playNextErpAlertClip()
+                }
+            }
+            player.setOnCompletionListener { completed ->
+                completed.release()
+                if (erpAlertAudioPlayer === completed) erpAlertAudioPlayer = null
+                val pause = Runnable {
+                    if (token == erpAlertAudioToken) playNextErpAlertClip()
+                }
+                erpAlertAudioRunnable = pause
+                erpAlertAudioHandler.postDelayed(pause, 70)
+            }
+            player.setOnErrorListener { failed, _, _ ->
+                failed.release()
+                if (erpAlertAudioPlayer === failed) erpAlertAudioPlayer = null
+                if (token == erpAlertAudioToken) playNextErpAlertClip()
+                true
+            }
+            player.prepareAsync()
+        } catch (_: Exception) {
+            player.release()
+            if (erpAlertAudioPlayer === player) erpAlertAudioPlayer = null
+            if (token == erpAlertAudioToken) playNextErpAlertClip()
+        }
+    }
+
+    private fun speakErpAlertNumber(text: String, token: Int, onDone: () -> Unit) {
+        erpAlertAudioTtsPending = onDone
+        erpAlertAudioTtsSpeaking = true
+        if (erpAlertAudioTts == null) {
+            erpAlertAudioTts = android.speech.tts.TextToSpeech(this) { status ->
+                if (token != erpAlertAudioToken) return@TextToSpeech
+                val engine = erpAlertAudioTts
+                if (engine == null || status != android.speech.tts.TextToSpeech.SUCCESS) {
+                    erpAlertAudioTtsSpeaking = false
+                    val callback = erpAlertAudioTtsPending
+                    erpAlertAudioTtsPending = null
+                    callback?.invoke()
+                    return@TextToSpeech
+                }
+                val languageStatus = engine.setLanguage(java.util.Locale("ar"))
+                erpAlertAudioTtsReady = languageStatus != android.speech.tts.TextToSpeech.LANG_MISSING_DATA &&
+                    languageStatus != android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED
+                installErpAlertTtsListener(token)
+                if (erpAlertAudioTtsReady) speakErpAlertTts(text, token)
+                else {
+                    erpAlertAudioTtsSpeaking = false
+                    val callback = erpAlertAudioTtsPending
+                    erpAlertAudioTtsPending = null
+                    callback?.invoke()
+                }
+            }
+        } else if (erpAlertAudioTtsReady) {
+            installErpAlertTtsListener(token)
+            speakErpAlertTts(text, token)
+        } else {
+            erpAlertAudioTtsSpeaking = false
+            val callback = erpAlertAudioTtsPending
+            erpAlertAudioTtsPending = null
+            callback?.invoke()
+        }
+    }
+
+    private fun installErpAlertTtsListener(token: Int) {
+        erpAlertAudioTts?.setOnUtteranceProgressListener(
+            object : android.speech.tts.UtteranceProgressListener() {
+                private fun complete() {
+                    erpAlertAudioHandler.post {
+                        if (token != erpAlertAudioToken) return@post
+                        erpAlertAudioTtsSpeaking = false
+                        val callback = erpAlertAudioTtsPending
+                        erpAlertAudioTtsPending = null
+                        callback?.invoke()
+                    }
+                }
+                override fun onStart(utteranceId: String?) = Unit
+                override fun onDone(utteranceId: String?) = complete()
+                override fun onError(utteranceId: String?) = complete()
+                override fun onError(utteranceId: String?, errorCode: Int) = complete()
+            }
+        )
+    }
+
+    private fun speakErpAlertTts(text: String, token: Int) {
+        val engine = erpAlertAudioTts ?: return
+        val status = engine.speak(
+            text,
+            android.speech.tts.TextToSpeech.QUEUE_FLUSH,
+            null,
+            "erp-alert-$token-${System.currentTimeMillis()}"
+        )
+        if (status == android.speech.tts.TextToSpeech.ERROR) {
+            erpAlertAudioTtsSpeaking = false
+            val callback = erpAlertAudioTtsPending
+            erpAlertAudioTtsPending = null
+            callback?.invoke()
+        }
+    }
+
     private fun announceIrrigationTime(text: String, result: MethodChannel.Result) {
         val current = irrigationTimeTts
         if (current != null) {
@@ -248,6 +460,9 @@ class MainActivity : FlutterFragmentActivity() {
         pendingTimeVoiceResult?.success(false)
         pendingTimeVoiceResult = null
         stopIrrigationAudio()
+        stopErpAlertAudio()
+        erpAlertAudioTts?.shutdown()
+        erpAlertAudioTts = null
         irrigationTimeTts?.stop()
         irrigationTimeTts?.shutdown()
         irrigationTimeTts = null
@@ -415,10 +630,21 @@ class MainActivity : FlutterFragmentActivity() {
                 result.success(true)
             } else result.notImplemented()
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saqia/erp_alert_voice")
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "playAlertClips" -> playErpAlertClips(call.argument<List<String>>("clips") ?: emptyList(), result)
+                    "stopAlertClips" -> {
+                        stopErpAlertAudio()
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saqia/irrigation_time_voice")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "playTimeClips" -> playIrrigationClips(call.argument<List<String>>("clips") ?: emptyList(), result)
+                    "playTimeClips" -> {\n                        stopErpAlertAudio()\n                        irrigationTimeTts?.stop()\n                        playIrrigationClips(call.argument<List<String>>("clips") ?: emptyList(), result)\n                    }
                     "announceTime" -> {
                         val text = call.argument<String>("text")?.trim()
                         if (text.isNullOrEmpty()) result.error("EMPTY_TIME_TEXT", "لا يوجد وقت للنطق", null)
