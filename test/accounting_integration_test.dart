@@ -158,7 +158,8 @@ void main() {
     await db.update('payments', {'date': reportDay.toIso8601String()}, 'id=?', [paymentId]);
     final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
     final paymentCountBefore = (await db.query('SELECT COUNT(*) n FROM payments')).single['n'];
-    final journalCountBefore = (await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'];\n    final expenseCountBefore = (await db.query('SELECT COUNT(*) n FROM expenses')).single['n'];
+    final journalCountBefore = (await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'];
+    final expenseCountBefore = (await db.query('SELECT COUNT(*) n FROM expenses')).single['n'];
     final report = await GlobalFinancialReportService(StationRepository(db)).load(from: reportDay, to: reportDay);
     final party = report.beneficiaries.singleWhere((r) => r['id'] == beneficiaryId);
     expect(party['irrigation_total'], 3000); // same-day irrigation included
@@ -170,7 +171,8 @@ void main() {
     expect(report.receivable, greaterThanOrEqualTo(6500));
     expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
     expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
-    expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);\n    expect((await db.query('SELECT COUNT(*) n FROM expenses')).single['n'], expenseCountBefore);
+    expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);
+    expect((await db.query('SELECT COUNT(*) n FROM expenses')).single['n'], expenseCountBefore);
     expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
   });
 
