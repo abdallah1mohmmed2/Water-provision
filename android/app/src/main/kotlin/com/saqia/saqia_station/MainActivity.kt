@@ -154,7 +154,7 @@ class MainActivity : FlutterFragmentActivity() {
                 playNextIrrigationClip()
             } catch (_: Exception) {
                 stopIrrigationAudio()
-                finishIrrigationTimeAnnouncement()
+                fallbackActiveTimeAnnouncement()
             }
         } else {
             speakQueuedIrrigationTime(announcement.text ?: "")
@@ -164,6 +164,31 @@ class MainActivity : FlutterFragmentActivity() {
     private fun finishIrrigationTimeAnnouncement() {
         activeIrrigationAnnouncement = null
         pumpIrrigationTimeAnnouncements()
+    }
+
+    private fun fallbackTextForTimeClips(clips: List<String>): String =
+        clips.mapNotNull { clip ->
+            when {
+                clip == "from" -> "من"
+                clip == "to" -> "إلى"
+                clip == "and" -> "و"
+                clip.startsWith("h_") -> "الساعة " + clip.substringAfter("h_")
+                clip.startsWith("n_") -> clip.substringAfter("n_") + " دقيقة"
+                clip == "am" -> "صباحاً"
+                clip == "pm" -> "مساءً"
+                else -> null
+            }
+        }.joinToString(" ")
+
+    private fun fallbackActiveTimeAnnouncement() {
+        val active = activeIrrigationAnnouncement ?: return
+        val clips = active.clips
+        if (clips == null) {
+            finishIrrigationTimeAnnouncement()
+            return
+        }
+        activeIrrigationAnnouncement = IrrigationTimeAnnouncement(text = fallbackTextForTimeClips(clips))
+        speakQueuedIrrigationTime(activeIrrigationAnnouncement?.text ?: "")
     }
 
     private fun interruptIrrigationTimeForErpAlert() {
@@ -217,13 +242,13 @@ class MainActivity : FlutterFragmentActivity() {
                             irrigationAudioHandler.postDelayed(trim, playbackMs)
                         } catch (_: Exception) {
                             stopIrrigationAudio()
-                            finishIrrigationTimeAnnouncement()
+                            fallbackActiveTimeAnnouncement()
                         }
                     }
                     prepared.seekTo(startTrimMs)
                 } catch (_: Exception) {
                     stopIrrigationAudio()
-                    finishIrrigationTimeAnnouncement()
+                    fallbackActiveTimeAnnouncement()
                 }
             }
             player.setOnCompletionListener {
@@ -238,14 +263,16 @@ class MainActivity : FlutterFragmentActivity() {
                 irrigationAudioTrimRunnable = null
                 failed.release()
                 if (irrigationAudioPlayer === failed) irrigationAudioPlayer = null
-                playNextIrrigationClip()
+                stopIrrigationAudio()
+                fallbackActiveTimeAnnouncement()
                 true
             }
             player.prepareAsync()
         } catch (_: Exception) {
             player.release()
             if (irrigationAudioPlayer === player) irrigationAudioPlayer = null
-            playNextIrrigationClip()
+            stopIrrigationAudio()
+            fallbackActiveTimeAnnouncement()
         }
     }
 
@@ -729,7 +756,6 @@ class MainActivity : FlutterFragmentActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "playTimeClips" -> {
-                        irrigationTimeTts?.stop()
                         playIrrigationClips(call.argument<List<String>>("clips") ?: emptyList(), result)
                     }
                     "announceTime" -> {
