@@ -1432,3 +1432,9 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - commits: `492d32afe68604bd1a12f1955eba617e3ecedded` (إصلاح الطابور)، `99c67682257edd57dbed201797856d7a6aa08ac2` (حماية callbacks/teardown)، `f75f684b0b13a791c7ff512c127cb97a680020b2` (اختبار)، `448c56e97a85dee34c163ea3e1ff25e576e36af4` و`478026996eae6d47975fa04e53db5c945a8bce2f` (التوثيق).
 - الملفات: `android/app/src/main/kotlin/com/saqia/saqia_station/MainActivity.kt`, `test/irrigation_time_voice_service_test.dart`, `docs/audio-system.md`, `docs/irrigation-time-voice.md`.
 - CI Flutter Analyze / tests / Android build: **بانتظار التحقق على HEAD الجديد**. تجربة استماع فعلية على الهاتف: **غير متحققة**. لا تغيير في قاعدة البيانات أو المحاسبة.
+
+
+### استكمال الإصلاح — fallback TTS وحماية callback (2026-11-29)
+- SHA الكود الأخير: `12c170a712f821b026d83af6e6520f065bca98c0`؛ إضافة تحويل تسلسل المقاطع إلى نص عربي عند تعذر استخراج/تشغيل MP3، ثم TTS، ومعالجة callback Android الذي قد يرجع utterance ID null. إلغاء إيقاف TTS عند استلام طلب MP3 جديد حتى يلتزم الطابور.
+- CI على SHA الأخير: استعلام combined status **لا يعرض statuses**؛ أداة workflow-runs المتاحة لا تُرجع runs لهذا commit (وتقتصر على PR-triggered runs). **CI غير متحقق**، ولا Flutter SDK متوفر في بيئة التنفيذ الحالية؛ لم يتم تشغيل analyze/tests/build محليًا.
+- اختبار الاستماع على هاتف Android: **غير متحقق**. لا إصدار APK جديد معتمد حتى تظهر نتائج Actions.
