@@ -5318,6 +5318,31 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     if (mounted) setState(() => partyBalance = v);
   }
 
+  Future<void> _announceSelectedPartyDieselIfNeeded() async {
+    final dieselSelected = type == 'diesel' ||
+        (type == 'equivalent_hybrid' && hybridSource == 'diesel');
+    if (!dieselSelected || !AppPrefs.current.sound) return;
+    final selectedId = partyType == 'beneficiary'
+        ? bid
+        : partyType == 'worker'
+            ? workerId
+            : partyType == 'partner'
+                ? partnerId
+                : null;
+    if (selectedId == null) return;
+    final station = await widget.r.accounting.currentStationId();
+    final balance = await DieselDeliveryService(widget.r.db).balance(
+      station, partyType, selectedId,
+    );
+    if (!mounted) return;
+    setState(() => partyDieselBalance = balance);
+    if (balance > 0) {
+      unawaited(ErpAlertAudioService.announceDieselRemaining(
+        balance, enabled: AppPrefs.current.sound,
+      ));
+    }
+  }
+
   Future<void> selectBeneficiary(int id) async {
     final h = await widget.r.irrigations(beneficiaryId: id);
     final station = await widget.r.accounting.currentStationId();
@@ -6201,6 +6226,7 @@ int? parseClock(String raw) {
     if (type == 'equivalent_hybrid') {
       hybridSource = await _requireHybridSource();
       if (!mounted || hybridSource == null) return;
+      await _announceSelectedPartyDieselIfNeeded();
     }
 
     await showDialog<void>(
