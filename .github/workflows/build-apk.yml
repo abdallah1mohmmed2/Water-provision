@@ -47,17 +47,32 @@ jobs:
           test -s "$ARCHIVE"
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          echo "ERP alert bundle entries:"
-          unzip -Z1 "$ARCHIVE" | sort
           mkdir -p "$RUNNER_TEMP/erp_alert_audio"
           unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/erp_alert_audio"
-          MP3_COUNT="$(find "$RUNNER_TEMP/erp_alert_audio" -type f -iname '*.mp3' | wc -l)"
-          echo "MP3 count: $MP3_COUNT"
-          test "$MP3_COUNT" -gt 0
+          AUDIO_DIR="$RUNNER_TEMP/erp_alert_audio"
+          MP3_COUNT="$(find "$AUDIO_DIR" -type f -iname '*.mp3' | wc -l)"
+          echo "MP3 count: $MP3_COUNT (expected 125)"
+          test "$MP3_COUNT" -eq 125
+          required=(
+            conflict_owner diesel_rem_prefix end_before_start expense_prefix
+            hour_unit liter minute_unit oil_change_alert partner_share_required
+            receipt_prefix riyal thousand_1 thousand_2 thousand_unit
+            total_duration_prefix welcome_promo worker_salary_required
+          )
+          for n in $(seq 1 99); do required+=("num_$n"); done
+          for n in $(seq 1 9); do required+=("hundred_$n"); done
+          for clip in "${required[@]}"; do
+            test -s "$AUDIO_DIR/$clip.mp3" || { echo "::error::Missing clip $clip.mp3"; exit 1; }
+          done
           while IFS= read -r file; do
             ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$file" >/dev/null
-          done < <(find "$RUNNER_TEMP/erp_alert_audio" -type f -iname '*.mp3')
-          echo "All ERP alert audio clips are valid MP3 files."
+          done < <(find "$AUDIO_DIR" -type f -iname '*.mp3')
+          echo "All 125 ERP audio clips are present and valid MP3 files."
+          echo "Sample clip durations (seconds):"
+          for clip in conflict_owner diesel_rem_prefix end_before_start expense_prefix hour_unit liter minute_unit oil_change_alert partner_share_required receipt_prefix riyal total_duration_prefix welcome_promo worker_salary_required num_1 num_45 num_99 hundred_1 thousand_1 thousand_2 thousand_unit; do
+            printf "%s: " "$clip"
+            ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$AUDIO_DIR/$clip.mp3"
+          done
       - name: تجهيز واختبار خادم المزامنة
         working-directory: ./server
         run: |
