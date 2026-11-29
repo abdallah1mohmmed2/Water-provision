@@ -153,7 +153,8 @@ class MainActivity : FlutterFragmentActivity() {
         val player = MediaPlayer()
         irrigationAudioPlayer = player
         val clipId = file.nameWithoutExtension
-        val startTrimMs = when (clipId) {\n            "am" -> 175\n            "and" -> 245\n            "from" -> 240\n            "pm" -> 205\n            "to" -> 255\n            else -> 70\n        }
+        val startTrimMs = when (clipId) {
+            "am" -> 175\n            "and" -> 245\n            "from" -> 240\n            "pm" -> 205\n            "to" -> 255\n            else -> 70\n        }
         var initialResultSent = false
         fun replyInitial(value: Boolean) {
             if (!initialResultSent) {
