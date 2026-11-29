@@ -22,6 +22,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var irrigationTimeTts: android.speech.tts.TextToSpeech? = null
     private var pendingTimeVoiceResult: MethodChannel.Result? = null
     private var timeVoiceSequence = 0
+    private var irrigationTimeTtsToken = 0
     private var irrigationAudioPlayer: MediaPlayer? = null
     private val irrigationAudioQueue = mutableListOf<File>()
     private val irrigationAudioHandler = Handler(Looper.getMainLooper())
@@ -195,10 +196,11 @@ class MainActivity : FlutterFragmentActivity() {
         activeIrrigationAnnouncement?.let { irrigationTimeAnnouncements.add(0, it) }
         activeIrrigationAnnouncement = null
         stopIrrigationAudio()
+        irrigationTimeTtsToken++
         irrigationTimeTts?.stop()
     }
 
-    private fun playNextIrrigationClip(initialResult: MethodChannel.Result? = null) {
+    private fun playNextIrrigationClip() {
         if (irrigationAudioQueue.isEmpty()) {
             finishIrrigationTimeAnnouncement()
             return
@@ -547,12 +549,13 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun speakIrrigationText(engine: android.speech.tts.TextToSpeech, text: String) {
         val utteranceId = "saqia-time-" + (++timeVoiceSequence)
+        val token = ++irrigationTimeTtsToken
         engine.setOnUtteranceProgressListener(
             object : android.speech.tts.UtteranceProgressListener() {
                 private fun complete(callbackId: String?) {
-                    if (callbackId != null && callbackId != utteranceId) return
+                    if (token != irrigationTimeTtsToken || (callbackId != null && callbackId != utteranceId)) return
                     irrigationAudioHandler.post {
-                        if (activeIrrigationAnnouncement?.text == text) finishIrrigationTimeAnnouncement()
+                        if (token == irrigationTimeTtsToken && activeIrrigationAnnouncement?.text == text) finishIrrigationTimeAnnouncement()
                     }
                 }
                 override fun onStart(utteranceId: String?) = Unit
@@ -570,6 +573,7 @@ class MainActivity : FlutterFragmentActivity() {
         pendingTimeVoiceResult = null
         irrigationTimeAnnouncements.clear()
         activeIrrigationAnnouncement = null
+        irrigationTimeTtsToken++
         stopIrrigationAudio()
         stopErpAlertAudio()
         erpAlertAudioTts?.shutdown()
