@@ -22,6 +22,7 @@ import 'auth/firebase_access_gate.dart';
 import '../core/app_clock.dart';
 import '../core/app_prefs.dart';
 import '../services/audio_feedback_service.dart';
+import '../services/erp_alert_audio_service.dart';
 import '../services/irrigation_time_voice_service.dart';
 import '../core/period_ranges.dart';
 import 'package:flutter/services.dart';
@@ -411,18 +412,63 @@ class SaqiaApp extends StatefulWidget {
   State<SaqiaApp> createState() => _SaqiaAppState();
 }
 
-class _SaqiaAppState extends State<SaqiaApp> {
+class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
+  Timer? _oilReminderTimer;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadPrefs();
   }
 
-  /// يقرأ الإعدادات المؤثرة على الواجهة (اسم التطبيق، تقليل الحركة، التنبيهات، مصدر الوقت).
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _oilReminderTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound));
+      unawaited(_checkOilReminder());
+    }
+  }
+
+  /// يقرأ الإعدادات ثم يشغل الإعلان الترويجي مرة واحدة على الجهاز،
+  /// ويتحقق من تنبيه الزيت أثناء وجود التطبيق نشطاً.
   Future<void> _loadPrefs() async {
     try {
       await AppPrefs.apply(await StationRepository().settings());
     } catch (_) {}
+    if (!mounted) return;
+    unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound));
+    unawaited(_checkOilReminder());
+    _oilReminderTimer ??= Timer.periodic(
+      const Duration(minutes: 15),
+      (_) => unawaited(_checkOilReminder()),
+    );
+  }
+
+  Future<void> _checkOilReminder() async {
+    if (!AppPrefs.current.sound) return;
+    try {
+      final repository = StationRepository();
+      final settings = await repository.settings();
+      final systemType = settings['system_type'] ?? 'diesel';
+      if (systemType != 'diesel' && systemType != 'equivalent_hybrid') return;
+      final stationId = await repository.accounting.currentStationId();
+      final oil = await DieselOilService(repository.db).load(stationId);
+      if (oil.state != 'warning' && oil.state != 'due') return;
+      if (!await ErpAlertAudioService.oilReminderDue()) return;
+      if (await ErpAlertAudioService.oilChangeAlert(enabled: AppPrefs.current.sound)) {
+        await ErpAlertAudioService.markOilReminder();
+      }
+    } catch (_) {
+      // Oil reminder remains optional; never block app startup or business screens.
+    }
   }
 
   @override
@@ -5291,6 +5337,14 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
           : (d.first['stock'] as num?)?.toDouble() ?? 0;
       _dropStaleLinks();
     });
+    final dieselSelected = type == 'diesel' ||
+        (type == 'equivalent_hybrid' && hybridSource == 'diesel');
+    if (dieselSelected && beneficiaryDiesel > 0) {
+      unawaited(ErpAlertAudioService.announceDieselRemaining(
+        beneficiaryDiesel,
+        enabled: AppPrefs.current.sound,
+      ));
+    }
   }
 
   /// اختيار صاحب الحساب من نتائج البحث الموحد دون مطالبة المستخدم بتحديد الفئة.
@@ -6077,7 +6131,10 @@ int? parseClock(String raw) {
         minuteDiscount = 0;
         if (minutes > 0) timeStep = 2;
       });
-      if (minutes <= 0) msg('وقت النهاية يجب أن يكون بعد وقت البداية');
+      if (minutes <= 0) {
+        msg('وقت النهاية يجب أن يكون بعد وقت البداية');
+        unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
+      }
     } else {
       setState(() => timeStep = 0);
     }
@@ -6373,6 +6430,7 @@ int? parseClock(String raw) {
                   }
                   if (!end.isAfter(start)) {
                     msg('وقت النهاية يجب أن يكون بعد وقت البداية');
+                    unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
                     return;
                   }
                   setState(() => timeStep = 2);
@@ -6473,6 +6531,7 @@ int? parseClock(String raw) {
     }
     if (runtimeMinutes <= 0 || minutes <= 0) {
       msg('وقت النهاية يجب أن يكون بعد وقت البداية، والخصم لا يجوز أن يلغي المدة');
+      unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
       return;
     }
     if (type == 'equivalent_hybrid' && hybridSource == null) {
@@ -6573,6 +6632,7 @@ int? parseClock(String raw) {
       // لا ننقل الوقت إلا بعد نجاح حفظ السقاية والقيد المحاسبي.
       nextStartFromPreviousEnd = effectiveEnd;
       if (mounted) setState(() => saved = true);
+      unawaited(ErpAlertAudioService.announceDuration(minutes, enabled: AppPrefs.current.sound));
       msg('تم حفظ السقاية والقيد المحاسبي بنجاح');
       await _refreshAfterSave();
       if (partyType == 'beneficiary') {
@@ -6691,7 +6751,11 @@ int? parseClock(String raw) {
       // يعيد تهيئة حقوله داخل الحوار حتى لا يغيّر وقت النهاية المحفوظة.
       if (mounted && !keepQuickForm) await newOperation();
     } catch (e) {
-      msg(friendlyError(e));
+      final errorText = friendlyError(e);
+      if (errorText.contains('تعارض زمني') || errorText.contains('يتعارض الوقت المحدد')) {
+        unawaited(ErpAlertAudioService.conflictOwner(enabled: AppPrefs.current.sound));
+      }
+      msg(errorText);
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -9412,6 +9476,13 @@ class _PaymentsState extends State<PaymentsPage> {
         }
         await load();
         if (!mounted) return;
+        if (existing == null) {
+          if (target == 'beneficiary') {
+            unawaited(ErpAlertAudioService.announceReceipt(a, enabled: AppPrefs.current.sound));
+          } else {
+            unawaited(ErpAlertAudioService.announceDisbursement(a, enabled: AppPrefs.current.sound));
+          }
+        }
         if (existing != null) {
           msg('تم تعديل السند بنجاح. رقم السند الجديد: $paymentId');
           return;
@@ -10491,6 +10562,7 @@ class _ExpensesState extends State<ExpensesPage> {
           notes: note.text,
           expenseSystemType: hybridSystem ? expenseSystemType : 'shared',
         );
+        unawaited(ErpAlertAudioService.announceExpense(int.parse(amount.text), enabled: AppPrefs.current.sound));
         await load();
       } catch (e) {
         msg(friendlyError(e));
@@ -10736,13 +10808,17 @@ class _WorkersState extends State<WorkersPage> {
             FilledButton(
               onPressed: () {
                 final openingOk = open.text.trim().isEmpty || int.tryParse(open.text.trim()) != null;
-                final percentage = double.tryParse(percent.text.trim()) ?? -1;
+                final percentage = double.tryParse(percent.text.trim()) ?? 0;
                 final methodOk = type == 'percentage'
-                    ? percentage >= 0 && percentage <= 100
+                    ? percentage > 0 && percentage <= 100
                     : type == 'fixed'
                         ? (int.tryParse(salary.text.trim()) ?? 0) > 0
                         : (double.tryParse(rate.text.trim()) ?? 0) > 0;
-                Navigator.pop(c, n.text.trim().isNotEmpty && openingOk && methodOk);
+                if (!methodOk) {
+                  unawaited(ErpAlertAudioService.workerSalaryRequired(enabled: AppPrefs.current.sound));
+                  return;
+                }
+                Navigator.pop(c, n.text.trim().isNotEmpty && openingOk);
               },
               child: const Text('حفظ'),
             ),
@@ -11449,12 +11525,24 @@ class _PartnersState extends State<PartnersPage> {
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(
-                c,
-                n.text.trim().isNotEmpty &&
-                    (open.text.trim().isEmpty ||
-                        int.tryParse(open.text.trim()) != null),
-              ),
+              onPressed: () {
+                final ownershipValue = mode == 'percentage'
+                    ? (double.tryParse(pc.text.trim()) ?? 0)
+                    : (double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0);
+                final ownershipValid = mode == 'percentage'
+                    ? ownershipValue > 0 && ownershipValue <= 100
+                    : ownershipValue > 0;
+                if (!ownershipValid) {
+                  unawaited(ErpAlertAudioService.partnerShareRequired(enabled: AppPrefs.current.sound));
+                  return;
+                }
+                Navigator.pop(
+                  c,
+                  n.text.trim().isNotEmpty &&
+                      (open.text.trim().isEmpty ||
+                          int.tryParse(open.text.trim()) != null),
+                );
+              },
               child: const Text('حفظ'),
             ),
           ],
@@ -14315,6 +14403,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('وقت النهاية يجب أن يكون بعد وقت البداية')),
       );
+      unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
       return;
     }
 
