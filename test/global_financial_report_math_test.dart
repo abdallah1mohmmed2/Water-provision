@@ -38,12 +38,14 @@ void main() {
       ];
       expect(AccountingCalculations.partnerDistributionAmounts(distributable: 100000, partners: mixed), {10: 60000, 11: 20000, 12: 20000});
       expect(AccountingCalculations.partnerDistributionAmounts(distributable: 0, partners: mixed), {10: 0, 11: 0, 12: 0});
-      final deficitAllocations = AccountingCalculations.partnerDistributionAmounts(distributable: 0, partners: mixed);\n      expect(deficitAllocations.values.every((value) => value >= 0), isTrue);
+      final deficitAllocations = AccountingCalculations.partnerDistributionAmounts(distributable: 0, partners: mixed);
+      expect(deficitAllocations.values.every((value) => value >= 0), isTrue);
       expect(() => AccountingCalculations.partnerDistributionAmounts(distributable: 100, partners: [
         {'id': 1, 'ownership_mode': 'percentage', 'ownership_percentage': 120, 'shares_count': 0},
       ]), throwsArgumentError);
     });
-\n    test('previous-debt estimate never allocates collections to parties with no prior debt', () {
+
+    test('previous-debt estimate never allocates collections to parties with no prior debt', () {
       expect(GlobalFinancialReportService.estimatePreviousDebtCollected([
         {'prior_debt': 0, 'period_collections': 100000},
         {'prior_debt': 25000, 'period_collections': 40000},
