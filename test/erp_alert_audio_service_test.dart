@@ -1,8 +1,39 @@
+import 'dart:io';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqia_station/services/erp_alert_audio_service.dart';
 
 void main() {
   setUp(ErpAlertAudioService.resetForTesting);
+
+  group('first-launch promotion', () {
+    test('concurrent startup calls play the promotion only once', () async {
+      final temp = await Directory.systemTemp.createTemp('saqia_erp_audio_test');
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pathChannel, (call) async => temp.path);
+      var playerCalls = 0;
+      ErpAlertAudioService.playerForTesting = (clips) async {
+        playerCalls++;
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        expect(clips, ['welcome_promo']);
+        return true;
+      };
+      try {
+        final results = await Future.wait([
+          ErpAlertAudioService.welcomeOnce(enabled: true),
+          ErpAlertAudioService.welcomeOnce(enabled: true),
+        ]);
+        expect(playerCalls, 1);
+        expect(results.where((played) => played).length, 1);
+        expect(await ErpAlertAudioService.welcomeOnce(enabled: true), isFalse);
+      } finally {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pathChannel, null);
+        await temp.delete(recursive: true);
+      }
+    });
+  });
 
   group('ERP number clip sequences', () {
     test('uses recorded 1..99 clips', () {
