@@ -129,8 +129,8 @@ class ErpAlertAudioService {
   }
 
   /// Prevent oil reminders from being repeated more often than every three hours.
-  static Future<bool> oilReminderDue({DateTime? now}) async {
-    final marker = await _markerFile('oil_change_alert_last_at');
+  static Future<bool> oilReminderDue({int? stationId, DateTime? now}) async {
+    final marker = await _markerFile('oil_change_alert_last_at${stationId == null ? '' : '.$stationId'}');
     final lastText = await marker.exists() ? await marker.readAsString() : '';
     final last = DateTime.tryParse(lastText);
     final current = now ?? DateTime.now();
@@ -138,8 +138,8 @@ class ErpAlertAudioService {
     return true;
   }
 
-  static Future<void> markOilReminder({DateTime? now}) async {
-    final marker = await _markerFile('oil_change_alert_last_at');
+  static Future<void> markOilReminder({int? stationId, DateTime? now}) async {
+    final marker = await _markerFile('oil_change_alert_last_at${stationId == null ? '' : '.$stationId'}');
     await marker.writeAsString((now ?? DateTime.now()).toIso8601String());
   }
 
