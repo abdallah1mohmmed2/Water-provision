@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqia_station/services/erp_alert_audio_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUp(ErpAlertAudioService.resetForTesting);
 
   group('first-launch promotion', () {
