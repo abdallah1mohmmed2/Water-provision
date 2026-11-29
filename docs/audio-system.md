@@ -22,7 +22,7 @@
 | إضافة عامل دون أجر صالح (بالساعة/نسبة/راتب ثابت) | `worker_salary_required`; لا يسمح بإغلاق النموذج |
 | إضافة شريك دون نسبة ملكية أو عدد حصص موجب | `partner_share_required`; لا يسمح بإغلاق النموذج |
 | أول تشغيل للتطبيق على الجهاز | `welcome_promo` مرة واحدة، مع marker محلي |
-| موعد الزيت في حالة warning أو due | `oil_change_alert` عند بدء التطبيق/عودته، ثم كل 3 ساعات بحسب marker محلي |
+| موعد الزيت في حالة warning أو due | `oil_change_alert` عند بدء التطبيق/عودته، ثم كل 3 ساعات بحسب marker محلي لكل محطة |
 | قبض مستفيد | `receipt_prefix + الرقم + riyal` |
 | صرف للعامل/الشريك | `expense_prefix + الرقم + riyal` |
 | مصروف | `expense_prefix + الرقم + riyal` |
