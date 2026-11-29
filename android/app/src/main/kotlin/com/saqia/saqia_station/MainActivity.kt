@@ -300,13 +300,22 @@ class MainActivity : FlutterFragmentActivity() {
                     return
                 }
             }
-            stopIrrigationAudio()
-            irrigationTimeTts?.stop()
-            erpAlertAudioRunnable?.let { erpAlertAudioHandler.removeCallbacks(it) }
-            erpAlertAudioRunnable = null
+
+            // Keep ERP alerts FIFO: a second announcement must not cut the first
+            // (e.g. irrigation duration immediately followed by a cash receipt).
+            val alertPlaybackActive = erpAlertAudioPlayer != null ||
+                erpAlertAudioQueue.isNotEmpty() ||
+                erpAlertAudioTtsSpeaking ||
+                erpAlertAudioRunnable != null
+            if (!alertPlaybackActive) {
+                stopIrrigationAudio()
+                irrigationTimeTts?.stop()
+            }
             erpAlertAudioQueue.addAll(clips)
             erpAlertAudioQueue.add("__event_pause__")
-            if (erpAlertAudioPlayer == null && !erpAlertAudioTtsSpeaking) playNextErpAlertClip()
+            if (erpAlertAudioPlayer == null && !erpAlertAudioTtsSpeaking &&
+                erpAlertAudioRunnable == null
+            ) playNextErpAlertClip()
             result.success(true)
         } catch (_: Exception) {
             stopErpAlertAudio()
