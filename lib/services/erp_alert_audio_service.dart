@@ -129,13 +129,18 @@ class ErpAlertAudioService {
   }
 
   /// Prevent oil reminders from being repeated more often than every three hours.
+  static bool isOilReminderDue(DateTime? last, DateTime current) {
+    if (last == null) return true;
+    // Clock rollback must not cause repeated reminders before the 3-hour interval.
+    if (current.isBefore(last)) return false;
+    return current.difference(last) >= const Duration(hours: 3);
+  }
+
   static Future<bool> oilReminderDue({int? stationId, DateTime? now}) async {
     final marker = await _markerFile('oil_change_alert_last_at${stationId == null ? '' : '.$stationId'}');
     final lastText = await marker.exists() ? await marker.readAsString() : '';
     final last = DateTime.tryParse(lastText);
-    final current = now ?? DateTime.now();
-    if (last != null && !current.isBefore(last) && current.difference(last) < const Duration(hours: 3)) return false;
-    return true;
+    return isOilReminderDue(last, now ?? DateTime.now());
   }
 
   static Future<void> markOilReminder({int? stationId, DateTime? now}) async {
