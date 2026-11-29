@@ -130,3 +130,8 @@ V14: unified the user-facing concept of queue/booking into one turn workflow con
 - FIFO/interruption preserves pending result; teardown completes active and queued requests as failure.
 - cache time clips validates exact 76 expected names and non-empty files, marker v3.
 - Build workflow validates original bundle, 5 replacements, final overlay, and ffprobe for all final clips. CI وdevice playback still must be verified.
+
+
+## متابعة موثوقية fallback — 2026-11-29
+- عدم توفر بيانات/دعم اللغة العربية في Android TTS يعيد false، لا نجاحًا، لكي يطلق Flutter fallback.
+- TTS callbacks لا تتقدم في FIFO إلا إذا كان utteranceId مطابقًا للإعلان الحالي.
