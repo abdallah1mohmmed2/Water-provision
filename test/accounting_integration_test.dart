@@ -154,27 +154,45 @@ void main() {
     });
     await irrigation(priorDay, 5000);
     final inPeriodIrrigationId = await irrigation(reportDay, 3000);
-    await irrigation(reportDay, 1000, type: 'diesel');\n    await irrigation(reportDay, 2000, type: 'equivalent_hybrid', hybridSource: 'solar');\n    await svc.addExpense(category: 'maintenance', title: 'مصروف محطة اختبار التقرير', amount: 300, date: reportDay, paymentMethodId: 1, cashboxId: 1);
-    final paymentId = await svc.receivePayment(beneficiaryId: beneficiaryId, amount: 2500, paymentMethodId: 1, cashboxId: 1);
-    await db.update('payments', {'date': reportDay.toIso8601String()}, 'id=?', [paymentId]);
+    await irrigation(reportDay, 1000, type: 'diesel');
+    await irrigation(reportDay, 2000, type: 'equivalent_hybrid', hybridSource: 'solar');
+    final expenseId = await db.insert('expenses', {
+      'station_id': stationId, 'category': 'maintenance', 'title': 'مصروف محطة اختبار التقرير',
+      'amount': 300, 'date': reportDay.toIso8601String(), 'status': 'posted',
+      'expense_system_type': 'shared',
+    });
+    final paymentId = await db.insert('payments', {
+      'station_id': stationId, 'beneficiary_id': beneficiaryId, 'amount': 2500,
+      'date': reportDay.toIso8601String(), 'payment_method_id': 1, 'cashbox_id': 1,
+      'status': 'posted',
+    });
     final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
     final paymentCountBefore = (await db.query('SELECT COUNT(*) n FROM payments')).single['n'];
     final journalCountBefore = (await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'];
     final expenseCountBefore = (await db.query('SELECT COUNT(*) n FROM expenses')).single['n'];
-    final report = await GlobalFinancialReportService(StationRepository(db)).load(from: reportDay, to: reportDay);
-    final party = report.beneficiaries.singleWhere((r) => r['id'] == beneficiaryId);
-    expect(party['irrigation_total'], 6000); // includes solar, diesel and hybrid system irrigations on end date
-    expect(party['collections'], 2500); // same-day receipt included
-    expect(party['closing_balance'], 9500); // opening + prior + all current-type irrigations - receipt
-    expect(report.previousDebtCollected, 2500); // cap estimate by debt before period
-    expect(report.revenue, 6000);
-    expect(report.collections, 2500);
-    expect(report.expenses, 300);\n    expect(report.net, 2200);\n    expect(report.receivable, greaterThanOrEqualTo(9500));
-    expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
-    expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
-    expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);
-    expect((await db.query('SELECT COUNT(*) n FROM expenses')).single['n'], expenseCountBefore);
-    expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
+    try {
+      final report = await GlobalFinancialReportService(StationRepository(db)).load(from: reportDay, to: reportDay);
+      final party = report.beneficiaries.singleWhere((r) => r['id'] == beneficiaryId);
+      expect(party['irrigation_total'], 6000); // all three system types and inclusive end date
+      expect(party['collections'], 2500); // same-day receipt included
+      expect(party['closing_balance'], 9500); // opening + prior + all current irrigations - receipt
+      expect(report.previousDebtCollected, 2500); // capped by debt before period
+      expect(report.revenue, 6000);
+      expect(report.collections, 2500);
+      expect(report.expenses, 300);
+      expect(report.net, 2200);
+      expect(report.receivable, greaterThanOrEqualTo(9500));
+      expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
+      expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
+      expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);
+      expect((await db.query('SELECT COUNT(*) n FROM expenses')).single['n'], expenseCountBefore);
+      expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
+    } finally {
+      await db.delete('payments', 'id=?', [paymentId]);
+      await db.delete('expenses', 'id=?', [expenseId]);
+      await db.delete('irrigations', 'beneficiary_id=?', [beneficiaryId]);
+      await db.delete('beneficiaries', 'id=?', [beneficiaryId]);
+    }
   });
 
   test('دفع راتب لعامل ينقص الصندوق ويقيّد مدين المستحقات / دائن الصندوق', () async {
