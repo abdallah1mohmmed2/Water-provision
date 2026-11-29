@@ -1470,3 +1470,5 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 ## متابعة إصلاح TTS — 2026-11-29
 - إصلاح إضافي: LANG_MISSING_DATA/LANG_NOT_SUPPORTED كان يُنهِي الإعلان افتراضيًا بنجاح؛ أصبح false لتفعيل fallback في Flutter.
 - callbacks TTS تتطلب utteranceId مطابقًا، وترفض null/المعرفات القديمة.
+
+- متابعة: callback TTS بلا ID يعيد false للطلب الحالي لتفادي hang، أما ID غير مطابق فيُتجاهل.
