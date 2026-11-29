@@ -69,3 +69,5 @@
 ## تدقيق أخير للـfallback — 2026-11-29
 - فشل إعداد لغة العربية في TTS يرجع false؛ Flutter يستطيع بدء fallback بدل إنهاء الإعلان كنجاح بلا صوت.
 - Callback completion/error لا يُقبل إلا مع utteranceId المطابق تمامًا للإعلان الجاري.
+
+- callback بلا utteranceId يفشل الإعلان الجاري بدل تركه معلّقًا؛ callback بمعرف غير مطابق يظل تجاهلًا.
