@@ -296,6 +296,7 @@ class MainActivity : FlutterFragmentActivity() {
             stopIrrigationAudio()
             irrigationTimeTts?.stop()
             erpAlertAudioQueue.addAll(clips)
+            erpAlertAudioQueue.add("__event_pause__")
             if (erpAlertAudioPlayer == null && !erpAlertAudioTtsSpeaking) playNextErpAlertClip()
             result.success(true)
         } catch (_: Exception) {
@@ -311,6 +312,12 @@ class MainActivity : FlutterFragmentActivity() {
         }
         val token = erpAlertAudioToken
         val clip = erpAlertAudioQueue.removeAt(0)
+        if (clip == "__event_pause__") {
+            val pause = Runnable { if (token == erpAlertAudioToken) playNextErpAlertClip() }
+            erpAlertAudioRunnable = pause
+            erpAlertAudioHandler.postDelayed(pause, 350)
+            return
+        }
         if (clip.startsWith("tts:")) {
             speakErpAlertNumber(clip.substringAfter("tts:"), token) {
                 if (token == erpAlertAudioToken) playNextErpAlertClip()
