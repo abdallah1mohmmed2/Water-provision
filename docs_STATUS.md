@@ -123,3 +123,10 @@ V14: unified the user-facing concept of queue/booking into one turn workflow con
 - Cache marker للمقاطع البديلة إلى v2 لإعادة استخراج الأصول بعد التحديث.
 - الكود SHA: `d7831a9aa514d04d9d6b525cd5be289de291a661`. توثيق مفصل في `docs/audio-system.md` و`docs/irrigation-time-voice.md` وسجل العمل.
 - CI وAPK والاستماع على الهاتف: غير متحقق حتى تظهر أدلة فعلية.
+
+
+## 2026-11-29 — إصلاح موثوقية صوت وقت السقاية (متابعة)
+- Android MethodChannel لا يقر نجاحًا عند enqueue؛ النتيجة مؤجلة حتى اكتمال MP3 أو TTS، والفشل يعيد false ليتبع Flutter fallback.
+- FIFO/interruption preserves pending result; teardown completes active and queued requests as failure.
+- cache time clips validates exact 76 expected names and non-empty files, marker v3.
+- Build workflow validates original bundle, 5 replacements, final overlay, and ffprobe for all final clips. CI وdevice playback still must be verified.

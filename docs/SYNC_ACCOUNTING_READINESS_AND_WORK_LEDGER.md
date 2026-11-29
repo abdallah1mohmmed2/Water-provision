@@ -1455,3 +1455,13 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - Commits: الكود `d7831a9aa514d04d9d6b525cd5be289de291a661`; docs/audio-system `86d53d4776fc9895efc442ca6df2e5898db7bc7a`; docs/irrigation-time-voice `878b9692ef3037cab364bedb2cfa4c003081f206`.
 - الملفات: `android/app/src/main/kotlin/com/saqia/saqia_station/MainActivity.kt`, `docs/audio-system.md`, `docs/irrigation-time-voice.md`, وهذا السجل.
 - Flutter Analyze/Tests/Android Release Build ونتائج Actions على الكود الجديد: **غير متحقق حتى ظهور نتائج فعلية**. تجربة الصوت على هاتف Android: **غير متحقق**. لا تغيير في المحاسبة أو SQLite أو بيانات المستخدم.
+
+
+## 2026-11-29 — إصلاح تأكيد تشغيل صوت الوقت والتحقق من الأصول
+- الفرع: `feature/app-audio-system` فقط. لا فرع جديد، ولا تبديل، ولا merge/main.
+- السبب الجذري المحدد من مراجعة الكود: Android كان يرد `true` بمجرد إدراج إعلان MP3/TTS في الطابور، قبل extraction وprepare/start واكتمال الصوت. Flutter بذلك يعتبر الطلب ناجحًا حتى عند فشل التشغيل؛ fallback لا ينطلق. CI كان يتحقق من ERP bundle فقط، لا حزمة وقت السقاية ولا overlay. Cache وقت السقاية يكتفي سابقًا بعدد 76 وmarker دون التحقق من أسماء الملفات/حجمها.
+- الإصلاح: MethodChannel result يحمل مع FIFO ويُرد بعد إكمال التشغيل الفعلي؛ MP3/TTS success يرد true، وفشل TTS setup/language/speak/callback يرد false، ثم Flutter يطلق fallback عند الحاجة. طلبات الوقت تحت ERP تحتفظ بنتيجة callback أثناء إعادة التشغيل. عند teardown تُرد false لكل pending/active result.
+- Cache: marker `.replacement_audio_v3`; فحص أسماء 76 بالضبط (from/to/and/am/pm + h_1..12 + n_1..59) وملفات غير فارغة؛ cache غير صالح يعاد استخراجه.
+- CI: فحص ZIP الأصلي 76، replacement overlay 5 بأسماء محددة، تطبيق overlay وإعادة فحص 76 اسمًا، ffprobe لكل الملف النهائي.
+- الملفات: `MainActivity.kt`, `.github/workflows/build-apk.yml`, `docs/audio-system.md`, `docs/irrigation-time-voice.md`.
+- لا تغيير للمحاسبة أو SQLite أو بيانات المستخدم. لم يتم اختبار تشغيل الصوت على جهاز فعلي؛ CI بعد هذا commit مطلوب قبل اعتماد البناء.

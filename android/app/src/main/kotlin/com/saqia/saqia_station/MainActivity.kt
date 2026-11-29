@@ -42,6 +42,7 @@ class MainActivity : FlutterFragmentActivity() {
     private data class IrrigationTimeAnnouncement(
         val clips: List<String>? = null,
         val text: String? = null,
+        val result: MethodChannel.Result? = null,
     )
     private val irrigationTimeAnnouncements = mutableListOf<IrrigationTimeAnnouncement>()
     private var activeIrrigationAnnouncement: IrrigationTimeAnnouncement? = null
@@ -72,12 +73,19 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun cachedIrrigationAudio(): File {
         val cache = File(cacheDir, "irrigation_time_audio")
-        val expected = 76
-        val replacementMarker = File(cache, ".replacement_audio_v2")
-        if (cache.exists() &&
-            (cache.listFiles()?.count { it.extension == "mp3" } ?: 0) == expected &&
-            replacementMarker.exists()
-        ) return cache
+        val expectedNames = buildSet {
+            addAll(listOf("from.mp3", "to.mp3", "and.mp3", "am.mp3", "pm.mp3"))
+            for (hour in 1..12) add("h_$hour.mp3")
+            for (minute in 1..59) add("n_$minute.mp3")
+        }
+        val replacementMarker = File(cache, ".replacement_audio_v3")
+        fun cacheIsValid(): Boolean {
+            val files = cache.listFiles()?.filter { it.extension == "mp3" } ?: return false
+            return cache.exists() && replacementMarker.exists() &&
+                files.map { it.name }.toSet() == expectedNames &&
+                files.all { it.isFile && it.length() > 0L }
+        }
+        if (cacheIsValid()) return cache
 
         cache.deleteRecursively()
         cache.mkdirs()
@@ -106,13 +114,15 @@ class MainActivity : FlutterFragmentActivity() {
             }
         }
 
-        if ((cache.listFiles()?.count { it.extension == "mp3" } ?: 0) != expected ||
+        val extracted = cache.listFiles()?.filter { it.extension == "mp3" } ?: emptyList()
+        if (extracted.map { it.name }.toSet() != expectedNames ||
+            extracted.any { !it.isFile || it.length() <= 0L } ||
             allowedReplacements.any { !File(cache, it).exists() }
         ) {
             cache.deleteRecursively()
             throw IllegalStateException("Irrigation audio bundle incomplete")
         }
-        replacementMarker.writeText("v2")
+        replacementMarker.writeText("v3")
         return cache
     }
 
@@ -136,8 +146,7 @@ class MainActivity : FlutterFragmentActivity() {
             return
         }
         // FIFO avoids the old behavior where a second time selection cut off the first.
-        irrigationTimeAnnouncements.add(IrrigationTimeAnnouncement(clips = clips.toList()))
-        result?.success(true)
+        irrigationTimeAnnouncements.add(IrrigationTimeAnnouncement(clips = clips.toList(), result = result))
         pumpIrrigationTimeAnnouncements()
     }
 
@@ -166,8 +175,10 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun finishIrrigationTimeAnnouncement() {
+    private fun finishIrrigationTimeAnnouncement(success: Boolean = true) {
+        val completed = activeIrrigationAnnouncement
         activeIrrigationAnnouncement = null
+        completed?.result?.success(success)
         pumpIrrigationTimeAnnouncements()
     }
 
@@ -192,7 +203,10 @@ class MainActivity : FlutterFragmentActivity() {
             finishIrrigationTimeAnnouncement()
             return
         }
-        activeIrrigationAnnouncement = IrrigationTimeAnnouncement(text = fallbackTextForTimeClips(clips))
+        activeIrrigationAnnouncement = IrrigationTimeAnnouncement(
+            text = fallbackTextForTimeClips(clips),
+            result = active.result,
+        )
         speakQueuedIrrigationTime(activeIrrigationAnnouncement?.text ?: "")
     }
 
@@ -552,8 +566,7 @@ class MainActivity : FlutterFragmentActivity() {
             result?.success(false)
             return
         }
-        irrigationTimeAnnouncements.add(IrrigationTimeAnnouncement(text = text))
-        result?.success(true)
+        irrigationTimeAnnouncements.add(IrrigationTimeAnnouncement(text = text, result = result))
         pumpIrrigationTimeAnnouncements()
     }
 
@@ -567,7 +580,7 @@ class MainActivity : FlutterFragmentActivity() {
         created = android.speech.tts.TextToSpeech(this) { status ->
             val tts = created
             if (tts == null || status != android.speech.tts.TextToSpeech.SUCCESS) {
-                finishIrrigationTimeAnnouncement()
+                finishIrrigationTimeAnnouncement(success = false)
                 return@TextToSpeech
             }
             irrigationTimeTts = tts
@@ -587,26 +600,30 @@ class MainActivity : FlutterFragmentActivity() {
         val token = ++irrigationTimeTtsToken
         engine.setOnUtteranceProgressListener(
             object : android.speech.tts.UtteranceProgressListener() {
-                private fun complete(callbackId: String?) {
-                    if (token != irrigationTimeTtsToken || (callbackId != null && callbackId != utteranceId)) return
+                private fun complete(callbackId: String?, success: Boolean) {
+                    if (token != irrigationTimeTtsToken || callbackId != utteranceId) return
                     irrigationAudioHandler.post {
-                        if (token == irrigationTimeTtsToken && activeIrrigationAnnouncement?.text == text) finishIrrigationTimeAnnouncement()
+                        if (token == irrigationTimeTtsToken && activeIrrigationAnnouncement?.text == text) {
+                            finishIrrigationTimeAnnouncement(success)
+                        }
                     }
                 }
                 override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) = complete(utteranceId)
-                override fun onError(utteranceId: String?) = complete(utteranceId)
-                override fun onError(utteranceId: String?, errorCode: Int) = complete(utteranceId)
+                override fun onDone(utteranceId: String?) = complete(utteranceId, true)
+                override fun onError(utteranceId: String?) = complete(utteranceId, false)
+                override fun onError(utteranceId: String?, errorCode: Int) = complete(utteranceId, false)
             }
         )
         val status = engine.speak(text, android.speech.tts.TextToSpeech.QUEUE_FLUSH, null, utteranceId)
-        if (status == android.speech.tts.TextToSpeech.ERROR) finishIrrigationTimeAnnouncement()
+        if (status == android.speech.tts.TextToSpeech.ERROR) finishIrrigationTimeAnnouncement(success = false)
     }
 
     override fun onDestroy() {
         pendingTimeVoiceResult?.success(false)
         pendingTimeVoiceResult = null
+        irrigationTimeAnnouncements.forEach { it.result?.success(false) }
         irrigationTimeAnnouncements.clear()
+        activeIrrigationAnnouncement?.result?.success(false)
         activeIrrigationAnnouncement = null
         irrigationTimeTtsToken++
         stopIrrigationAudio()

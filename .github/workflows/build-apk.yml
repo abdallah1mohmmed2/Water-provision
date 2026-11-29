@@ -71,6 +71,27 @@ jobs:
             printf "%s: " "$clip"
             ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$AUDIO_DIR/$clip.mp3"
           done
+      - name: Validate irrigation time audio bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="assets/audio/irrigation_time/irrigation_audio.zip"
+          OVERLAY="assets/audio/irrigation_time/extras_audio (1).zip"
+          test -s "$BASE"; test -s "$OVERLAY"
+          mkdir -p "$RUNNER_TEMP/time_audio/base" "$RUNNER_TEMP/time_audio/overlay" "$RUNNER_TEMP/time_audio/final"
+          unzip -q "$BASE" -d "$RUNNER_TEMP/time_audio/base"; unzip -q "$OVERLAY" -d "$RUNNER_TEMP/time_audio/overlay"
+          BASE_DIR="$RUNNER_TEMP/time_audio/base"; OVERLAY_DIR="$RUNNER_TEMP/time_audio/overlay"; FINAL_DIR="$RUNNER_TEMP/time_audio/final"
+          test "$(find "$BASE_DIR" -type f -iname '*.mp3' | wc -l)" -eq 76
+          expected=(from to and am pm); for h in $(seq 1 12); do expected+=("h_$h"); done; for n in $(seq 1 59); do expected+=("n_$n"); done
+          for name in "${expected[@]}"; do f="$(find "$BASE_DIR" -type f -name "$name.mp3" -print -quit)"; test -n "$f" && test -s "$f" || { echo "::error::Base audio missing $name.mp3"; exit 1; }; done
+          overlay_expected=(from and to am pm); test "$(find "$OVERLAY_DIR" -type f -iname '*.mp3' | wc -l)" -eq 5
+          for name in "${overlay_expected[@]}"; do f="$(find "$OVERLAY_DIR" -type f -name "$name.mp3" -print -quit)"; test -n "$f" && test -s "$f" || { echo "::error::Overlay clip missing $name.mp3"; exit 1; }; done
+          while IFS= read -r f; do cp "$f" "$FINAL_DIR/"; done < <(find "$BASE_DIR" -type f -iname '*.mp3')
+          while IFS= read -r f; do cp "$f" "$FINAL_DIR/"; done < <(find "$OVERLAY_DIR" -type f -iname '*.mp3')
+          test "$(find "$FINAL_DIR" -type f -iname '*.mp3' | wc -l)" -eq 76
+          for name in "${expected[@]}"; do test -s "$FINAL_DIR/$name.mp3" || { echo "::error::Final clip missing $name.mp3"; exit 1; }; done
+          while IFS= read -r f; do ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$f" >/dev/null; done < <(find "$FINAL_DIR" -type f -iname '*.mp3')
+          echo "Verified original bundle, five overlays, and 76 final MP3s with ffprobe."
       - name: تجهيز واختبار خادم المزامنة
         working-directory: ./server
         run: |
