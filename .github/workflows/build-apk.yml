@@ -17,7 +17,7 @@ jobs:
       - name: Install Linux SQLite development library
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsqlite3-dev
+          sudo apt-get install -y libsqlite3-dev ffmpeg
 
       - name: إعداد بيئة Java مع التخزين المؤقت
         uses: actions/setup-java@v3
@@ -45,8 +45,6 @@ jobs:
           set -euo pipefail
           ARCHIVE="assets/audio/irrigation_time/erp_alerts_audio.zip"
           test -s "$ARCHIVE"
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
           mkdir -p "$RUNNER_TEMP/erp_alert_audio"
           unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/erp_alert_audio"
           AUDIO_DIR="$RUNNER_TEMP/erp_alert_audio"
