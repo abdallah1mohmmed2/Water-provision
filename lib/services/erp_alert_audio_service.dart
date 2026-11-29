@@ -8,6 +8,8 @@ class ErpAlertAudioService {
 
   static const MethodChannel _channel = MethodChannel('saqia/erp_alert_voice');
   static Future<bool> Function(List<String> clips)? playerForTesting;
+  // Prevent startup and lifecycle-resume callbacks from racing on the first launch.
+  static bool _welcomeAttemptInProgress = false;
 
   static Future<bool> play(List<String> clips, {bool? enabled}) async {
     if ((enabled ?? true) == false || clips.isEmpty) return false;
@@ -116,7 +118,8 @@ class ErpAlertAudioService {
 
   /// Plays the promotional recording once per installation (not once per station).
   static Future<bool> welcomeOnce({bool? enabled}) async {
-    if ((enabled ?? true) == false) return false;
+    if ((enabled ?? true) == false || _welcomeAttemptInProgress) return false;
+    _welcomeAttemptInProgress = true;
     try {
       final marker = await _markerFile('welcome_promo_v1');
       if (await marker.exists()) return false;
@@ -125,6 +128,8 @@ class ErpAlertAudioService {
       return played;
     } catch (_) {
       return false;
+    } finally {
+      _welcomeAttemptInProgress = false;
     }
   }
 
@@ -157,5 +162,6 @@ class ErpAlertAudioService {
 
   static void resetForTesting() {
     playerForTesting = null;
+    _welcomeAttemptInProgress = false;
   }
 }
