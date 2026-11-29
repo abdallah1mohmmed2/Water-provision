@@ -5359,7 +5359,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         workerId = id;
         partnerId = null;
         history = [];
-        beneficiaryDiesel = 0;
+        partyDieselBalance = 0;
         _dropStaleLinks();
       });
     } else if (selectedType == 'partner') {
@@ -5369,7 +5369,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         workerId = null;
         partnerId = id;
         history = [];
-        beneficiaryDiesel = 0;
+        partyDieselBalance = 0;
         _dropStaleLinks();
       });
     } else {
@@ -5534,7 +5534,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     final isBeneficiary = partyType == 'beneficiary';
     final usedFuel = (type == 'diesel' || (type == 'equivalent_hybrid' && hybridSource == 'diesel')) ? c.dieselLiters : 0.0;
     final coveredFuel = isBeneficiary && (type == 'diesel' || (type == 'equivalent_hybrid' && hybridSource == 'diesel'))
-        ? beneficiaryDiesel.clamp(0.0, usedFuel).toDouble()
+        ? partyDieselBalance.clamp(0.0, usedFuel).toDouble()
         : 0.0;
     final borrowedFuel = isBeneficiary && (type == 'diesel' || (type == 'equivalent_hybrid' && hybridSource == 'diesel'))
         ? usedFuel - coveredFuel : 0.0;
