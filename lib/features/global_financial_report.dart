@@ -11,14 +11,14 @@ class GlobalFinancialData {
 }
 class GlobalFinancialReportService {
  final StationRepository repo; GlobalFinancialReportService(this.repo);
- static int netDistributable(int collections,int expenses)=>collections-expenses;
+ static DateTime inclusiveEndExclusive(DateTime? to,{DateTime? now}){final d=to??now??DateTime.now();return DateTime(d.year,d.month,d.day+1);}\n static int netDistributable(int collections,int expenses)=>collections-expenses;
  static int totalReceivable(Iterable<int> balances)=>balances.fold<int>(0,(sum,b)=>sum+(b>0?b:0));
  static int estimatePreviousDebtCollected(Iterable<Map<String,int>> parties)=>parties.fold<int>(0,(sum,p)=>sum+(p['prior_debt']??0).clamp(0,p['period_collections']??0).toInt());
  int n(Object? x)=>(x is num?x:num.tryParse('$x')??0).round();
  String range(String col,DateTime? f,DateTime? t,List<Object?> a){final w=<String>[];if(f!=null){w.add('date($col)>=date(?)');a.add(DateTime(f.year,f.month,f.day).toIso8601String());}if(t!=null){w.add('date($col)<=date(?)');a.add(DateTime(t.year,t.month,t.day).toIso8601String());}return w.isEmpty?'':' AND ${w.join(' AND ')}';}
  Future<GlobalFinancialData> load({DateTime? from,DateTime? to}) async {
  if(from!=null&&to!=null&&DateTime(from.year,from.month,from.day).isAfter(DateTime(to.year,to.month,to.day)))throw ArgumentError('الفترة غير صحيحة');
- final station=await repo.accounting.currentStationId();final cfg=await repo.settings();final endDate=to??DateTime.now();final endExclusive=DateTime(endDate.year,endDate.month,endDate.day+1);final end=endExclusive.toIso8601String();
+ final station=await repo.accounting.currentStationId();final cfg=await repo.settings();final endExclusive=inclusiveEndExclusive(to);final end=endExclusive.toIso8601String();
  final a=<Object?>[station];final rf=range('COALESCE(i.date,i.start_datetime)',from,to,a);final revenue=n((await repo.db.rawQuery("SELECT COALESCE(SUM(i.total_amount),0) v FROM irrigations i WHERE i.station_id=? AND i.status!='cancelled'$rf",a)).first['v']);
  final b=<Object?>[station];final pf=range('p.date',from,to,b);final collections=n((await repo.db.rawQuery("SELECT COALESCE(SUM(p.amount),0) v FROM payments p JOIN beneficiaries x ON x.id=p.beneficiary_id WHERE p.station_id=? AND p.status='posted'$pf",b)).first['v']);
  final c=<Object?>[station];final ef=range('e.date',from,to,c);final expenses=n((await repo.db.rawQuery("SELECT COALESCE(SUM(e.amount),0) v FROM expenses e WHERE e.station_id=? AND e.status='posted' AND e.partner_id IS NULL AND e.worker_id IS NULL$ef",c)).first['v']);
