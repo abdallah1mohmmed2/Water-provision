@@ -30,7 +30,7 @@ class MainActivity : FlutterFragmentActivity() {
     // Measured audible-end positions (ms) in the original MP3s, after their long trailing silence.
     // Keep originals unchanged; trim silence at runtime to avoid awkward gaps between words.
     private val audibleEndMs = mapOf(
-        "am" to 781, "and" to 386, "from" to 530, "to" to 416, "pm" to 843,
+        "am" to 911, "and" to 674, "from" to 730, "to" to 646, "pm" to 996,
         "h_1" to 1273, "h_2" to 1221, "h_3" to 1268, "h_4" to 1206,
         "h_5" to 1299, "h_6" to 1322, "h_7" to 1225, "h_8" to 1225,
         "h_9" to 1250, "h_10" to 1258, "h_11" to 1711, "h_12" to 1683,
@@ -54,7 +54,12 @@ class MainActivity : FlutterFragmentActivity() {
     private fun cachedIrrigationAudio(): File {
         val cache = File(cacheDir, "irrigation_time_audio")
         val expected = 76
-        if (cache.exists() && (cache.listFiles()?.count { it.extension == "mp3" } ?: 0) == expected) return cache
+        val replacementMarker = File(cache, ".replacement_audio_v1")
+        if (cache.exists() &&
+            (cache.listFiles()?.count { it.extension == "mp3" } ?: 0) == expected &&
+            replacementMarker.exists()
+        ) return cache
+
         cache.deleteRecursively()
         cache.mkdirs()
         ZipInputStream(assets.open("flutter_assets/assets/audio/irrigation_time/irrigation_audio.zip")).use { zip ->
@@ -67,10 +72,28 @@ class MainActivity : FlutterFragmentActivity() {
                 entry = zip.nextEntry
             }
         }
-        if ((cache.listFiles()?.count { it.extension == "mp3" } ?: 0) != expected) {
+
+        // Overlay the five user-supplied replacement clips on top of the unchanged base bundle.
+        val allowedReplacements = setOf("from.mp3", "and.mp3", "to.mp3", "am.mp3", "pm.mp3")
+        ZipInputStream(assets.open("flutter_assets/assets/audio/irrigation_time/extras_audio (1).zip")).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                val fileName = File(entry.name).name
+                if (!entry.isDirectory && fileName in allowedReplacements && !entry.name.contains("..")) {
+                    FileOutputStream(File(cache, fileName)).use { output -> zip.copyTo(output) }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+
+        if ((cache.listFiles()?.count { it.extension == "mp3" } ?: 0) != expected ||
+            allowedReplacements.any { !File(cache, it).exists() }
+        ) {
             cache.deleteRecursively()
             throw IllegalStateException("Irrigation audio bundle incomplete")
         }
+        replacementMarker.writeText("v1")
         return cache
     }
 
@@ -108,7 +131,7 @@ class MainActivity : FlutterFragmentActivity() {
         val player = MediaPlayer()
         irrigationAudioPlayer = player
         val clipId = file.nameWithoutExtension
-        val startTrimMs = 70
+        val startTrimMs = when (clipId) {\n            "am" -> 175\n            "and" -> 245\n            "from" -> 240\n            "pm" -> 205\n            "to" -> 255\n            else -> 70\n        }
         var initialResultSent = false
         fun replyInitial(value: Boolean) {
             if (!initialResultSent) {
