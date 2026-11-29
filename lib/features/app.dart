@@ -6632,7 +6632,17 @@ int? parseClock(String raw) {
       // لا ننقل الوقت إلا بعد نجاح حفظ السقاية والقيد المحاسبي.
       nextStartFromPreviousEnd = effectiveEnd;
       if (mounted) setState(() => saved = true);
-      unawaited(ErpAlertAudioService.announceDuration(minutes, enabled: AppPrefs.current.sound));
+      final durationRows = await widget.r.db.query(
+        'irrigations',
+        columns: ['chargeable_minutes'],
+        where: 'id=?',
+        whereArgs: [irrigationId],
+        limit: 1,
+      );
+      final voiceDurationMinutes = durationRows.isEmpty
+          ? minutes
+          : ((durationRows.first['chargeable_minutes'] as num?)?.toInt() ?? minutes);
+      unawaited(ErpAlertAudioService.announceDuration(voiceDurationMinutes, enabled: AppPrefs.current.sound));
       final irrigationReceipt = partyType == 'beneficiary' ? (int.tryParse(paid.text) ?? 0) : 0;
       if (irrigationReceipt > 0) {
         unawaited(ErpAlertAudioService.announceReceipt(irrigationReceipt, enabled: AppPrefs.current.sound));
