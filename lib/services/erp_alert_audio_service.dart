@@ -55,13 +55,18 @@ class ErpAlertAudioService {
     return result;
   }
 
-  static List<String> _numberSequence(int value) =>
-      value <= 999 ? _under1000(value) : _numberWithThousands(value);
+  static List<String> _numberSequence(int value) {
+    if (value == 0) return const ['tts:0'];
+    if (value < 0) return const [];
+    return value <= 999 ? _under1000(value) : _numberWithThousands(value);
+  }
 
   static List<String> dieselRemainingSequence(num liters) {
-    final rounded = liters.round();
-    if (rounded <= 0) return const [];
-    return ['diesel_rem_prefix', ..._numberSequence(rounded), 'liter'];
+    if (liters <= 0) return const [];
+    final number = liters % 1 == 0
+        ? _numberSequence(liters.toInt())
+        : ['tts:${liters.toStringAsFixed(1)}'];
+    return ['diesel_rem_prefix', ...number, 'liter'];
   }
 
   static List<String> irrigationDurationSequence(int minutes) {
@@ -112,11 +117,15 @@ class ErpAlertAudioService {
   /// Plays the promotional recording once per installation (not once per station).
   static Future<bool> welcomeOnce({bool? enabled}) async {
     if ((enabled ?? true) == false) return false;
-    final marker = await _markerFile('welcome_promo_v1');
-    if (await marker.exists()) return false;
-    final played = await play(const ['welcome_promo'], enabled: enabled);
-    if (played) await marker.writeAsString('played');
-    return played;
+    try {
+      final marker = await _markerFile('welcome_promo_v1');
+      if (await marker.exists()) return false;
+      final played = await play(const ['welcome_promo'], enabled: enabled);
+      if (played) await marker.writeAsString('played');
+      return played;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Prevent oil reminders from being repeated more often than every three hours.
