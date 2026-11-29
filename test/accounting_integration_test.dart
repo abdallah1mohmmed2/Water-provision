@@ -153,7 +153,8 @@ void main() {
       'created_at': date.toIso8601String(), 'updated_at': date.toIso8601String(),
     });
     await irrigation(priorDay, 5000);
-    final inPeriodIrrigationId = await irrigation(reportDay, 3000);\n    await irrigation(reportDay, 1000, type: 'diesel');\n    await irrigation(reportDay, 2000, type: 'equivalent_hybrid', hybridSource: 'solar');\n    await svc.addExpense(category: 'maintenance', title: 'مصروف محطة اختبار التقرير', amount: 300, date: reportDay, paymentMethodId: 1, cashboxId: 1);
+    final inPeriodIrrigationId = await irrigation(reportDay, 3000);
+    await irrigation(reportDay, 1000, type: 'diesel');\n    await irrigation(reportDay, 2000, type: 'equivalent_hybrid', hybridSource: 'solar');\n    await svc.addExpense(category: 'maintenance', title: 'مصروف محطة اختبار التقرير', amount: 300, date: reportDay, paymentMethodId: 1, cashboxId: 1);
     final paymentId = await svc.receivePayment(beneficiaryId: beneficiaryId, amount: 2500, paymentMethodId: 1, cashboxId: 1);
     await db.update('payments', {'date': reportDay.toIso8601String()}, 'id=?', [paymentId]);
     final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
