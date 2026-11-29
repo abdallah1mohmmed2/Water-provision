@@ -30,6 +30,29 @@ void main() {
     });
   });
 
+  group('oil reminder interval', () {
+    final base = DateTime(2026, 11, 29, 9);
+
+    test('first reminder and exact three-hour boundary are due', () {
+      expect(ErpAlertAudioService.isOilReminderDue(null, base), isTrue);
+      expect(
+        ErpAlertAudioService.isOilReminderDue(base, base.add(const Duration(hours: 3))),
+        isTrue,
+      );
+    });
+
+    test('reminder is suppressed before three hours and after clock rollback', () {
+      expect(
+        ErpAlertAudioService.isOilReminderDue(base, base.add(const Duration(hours: 2, minutes: 59))),
+        isFalse,
+      );
+      expect(
+        ErpAlertAudioService.isOilReminderDue(base, base.subtract(const Duration(minutes: 5))),
+        isFalse,
+      );
+    });
+  });
+
   group('ERP alert phrase sequences', () {
     test('diesel remaining amount and liter unit', () {
       expect(ErpAlertAudioService.dieselRemainingSequence(23), [
