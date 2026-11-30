@@ -46,6 +46,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var erpAlertAudioTts: android.speech.tts.TextToSpeech? = null
     private var erpAlertAudioTtsReady = false
     private var erpAlertAudioTtsPending: (() -> Unit)? = null
+    private var erpAlertAudioTtsCurrentClip: String? = null
     private var erpAlertAudioToken = 0
     private var erpAlertAudioTtsSpeaking = false
     private data class IrrigationTimeAnnouncement(
@@ -204,6 +205,10 @@ class MainActivity : FlutterFragmentActivity() {
             // Time voice has priority: cancel ERP TTS and inter-clip pause, but let
             // an already-playing ERP MP3 finish naturally before taking the shared lane.
             if (erpAlertAudioTtsSpeaking) {
+                // A number TTS segment is dequeued before speaking; put it back so
+                // irrigation priority does not silently drop part of the ERP event.
+                erpAlertAudioTtsCurrentClip?.let { erpAlertAudioQueue.add(0, it) }
+                erpAlertAudioTtsCurrentClip = null
                 erpAlertAudioToken++
                 erpAlertAudioTts?.stop()
                 erpAlertAudioTtsSpeaking = false
@@ -447,6 +452,7 @@ class MainActivity : FlutterFragmentActivity() {
             unifiedAudioPlayerOwner = null
         }
         erpAlertAudioTtsPending = null
+        erpAlertAudioTtsCurrentClip = null
         erpAlertAudioTtsSpeaking = false
         erpAlertAudioTts?.stop()
         pumpIrrigationTimeAnnouncements()
@@ -581,6 +587,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun speakErpAlertNumber(text: String, token: Int, onDone: () -> Unit) {
         erpAlertAudioTtsPending = onDone
+        erpAlertAudioTtsCurrentClip = "tts:$text"
         erpAlertAudioTtsSpeaking = true
         if (erpAlertAudioTts == null) {
             erpAlertAudioTts = android.speech.tts.TextToSpeech(this) { status ->
@@ -588,6 +595,7 @@ class MainActivity : FlutterFragmentActivity() {
                 val engine = erpAlertAudioTts
                 if (engine == null || status != android.speech.tts.TextToSpeech.SUCCESS) {
                     erpAlertAudioTtsSpeaking = false
+                    erpAlertAudioTtsCurrentClip = null
                     val callback = erpAlertAudioTtsPending
                     erpAlertAudioTtsPending = null
                     callback?.invoke()
@@ -600,6 +608,7 @@ class MainActivity : FlutterFragmentActivity() {
                 if (erpAlertAudioTtsReady) speakErpAlertTts(text, token)
                 else {
                     erpAlertAudioTtsSpeaking = false
+                    erpAlertAudioTtsCurrentClip = null
                     val callback = erpAlertAudioTtsPending
                     erpAlertAudioTtsPending = null
                     callback?.invoke()
@@ -610,6 +619,7 @@ class MainActivity : FlutterFragmentActivity() {
             speakErpAlertTts(text, token)
         } else {
             erpAlertAudioTtsSpeaking = false
+            erpAlertAudioTtsCurrentClip = null
             val callback = erpAlertAudioTtsPending
             erpAlertAudioTtsPending = null
             callback?.invoke()
@@ -623,6 +633,7 @@ class MainActivity : FlutterFragmentActivity() {
                     erpAlertAudioHandler.post {
                         if (token != erpAlertAudioToken) return@post
                         erpAlertAudioTtsSpeaking = false
+                        erpAlertAudioTtsCurrentClip = null
                         val callback = erpAlertAudioTtsPending
                         erpAlertAudioTtsPending = null
                         callback?.invoke()
@@ -646,13 +657,14 @@ class MainActivity : FlutterFragmentActivity() {
         )
         if (status == android.speech.tts.TextToSpeech.ERROR) {
             erpAlertAudioTtsSpeaking = false
+            erpAlertAudioTtsCurrentClip = null
             val callback = erpAlertAudioTtsPending
             erpAlertAudioTtsPending = null
             callback?.invoke()
         }
     }
 
-    private fun startPendingIrrigationAnnouncement() {
+    private fun startPendingIrrigationAnnouncement {
         pumpIrrigationTimeAnnouncements()
     }
 
