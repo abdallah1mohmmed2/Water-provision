@@ -429,6 +429,68 @@ void main() {
         paidAmount: 0,
       );
 
+  test('خصم الغيم من استحقاق العامل بالساعة فقط مع بقاء الإيرادات وحساب النسبة كما هي', () async {
+    await useSolar6000();
+    await db.update('workers', {'active': 0}, 'id>?', [0]);
+    await db.update('partners', {'active': 0}, 'id>?', [0]);
+
+    final start = DateTime(2044, 4, 8, 8);
+    final hourly = await db.insert('workers', {
+      'name': 'عامل اختبار خصم الغيم بالساعة',
+      'pay_type': 'hourly',
+      'hourly_rate': 700,
+      'active': 1,
+    });
+    final percentage = await db.insert('workers', {
+      'name': 'عامل اختبار النسبة مع الغيم',
+      'pay_type': 'percentage',
+      'percentage_rate': 10,
+      'active': 1,
+    });
+    final fixed = await db.insert('workers', {
+      'name': 'عامل راتب ثابت مع الغيم',
+      'pay_type': 'fixed',
+      'fixed_salary': 5000,
+      'active': 1,
+    });
+    final beneficiary = await db.insert('beneficiaries', {
+      'name': 'مستفيد اختبار الغيم واستحقاق العمال',
+      'created_at': start.toIso8601String(),
+      'updated_at': start.toIso8601String(),
+    });
+
+    final irrigationId = await svc.recordIrrigation(
+      stationId: 1,
+      pumpId: 1,
+      beneficiaryId: beneficiary,
+      start: start,
+      end: start.add(const Duration(hours: 1)),
+      systemType: 'solar',
+      waterRate: 0,
+      litersPerHour: 0,
+      dieselPrice: 0,
+      solarRate: 6000,
+      thirdRate: 0,
+      cloudMinutes: 30,
+      paidAmount: 0,
+    );
+
+    // 60 minutes total, 30 cloud: invoice/revenue stays governed by current
+    // cloud behavior (3,000), hourly wage is 30 minutes (350), percentage
+    // remains 10% of current irrigation amount (300), fixed salary untouched.
+    final irrigation = (await db.query('irrigations', where: 'id=?', whereArgs: [irrigationId])).single;
+    expect(irrigation['minutes'], 60);
+    expect(irrigation['cloud_minutes'], 30);
+    expect(irrigation['total_amount'], 3000);
+    expect(await glPayable('2100', 'worker_id', hourly), 350);
+    expect(await glPayable('2100', 'worker_id', percentage), 300);
+    expect(await glPayable('2100', 'worker_id', fixed), 0);
+    expect((await svc.workerBalance(hourly))['balance'], 350);
+    expect((await svc.workerBalance(percentage))['balance'], 300);
+    expect((await svc.workerBalance(fixed))['balance'], 0);
+    expect(await accountNet('4000'), 3000);
+  });
+
   test('تعديل السقاية يعيد احتساب أجور العمال وحصص الشركاء دون مضاعفة الرصيد التراكمي', () async {
     await useSolar6000();
     await db.update('workers', {'active': 0}, 'id>?', [0]);
