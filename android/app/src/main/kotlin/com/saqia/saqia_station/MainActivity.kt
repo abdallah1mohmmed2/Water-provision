@@ -668,7 +668,7 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun startPendingIrrigationAnnouncement {
+    private fun startPendingIrrigationAnnouncement() {
         pumpIrrigationTimeAnnouncements()
     }
 
