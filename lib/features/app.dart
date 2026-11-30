@@ -6,6 +6,7 @@ import '../core/party_diesel_rate.dart';
 import 'party_diesel_rate_field.dart';
 import '../services/diesel_report_columns.dart';
 import 'party_diesel_balance.dart';
+import 'party_list_summary_card.dart';
 import '../core/diesel_quantity.dart';
 import 'beneficiary_irrigation_menu.dart';
 import '../domain/accounting/beneficiary_irrigation_actions.dart';
@@ -5118,6 +5119,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
                   },
                 ),
         ),
+        PartyListSummaryCard(rows: rows, partyType: 'beneficiary', title: 'ملخص المستفيدين', showDiesel: dieselDeliveryEnabled),
       ],
     ),
   );
@@ -11482,6 +11484,7 @@ style: TextStyle(
                     },
                   ),
           ),
+          PartyListSummaryCard(rows: rows, partyType: 'worker', title: 'ملخص العمال', showDiesel: dieselDeliveryEnabled),
         ],
       ),
     );
@@ -12098,6 +12101,7 @@ style: TextStyle(
                     },
                   ),
           ),
+          PartyListSummaryCard(rows: rows, partyType: 'partner', title: 'ملخص الشركاء', showDiesel: dieselDeliveryEnabled),
         ],
       ),
     );
