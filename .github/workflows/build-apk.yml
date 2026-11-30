@@ -39,59 +39,40 @@ jobs:
       - name: جلب الحزم والمكتبات
         run: flutter pub get
 
-      - name: Validate ERP alert audio bundle
+      - name: Validate unified Saqia audio bundle
         shell: bash
         run: |
           set -euo pipefail
-          ARCHIVE="assets/audio/irrigation_time/erp_alerts_audio.zip"
-          test -s "$ARCHIVE"
-          mkdir -p "$RUNNER_TEMP/erp_alert_audio"
-          unzip -q "$ARCHIVE" -d "$RUNNER_TEMP/erp_alert_audio"
-          AUDIO_DIR="$RUNNER_TEMP/erp_alert_audio"
+          ZIP="assets/audio/irrigation_time/saqia_audio_bundle.zip"
+          MANIFEST="assets/audio/saqia_audio_manifest.json"
+          test -s "$ZIP"; test -s "$MANIFEST"
+          EXPECTED_SHA="$(python3 -c 'import json; print(json.load(open("'"$MANIFEST"'"))["bundleSha256"])')"
+          EXPECTED_COUNT="$(python3 -c 'import json; print(json.load(open("'"$MANIFEST"'"))["expectedMp3Count"])')"
+          ACTUAL_SHA="$(sha256sum "$ZIP" | cut -d" " -f1)"
+          echo "Bundle SHA-256: $ACTUAL_SHA"
+          test "$ACTUAL_SHA" = "$EXPECTED_SHA" || { echo "::error::Unified audio bundle checksum mismatch"; exit 1; }
+          test "$EXPECTED_COUNT" -eq 201
+          mkdir -p "$RUNNER_TEMP/saqia_audio_bundle"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/saqia_audio_bundle"
+          AUDIO_DIR="$RUNNER_TEMP/saqia_audio_bundle/saqia_audio_bundle"
+          test -d "$AUDIO_DIR"
           MP3_COUNT="$(find "$AUDIO_DIR" -type f -iname '*.mp3' | wc -l)"
-          echo "MP3 count: $MP3_COUNT (expected 125)"
-          test "$MP3_COUNT" -eq 125
-          required=(
-            conflict_owner diesel_rem_prefix end_before_start expense_prefix
-            hour_unit liter minute_unit oil_change_alert partner_share_required
-            receipt_prefix riyal thousand_1 thousand_2 thousand_unit
-            total_duration_prefix welcome_promo worker_salary_required
-          )
+          echo "MP3 count: $MP3_COUNT (expected $EXPECTED_COUNT)"
+          test "$MP3_COUNT" -eq "$EXPECTED_COUNT"
+          required=(from to and am pm)
+          for h in $(seq 1 12); do required+=("h_$h"); done
+          for n in $(seq 1 59); do required+=("n_$n"); done
           for n in $(seq 1 99); do required+=("num_$n"); done
           for n in $(seq 1 9); do required+=("hundred_$n"); done
+          required+=(thousand_1 thousand_2 thousand_unit riyal liter hour_unit minute_unit)
+          required+=(conflict_owner diesel_rem_prefix end_before_start expense_prefix oil_change_alert partner_share_required receipt_prefix total_duration_prefix welcome_promo worker_salary_required)
           for clip in "${required[@]}"; do
-            test -s "$AUDIO_DIR/$clip.mp3" || { echo "::error::Missing clip $clip.mp3"; exit 1; }
+            test -s "$AUDIO_DIR/$clip.mp3" || { echo "::error::Unified bundle missing $clip.mp3"; exit 1; }
           done
           while IFS= read -r file; do
             ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$file" >/dev/null
           done < <(find "$AUDIO_DIR" -type f -iname '*.mp3')
-          echo "All 125 ERP audio clips are present and valid MP3 files."
-          echo "Sample clip durations (seconds):"
-          for clip in conflict_owner diesel_rem_prefix end_before_start expense_prefix hour_unit liter minute_unit oil_change_alert partner_share_required receipt_prefix riyal total_duration_prefix welcome_promo worker_salary_required num_1 num_45 num_99 hundred_1 thousand_1 thousand_2 thousand_unit; do
-            printf "%s: " "$clip"
-            ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$AUDIO_DIR/$clip.mp3"
-          done
-      - name: Validate irrigation time audio bundles
-        shell: bash
-        run: |
-          set -euo pipefail
-          BASE="assets/audio/irrigation_time/irrigation_audio.zip"
-          OVERLAY="assets/audio/irrigation_time/extras_audio (1).zip"
-          test -s "$BASE"; test -s "$OVERLAY"
-          mkdir -p "$RUNNER_TEMP/time_audio/base" "$RUNNER_TEMP/time_audio/overlay" "$RUNNER_TEMP/time_audio/final"
-          unzip -q "$BASE" -d "$RUNNER_TEMP/time_audio/base"; unzip -q "$OVERLAY" -d "$RUNNER_TEMP/time_audio/overlay"
-          BASE_DIR="$RUNNER_TEMP/time_audio/base"; OVERLAY_DIR="$RUNNER_TEMP/time_audio/overlay"; FINAL_DIR="$RUNNER_TEMP/time_audio/final"
-          test "$(find "$BASE_DIR" -type f -iname '*.mp3' | wc -l)" -eq 76
-          expected=(from to and am pm); for h in $(seq 1 12); do expected+=("h_$h"); done; for n in $(seq 1 59); do expected+=("n_$n"); done
-          for name in "${expected[@]}"; do f="$(find "$BASE_DIR" -type f -name "$name.mp3" -print -quit)"; test -n "$f" && test -s "$f" || { echo "::error::Base audio missing $name.mp3"; exit 1; }; done
-          overlay_expected=(from and to am pm); test "$(find "$OVERLAY_DIR" -type f -iname '*.mp3' | wc -l)" -eq 5
-          for name in "${overlay_expected[@]}"; do f="$(find "$OVERLAY_DIR" -type f -name "$name.mp3" -print -quit)"; test -n "$f" && test -s "$f" || { echo "::error::Overlay clip missing $name.mp3"; exit 1; }; done
-          while IFS= read -r f; do cp "$f" "$FINAL_DIR/"; done < <(find "$BASE_DIR" -type f -iname '*.mp3')
-          while IFS= read -r f; do cp "$f" "$FINAL_DIR/"; done < <(find "$OVERLAY_DIR" -type f -iname '*.mp3')
-          test "$(find "$FINAL_DIR" -type f -iname '*.mp3' | wc -l)" -eq 76
-          for name in "${expected[@]}"; do test -s "$FINAL_DIR/$name.mp3" || { echo "::error::Final clip missing $name.mp3"; exit 1; }; done
-          while IFS= read -r f; do ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$f" >/dev/null; done < <(find "$FINAL_DIR" -type f -iname '*.mp3')
-          echo "Verified original bundle, five overlays, and 76 final MP3s with ffprobe."
+          echo "Verified unified bundle checksum, all 201 required clips, and ffprobe readability."
       - name: تجهيز واختبار خادم المزامنة
         working-directory: ./server
         run: |
