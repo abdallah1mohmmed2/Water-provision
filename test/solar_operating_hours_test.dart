@@ -2,6 +2,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:saqia_station/services/solar_operating_hours.dart';
 
 void main() {
+  group('solar source applicability', () {
+    test('solar system and hybrid solar are enforced; diesel sources are not', () {
+      expect(SolarOperatingHours.shouldEnforce(systemType: 'solar'), isTrue);
+      expect(SolarOperatingHours.shouldEnforce(
+        systemType: 'equivalent_hybrid', hybridSource: 'solar',
+      ), isTrue);
+      expect(SolarOperatingHours.shouldEnforce(
+        systemType: 'equivalent_hybrid', hybridSource: 'diesel',
+      ), isFalse);
+      expect(SolarOperatingHours.shouldEnforce(systemType: 'diesel'), isFalse);
+    });
+  });
+
   group('solar operating window', () {
     test('defaults are 05:00 to 18:30 and parse valid values', () {
       expect(SolarOperatingHours.defaultSunrise, '05:00');
