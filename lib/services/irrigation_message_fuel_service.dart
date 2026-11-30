@@ -13,7 +13,7 @@ class IrrigationMessageFuelService {
       final rows = await tx.query('irrigations', where: 'id=? AND station_id=?', whereArgs: [id, station]);
       if (rows.isEmpty) throw StateError('السقاية لا تتبع المحطة الحالية');
       final row = rows.single;
-      if (!['diesel', 'equivalent_hybrid'].contains(row['system_type']) || row['status'] != 'posted') {
+      if (row['status'] != 'posted' ||\n          row['system_type'] == 'solar' ||\n          (row['system_type'] == 'equivalent_hybrid' && row['hybrid_source'] != 'diesel') ||\n          !['diesel', 'equivalent_hybrid'].contains(row['system_type'])) {
         return <String, Object?>{};
       }
       final type = '${row['party_type']}';
