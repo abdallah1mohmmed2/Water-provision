@@ -488,7 +488,7 @@ void main() {
     expect((await svc.workerBalance(hourly))['balance'], 350);
     expect((await svc.workerBalance(percentage))['balance'], 300);
     expect((await svc.workerBalance(fixed))['balance'], 0);
-    expect(await accountNet('4000'), 3000);
+    expect(await accountNet('4000'), -3000);
   });
 
   test('تعديل السقاية يعيد احتساب أجور العمال وحصص الشركاء دون مضاعفة الرصيد التراكمي', () async {
