@@ -3338,4 +3338,57 @@ void main() {
     }
   });
 
+  test('مستحقات الشركاء والعمال في التقرير العام تتوقف عند نهاية الفترة المختارة', () async {
+    final repo = StationRepository(db);
+    final stationId = await repo.accounting.currentStationId();
+    final from = DateTime(2035, 1, 1);
+    final to = DateTime(2035, 1, 31);
+    final before = await repo.partnerProfitSummary(from: from, to: to);
+
+    Future<void> liabilityEntry({
+      required DateTime date,
+      required String accountCode,
+      required int amount,
+      required String ref,
+    }) async {
+      final accounts = await db.query(
+        "SELECT code,id FROM accounts WHERE code IN ('1000',?)",
+        args: [accountCode],
+      );
+      final ids = {for (final row in accounts) '${row['code']}': row['id']};
+      final entryId = await db.insert('journal_entries', {
+        'station_id': stationId,
+        'date': date.toIso8601String(),
+        'reference_type': 'test_period_liability',
+        'reference_id': null,
+        'description': ref,
+        'status': 'posted',
+        'created_at': DateTime.now().toIso8601String(),
+      });
+      await db.insert('journal_lines', {
+        'journal_entry_id': entryId,
+        'account_id': ids['1000'],
+        'debit': amount,
+        'credit': 0,
+        'memo': ref,
+      });
+      await db.insert('journal_lines', {
+        'journal_entry_id': entryId,
+        'account_id': ids[accountCode],
+        'debit': 0,
+        'credit': amount,
+        'memo': ref,
+      });
+    }
+
+    await liabilityEntry(date: DateTime(2035, 1, 15), accountCode: '2100', amount: 750, ref: 'worker period accrual');
+    await liabilityEntry(date: DateTime(2035, 1, 15), accountCode: '2200', amount: 1250, ref: 'partner period accrual');
+    await liabilityEntry(date: DateTime(2035, 2, 1), accountCode: '2100', amount: 9000, ref: 'worker after period');
+    await liabilityEntry(date: DateTime(2035, 2, 1), accountCode: '2200', amount: 11000, ref: 'partner after period');
+
+    final after = await repo.partnerProfitSummary(from: from, to: to);
+    expect(after['worker_due'], (before['worker_due'] as num).round() + 750);
+    expect(after['partner_due'], (before['partner_due'] as num).round() + 1250);
+  });
+
 }
