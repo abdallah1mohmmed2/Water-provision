@@ -225,10 +225,10 @@ void main() {
         referenceNumber: 'HISTORY-SELECTED',
       ));
       print('PARTY_HISTORY_STAGE: payments inserted');
-      await tester.pumpWidget(MaterialApp(home: PaymentsPage(
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: PaymentsPage(
         repo, userId: 1, initialTarget: 'beneficiary',
         initialPartyId: selected['id'] as int, partyOnly: true,
-      )));
+      ))));
       print('PARTY_HISTORY_STAGE: page pumped');
       await waitFor(tester, () => find.textContaining('HISTORY-SELECTED').evaluate().isNotEmpty);
       print('PARTY_HISTORY_STAGE: history visible');
