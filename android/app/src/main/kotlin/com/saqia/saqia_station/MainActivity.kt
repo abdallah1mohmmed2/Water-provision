@@ -24,7 +24,15 @@ class MainActivity : FlutterFragmentActivity() {
     private var pendingTimeVoiceResult: MethodChannel.Result? = null
     private var timeVoiceSequence = 0
     private var irrigationTimeTtsToken = 0
-    private var irrigationAudioPlayer: MediaPlayer? = null
+    // Single native MediaPlayer shared by both audio domains; arbitration queues
+    // prevent simultaneous ownership and enforce irrigation-time priority.
+    private var unifiedAudioPlayer: MediaPlayer? = null
+    private var irrigationAudioPlayer: MediaPlayer?
+        get() = unifiedAudioPlayer
+        set(value) { unifiedAudioPlayer = value }
+    private var erpAlertAudioPlayer: MediaPlayer?
+        get() = unifiedAudioPlayer
+        set(value) { unifiedAudioPlayer = value }
     private val irrigationAudioQueue = mutableListOf<File>()
     private val irrigationAudioHandler = Handler(Looper.getMainLooper())
     private var irrigationAudioTrimRunnable: Runnable? = null
@@ -89,58 +97,69 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun cachedIrrigationAudio(): File {
-        val cache = File(cacheDir, "irrigation_time_audio")
-        val expectedNames = buildSet {
+    private fun cachedUnifiedAudio(): File {
+        val cache = File(cacheDir, "saqia_unified_audio_v1")
+        val manifest = org.json.JSONObject(
+            assets.open("flutter_assets/assets/audio/saqia_audio_manifest.json")
+                .bufferedReader().use { it.readText() }
+        )
+        val expectedBundleSha = manifest.getString("bundleSha256")
+        val expectedCount = manifest.getInt("expectedMp3Count")
+        val requiredNames = buildSet {
             addAll(listOf("from.mp3", "to.mp3", "and.mp3", "am.mp3", "pm.mp3"))
             for (hour in 1..12) add("h_$hour.mp3")
             for (minute in 1..59) add("n_$minute.mp3")
+            for (number in 1..99) add("num_$number.mp3")
+            for (hundred in 1..9) add("hundred_$hundred.mp3")
+            addAll(listOf("thousand_1.mp3", "thousand_2.mp3", "thousand_unit.mp3"))
+            addAll(listOf("riyal.mp3", "liter.mp3", "hour_unit.mp3", "minute_unit.mp3"))
+            addAll(listOf(
+                "conflict_owner.mp3", "diesel_rem_prefix.mp3", "end_before_start.mp3",
+                "expense_prefix.mp3", "oil_change_alert.mp3", "partner_share_required.mp3",
+                "receipt_prefix.mp3", "total_duration_prefix.mp3", "welcome_promo.mp3",
+                "worker_salary_required.mp3"
+            ))
         }
-        val replacementMarker = File(cache, ".replacement_audio_v4")
+        val marker = File(cache, ".bundle_sha256")
         fun cacheIsValid(): Boolean {
-            val files = cache.listFiles()?.filter { it.extension == "mp3" } ?: return false
-            return cache.exists() && replacementMarker.exists() &&
-                files.map { it.name }.toSet() == expectedNames &&
-                files.all { isPlayableAudioFile(it) }
+            val files = cache.listFiles()?.filter { it.extension.equals("mp3", true) } ?: return false
+            return marker.isFile && marker.readText().trim() == expectedBundleSha &&
+                files.map { it.name }.toSet() == requiredNames &&
+                files.size == expectedCount && files.all { isPlayableAudioFile(it) }
         }
         if (cacheIsValid()) return cache
 
         cache.deleteRecursively()
         cache.mkdirs()
-        ZipInputStream(assets.open("flutter_assets/assets/audio/irrigation_time/irrigation_audio.zip")).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                if (!entry.isDirectory && entry.name.endsWith(".mp3") && !entry.name.contains("..")) {
-                    FileOutputStream(File(cache, File(entry.name).name)).use { output -> zip.copyTo(output) }
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-
-        // Overlay the five user-supplied replacement clips on top of the unchanged base bundle.
-        val allowedReplacements = setOf("from.mp3", "and.mp3", "to.mp3", "am.mp3", "pm.mp3")
-        ZipInputStream(assets.open("flutter_assets/assets/audio/irrigation_time/extras_audio (1).zip")).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                val fileName = File(entry.name).name
-                if (!entry.isDirectory && fileName in allowedReplacements && !entry.name.contains("..")) {
-                    FileOutputStream(File(cache, fileName)).use { output -> zip.copyTo(output) }
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-
-        val extracted = cache.listFiles()?.filter { it.extension == "mp3" } ?: emptyList()
-        if (extracted.map { it.name }.toSet() != expectedNames ||
-            extracted.any { !isPlayableAudioFile(it) } ||
-            allowedReplacements.any { !File(cache, it).exists() }
-        ) {
+        val bundlePath = "flutter_assets/assets/audio/irrigation_time/saqia_audio_bundle.zip"
+        val bundleBytes = assets.open(bundlePath).use { it.readBytes() }
+        val actualBundleSha = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(bundleBytes).joinToString("") { "%02x".format(it) }
+        if (actualBundleSha != expectedBundleSha) {
             cache.deleteRecursively()
-            throw IllegalStateException("Irrigation audio bundle incomplete")
+            throw IllegalStateException("Unified audio bundle checksum mismatch")
         }
-        replacementMarker.writeText("v4")
+        ZipInputStream(bundleBytes.inputStream()).use { zip ->
+            var entry = zip.nextEntry
+            while (entry != null) {
+                if (!entry.isDirectory && entry.name.endsWith(".mp3", true) &&
+                    !entry.name.contains("..") && entry.name.startsWith("saqia_audio_bundle/")) {
+                    val name = File(entry.name).name
+                    if (name in requiredNames) {
+                        FileOutputStream(File(cache, name)).use { output -> zip.copyTo(output) }
+                    }
+                }
+                zip.closeEntry()
+                entry = zip.nextEntry
+            }
+        }
+        val extracted = cache.listFiles()?.filter { it.extension.equals("mp3", true) } ?: emptyList()
+        if (extracted.size != expectedCount || extracted.map { it.name }.toSet() != requiredNames ||
+            extracted.any { !isPlayableAudioFile(it) }) {
+            cache.deleteRecursively()
+            throw IllegalStateException("Unified audio bundle extraction/validation failed")
+        }
+        marker.writeText(expectedBundleSha)
         return cache
     }
 
@@ -173,8 +192,19 @@ class MainActivity : FlutterFragmentActivity() {
             erpAlertAudioTtsSpeaking || erpAlertAudioRunnable != null
 
     private fun pumpIrrigationTimeAnnouncements() {
-        if (activeIrrigationAnnouncement != null || erpAlertAudioPlayer != null ||
-            erpAlertAudioTtsSpeaking || erpAlertAudioRunnable != null) return
+        if (activeIrrigationAnnouncement != null || erpAlertAudioPlayer != null) return
+        if (irrigationTimeAnnouncements.isNotEmpty()) {
+            // Time voice has priority: cancel ERP TTS and inter-clip pause, but let
+            // an already-playing ERP MP3 finish naturally before taking the shared lane.
+            if (erpAlertAudioTtsSpeaking) {
+                erpAlertAudioToken++
+                erpAlertAudioTts?.stop()
+                erpAlertAudioTtsSpeaking = false
+                erpAlertAudioTtsPending = null
+            }
+            erpAlertAudioRunnable?.let { erpAlertAudioHandler.removeCallbacks(it) }
+            erpAlertAudioRunnable = null
+        }
         if (irrigationTimeAnnouncements.isEmpty()) {
             // Irrigation announcements have strict priority; ERP starts only after this queue drains.
             pumpErpAlertsWhenIrrigationIdle()
@@ -185,7 +215,7 @@ class MainActivity : FlutterFragmentActivity() {
         val clips = announcement.clips
         if (clips != null) {
             try {
-                val cache = cachedIrrigationAudio()
+                val cache = cachedUnifiedAudio()
                 stopIrrigationAudio()
                 irrigationAudioQueue.addAll(clips.map { File(cache, it + ".mp3") })
                 playNextIrrigationClip()
@@ -390,36 +420,6 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun cachedErpAlertAudio(): File {
-        val cache = File(cacheDir, "erp_alert_voice_audio")
-        val expected = 125
-        val marker = File(cache, ".erp_alert_voice_v1")
-        if (cache.exists() &&
-            (cache.listFiles()?.count { it.extension == "mp3" } ?: 0) == expected &&
-            marker.exists()
-        ) return cache
-
-        cache.deleteRecursively()
-        cache.mkdirs()
-        ZipInputStream(assets.open("flutter_assets/assets/audio/irrigation_time/erp_alerts_audio.zip")).use { zip ->
-            var entry = zip.nextEntry
-            while (entry != null) {
-                val name = File(entry.name).name
-                if (!entry.isDirectory && name.endsWith(".mp3") && !entry.name.contains("..")) {
-                    FileOutputStream(File(cache, name)).use { output -> zip.copyTo(output) }
-                }
-                zip.closeEntry()
-                entry = zip.nextEntry
-            }
-        }
-        if ((cache.listFiles()?.count { it.extension == "mp3" } ?: 0) != expected) {
-            cache.deleteRecursively()
-            throw IllegalStateException("ERP alert voice bundle incomplete")
-        }
-        marker.writeText("v1")
-        return cache
-    }
-
     private fun stopErpAlertAudio() {
         erpAlertAudioToken++
         erpAlertAudioRunnable?.let { erpAlertAudioHandler.removeCallbacks(it) }
@@ -444,7 +444,7 @@ class MainActivity : FlutterFragmentActivity() {
             return
         }
         try {
-            val cache = cachedErpAlertAudio()
+            val cache = cachedUnifiedAudio()
             for (clip in clips) {
                 if (!clip.startsWith("tts:") && !File(cache, "$clip.mp3").exists()) {
                     result.success(false)
