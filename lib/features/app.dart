@@ -5006,6 +5006,12 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
                                         name: '${x['name']}',
                                         dieselEnabled: dieselDeliveryEnabled,
                                         hybridSystem: hybridSystem,
+                                        onPayments: () async {
+                                          await Navigator.of(context).push(MaterialPageRoute<void>(
+                                            builder: (_) => PaymentsPage(widget.r, userId: widget.userId, initialTarget: 'beneficiary', initialPartyId: x['id'] as int, partyOnly: true),
+                                          ));
+                                          if (mounted) await load();
+                                        },
                                         onDieselDelivery: () async {
                                           await Navigator.of(context).push(
                                             MaterialPageRoute<void>(
@@ -9222,6 +9228,7 @@ class PaymentsPage extends StatefulWidget {
   final String initialTarget;
   final int? initialPartyId;
   final bool openDebt;
+  final bool partyOnly;
   const PaymentsPage(
     this.r, {
     required this.userId,
@@ -9229,6 +9236,7 @@ class PaymentsPage extends StatefulWidget {
     this.initialTarget = 'beneficiary',
     this.initialPartyId,
     this.openDebt = false,
+    this.partyOnly = false,
     super.key,
   });
   @override
@@ -9745,8 +9753,8 @@ class _PaymentsState extends State<PaymentsPage> {
           body: const SizedBox.shrink(),
         )
       : PageFrame(
-    title: 'المدفوعات',
-    subtitle: 'قبض المستفيدين ودفع مستحقات العمال والشركاء',
+    title: widget.partyOnly ? 'سندات ${targetName(target)}' : 'المدفوعات',
+    subtitle: widget.partyOnly ? 'قبض وصرف هذا الطرف فقط' : 'قبض المستفيدين ودفع مستحقات العمال والشركاء',
     actions: [
       OutlinedButton.icon(
         onPressed: addPreviousDebt,
@@ -9772,7 +9780,7 @@ class _PaymentsState extends State<PaymentsPage> {
               ChoiceChip(
                 selected: target == x.$1,
                 label: Text(x.$2),
-                onSelected: (_) => setState(() => target = x.$1),
+                onSelected: widget.partyOnly ? null : (_) => setState(() => target = x.$1),
               ),
           ],
         ),
@@ -9811,6 +9819,7 @@ class _PaymentsState extends State<PaymentsPage> {
                   statusName(x['status']),
                 ].map((value) => value?.toString() ?? '').join(' ').toLowerCase();
                 return partyId != null &&
+                    (!widget.partyOnly || partyId == widget.initialPartyId) &&
                     searchText.contains(q.trim().toLowerCase());
               }))
                 Card(
@@ -11342,6 +11351,12 @@ class _WorkersState extends State<WorkersPage> {
                                             name: '${x['name']}',
                                              dieselEnabled: dieselDeliveryEnabled,
                                              hybridSystem: hybridSystem,
+                                        onPayments: () async {
+                                          await Navigator.of(context).push(MaterialPageRoute<void>(
+                                            builder: (_) => PaymentsPage(widget.r, userId: widget.userId, initialTarget: 'worker', initialPartyId: x['id'] as int, partyOnly: true),
+                                          ));
+                                          if (mounted) await load();
+                                        },
                                              onDieselDelivery: () async {
                                                await Navigator.of(context).push(
                                                  MaterialPageRoute<void>(
@@ -11939,6 +11954,12 @@ class _PartnersState extends State<PartnersPage> {
                                             name: '${x['name']}',
                                              dieselEnabled: dieselDeliveryEnabled,
                                              hybridSystem: hybridSystem,
+                                        onPayments: () async {
+                                          await Navigator.of(context).push(MaterialPageRoute<void>(
+                                            builder: (_) => PaymentsPage(widget.r, userId: widget.userId, initialTarget: 'partner', initialPartyId: x['id'] as int, partyOnly: true),
+                                          ));
+                                          if (mounted) await load();
+                                        },
                                              onDieselDelivery: () async {
                                                await Navigator.of(context).push(
                                                  MaterialPageRoute<void>(
