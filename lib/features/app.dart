@@ -3397,6 +3397,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
     final rows = await widget.r.db.query(
       'payments', where: 'id=?', whereArgs: [paymentId], limit: 1,
     );
+    if (!mounted) return;
     if (rows.isEmpty || rows.single['status'] != 'posted') {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('السند غير موجود أو ملغى مسبقًا')),
@@ -3446,6 +3447,9 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
         ),
       ),
     );
+    amount.dispose();
+    notes.dispose();
+    reference.dispose();
     if (ok != true || !mounted) return;
     final reason = await askReason(
       context,
