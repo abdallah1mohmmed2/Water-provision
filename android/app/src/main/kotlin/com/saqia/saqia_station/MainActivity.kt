@@ -124,7 +124,7 @@ class MainActivity : FlutterFragmentActivity() {
             val files = cache.listFiles()?.filter { it.extension.equals("mp3", true) } ?: return false
             return marker.isFile && marker.readText().trim() == expectedBundleSha &&
                 files.map { it.name }.toSet() == requiredNames &&
-                files.size == expectedCount && files.all { isPlayableAudioFile(it) }
+                files.size == expectedCount && files.all { it.length() > 0L }
         }
         if (cacheIsValid()) return cache
 
@@ -160,6 +160,10 @@ class MainActivity : FlutterFragmentActivity() {
         }
         marker.writeText(expectedBundleSha)
         return cache
+    }
+
+    private fun invalidateUnifiedAudioCache() {
+        File(cacheDir, "saqia_unified_audio_v1").deleteRecursively()
     }
 
     private fun stopIrrigationAudio() {
@@ -404,6 +408,7 @@ class MainActivity : FlutterFragmentActivity() {
                 irrigationAudioTrimRunnable = null
                 irrigationAudioPlayer = null
                 try { failed.release() } catch (_: Exception) { }
+                invalidateUnifiedAudioCache()
                 stopIrrigationAudio()
                 fallbackActiveTimeAnnouncement()
                 true
@@ -537,6 +542,7 @@ class MainActivity : FlutterFragmentActivity() {
             player.setOnErrorListener { failed, _, _ ->
                 failed.release()
                 if (erpAlertAudioPlayer === failed) erpAlertAudioPlayer = null
+                invalidateUnifiedAudioCache()
                 if (token == erpAlertAudioToken) playNextErpAlertClip()
                 true
             }
