@@ -52,12 +52,15 @@ class MessageTemplateService {
   };
 
   static const dieselFields = [
-    'الديزل المستهلك', 'رصيد الديزل المتبقي', 'ديزل له', 'ديزل عليه',
+    'رصيد الديزل السابق', 'الديزل المستهلك', 'رصيد الديزل المتبقي', 'ديزل له', 'ديزل عليه',
   ];
+
+  static bool _dieselCapable(String? systemType) =>
+      systemType == 'diesel' || systemType == 'equivalent_hybrid';
 
   static List<String> availableFields(String key, {String? systemType}) => [
     ...(fields[key] ?? const <String>[]),
-    if (key == irrigationKey && systemType == 'diesel') ...dieselFields,
+    if (key == irrigationKey && _dieselCapable(systemType)) ...dieselFields,
   ];
 
   static String defaultFor(String key, {String? systemType}) =>
@@ -68,15 +71,16 @@ class MessageTemplateService {
     String key,
     Map<String, Object?> values, {
     String? systemType,
+    bool? dieselSourceSelected,
   }) {
     // A saved empty template is an explicit deletion, not a request to restore.
     var template = savedTemplate == null
         ? defaultFor(key, systemType: systemType)
         : savedTemplate.toString();
     final knownFields = availableFields(key, systemType: systemType);
-    // Hide fuel-only lines in a template copied from a diesel station. Keep
-    // mixed lines' ordinary fields; unavailable fuel tokens render empty.
-    if (systemType != 'diesel') {
+    final fuelSelected = dieselSourceSelected ?? systemType == 'diesel';
+    // Remove fuel-specific rows for solar-only operation and hybrid solar source.
+    if (key == irrigationKey && !fuelSelected) {
       template = template.split('\n').where((line) {
         final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line).map((m) => m.group(1)!.trim()).toList();
         return !tokens.any(dieselFields.contains) || tokens.any(knownFields.contains);
@@ -84,7 +88,7 @@ class MessageTemplateService {
     }
     return template.replaceAllMapped(RegExp(r'\{([^{}]+)\}'), (match) {
       final name = match.group(1)!.trim();
-      if (!knownFields.contains(name)) return '';
+      if (!knownFields.contains(name) || (dieselFields.contains(name) && !fuelSelected)) return '';
       final value = values[name];
       final text = value == null ? '' : value.toString().trim();
       return text.isEmpty ? '—' : text;
@@ -102,6 +106,7 @@ class MessageTemplateService {
       'المبلغ المدفوع': '500 ريال',
       'المتبقي من السقاية': '1500 ريال',
       'التاريخ': '2026/10/28 01:15 م',
+      'رصيد الديزل السابق': 'له 12.5 لتر',
       'الديزل المستهلك': '9.3 لتر',
       'رصيد الديزل المتبقي': 'عليه 3.55 لتر',
       'ديزل له': '0 لتر',
@@ -115,11 +120,11 @@ class MessageTemplateService {
       'رقم العملية': '125',
     };
     if (key != null) {
-      return render(template, key, samples, systemType: systemType);
+      return render(template, key, samples, systemType: systemType, dieselSourceSelected: systemType == 'diesel');
     }
     for (final key in defaults.keys) {
       if (fields[key]!.any((field) => template.contains('{$field}'))) {
-        return render(template, key, samples, systemType: systemType);
+        return render(template, key, samples, systemType: systemType, dieselSourceSelected: systemType == 'diesel');
       }
     }
     return template.replaceAll(RegExp(r'\{[^{}]*\}'), '—');
