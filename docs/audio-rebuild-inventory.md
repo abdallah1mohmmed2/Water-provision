@@ -64,3 +64,10 @@ Branch: `feature/app-audio-system`
 - Shared native MediaPlayer lane aliases with queue arbitration (irrigation time highest priority): implemented.
 - CI validation switched to unified ZIP: implemented; current run pending.
 - Analyze/build and runtime device testing: pending.
+
+## Diesel remaining-balance prompt reliability fix (2026-11-30)
+- Commit: `67a4b34432e9781e90648a2d7fa8ab08a2e90e14`.
+- Beneficiary, worker, and partner selection now route diesel-balance announcements through one shared helper.
+- The helper checks the selected system/source and selected party, fetches the current station-specific diesel balance, updates the form balance display, and announces only when positive and sound is enabled.
+- This unifies selection-order behavior (party-first or diesel-source-first) and avoids relying on stale balance values.
+- CI status for this commit was not returned by the workflow/status endpoints at the time of documentation; device audio verification remains required.
