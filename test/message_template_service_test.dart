@@ -27,7 +27,7 @@ void main() {
       expect(diesel, startsWith('رسالة خاصة'));
       expect(MessageTemplateService.availableFields(key, systemType: 'diesel'), containsAll(MessageTemplateService.dieselFields));
       expect(MessageTemplateService.defaultFor(key, systemType: 'diesel'), contains('{الديزل المستهلك}'));
-      expect(MessageTemplateService.render(saved, key, values, systemType: 'solar'), 'رسالة خاصة\\nالاسم: سالم');
+      expect(MessageTemplateService.render(saved, key, values, systemType: 'solar'), 'رسالة خاصة\nالاسم: سالم');
       expect(MessageTemplateService.availableFields(key, systemType: 'solar'), isNot(contains('الديزل المستهلك')));
       expect(MessageTemplateService.defaultFor(key, systemType: 'solar'), isNot(contains('ديزل')));
       final hybridDiesel = MessageTemplateService.render(saved, key, values, systemType: 'equivalent_hybrid', dieselSourceSelected: true);
@@ -37,7 +37,7 @@ void main() {
       expect(MessageTemplateService.availableFields(key, systemType: 'equivalent_hybrid'), containsAll(MessageTemplateService.dieselFields));
       expect(MessageTemplateService.defaultFor(key, systemType: 'equivalent_hybrid'), contains('{رصيد الديزل السابق}'));
       final hybridSolar = MessageTemplateService.render(saved, key, values, systemType: 'equivalent_hybrid', dieselSourceSelected: false);
-      expect(hybridSolar, 'رسالة خاصة\\nالاسم: سالم');
+      expect(hybridSolar, 'رسالة خاصة\nالاسم: سالم');
       expect(MessageTemplateService.preview(saved, key: key, systemType: 'equivalent_hybrid'), contains('له 12.5 لتر'));
       for (final key in [MessageTemplateService.receiptKey, MessageTemplateService.paymentKey]) {
         expect(MessageTemplateService.availableFields(key, systemType: 'diesel'), isNot(contains('الديزل المستهلك')));
