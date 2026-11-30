@@ -66,11 +66,11 @@ class MessageTemplateService {
   static String defaultFor(String key, {String? systemType}) {
     final base = defaults[key] ?? '';
     if (key == irrigationKey && _dieselCapable(systemType)) {
-      return '$base\\nرصيد الديزل السابق: {رصيد الديزل السابق}\\nالديزل المستهلك: {الديزل المستهلك}\\nرصيد الديزل المتبقي: {رصيد الديزل المتبقي}';
+      final newline = String.fromCharCode(10);
+      return '$base${newline}رصيد الديزل السابق: {رصيد الديزل السابق}${newline}الديزل المستهلك: {الديزل المستهلك}${newline}رصيد الديزل المتبقي: {رصيد الديزل المتبقي}';
     }
     return base;
   }
-
   static String render(
     Object? savedTemplate,
     String key,
