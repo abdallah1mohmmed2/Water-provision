@@ -290,8 +290,8 @@ class SaqiaServer {
   }
 
   void _journal({required String description, required String referenceType, int? referenceId, required List<Map<String,Object?>> lines, int? userId, DateTime? date}) {
-    final debit=lines.fold<int>(0,(s,x)=>s+((x['debit'] as num?)?.round()??0));
-    final credit=lines.fold<int>(0,(s,x)=>s+((x['credit'] as num?)?.round()??0));
+    final debit=lines.fold<int>(0,(int s,x)=>s+((x['debit'] as num?)?.round()??0));
+    final credit=lines.fold<int>(0,(int s,x)=>s+((x['credit'] as num?)?.round()??0));
     if(debit<=0 || debit!=credit) throw StateError('القيد غير متوازن');
     final stationId = _stationForUser(userId);
     final now=DateTime.now().toIso8601String();
@@ -1057,8 +1057,8 @@ class SaqiaServer {
       if (original.length != 1) throw StateError('يجب وجود قيد أصلي واحد مرحّل للمصروف');
       final originalId = (original.single['id'] as num).toInt();
       final lines = db.select('SELECT account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo FROM journal_lines WHERE journal_entry_id=? ORDER BY id',[originalId]);
-      final debit = lines.fold<int>(0,(sum,line)=>sum+(line['debit'] as num).toInt());
-      final credit = lines.fold<int>(0,(sum,line)=>sum+(line['credit'] as num).toInt());
+      final debit = lines.fold<int>(0,(int sum,line)=>sum+(line['debit'] as num).toInt());
+      final credit = lines.fold<int>(0,(int sum,line)=>sum+(line['credit'] as num).toInt());
       final cashAccountId = _accountId(_syncCashboxLedgerCode(station,cashboxId));
       final cashLineValid = lines.any((line) => (line['account_id'] as num).toInt()==cashAccountId &&
           (line['debit'] as num).toInt()==0 && (line['credit'] as num).toInt()==amount);
@@ -1678,8 +1678,8 @@ void _applyPartyDieselReceipt({
     if (original.isEmpty || original.first['status']!='posted' || original.first['reference_type']!='beneficiary_manual_debt' || (original.first['reference_id'] as num?)?.toInt()!=debtId) throw StateError('القيد الأصلي غير صالح');
     if (db.select("SELECT 1 FROM journal_entries WHERE reference_type='reversal' AND reference_id=? LIMIT 1",[originalId]).isNotEmpty) throw StateError('سبق عكس القيد الأصلي');
     final lines=db.select("SELECT jl.account_id,jl.beneficiary_id,jl.debit,jl.credit,jl.memo,a.code FROM journal_lines jl JOIN accounts a ON a.id=jl.account_id WHERE jl.journal_entry_id=? ORDER BY jl.id",[originalId]);
-    final debit=lines.fold<int>(0,(s,l)=>s+(l['debit'] as num).toInt());
-    final credit=lines.fold<int>(0,(s,l)=>s+(l['credit'] as num).toInt());
+    final debit=lines.fold<int>(0,(int s,l)=>s+(l['debit'] as num).toInt);
+    final credit=lines.fold<int>(0,(int s,l)=>s+(l['credit'] as num).toInt);
     final hasReceivable=lines.any((l)=>l['code']=='1200' && (l['beneficiary_id'] as num?)?.toInt()==beneficiaryId && (l['debit'] as num).toInt()==amount && (l['credit'] as num).toInt()==0);
     final hasCarried=lines.any((l)=>l['code']=='3100' && l['beneficiary_id']==null && (l['debit'] as num).toInt()==0 && (l['credit'] as num).toInt()==amount);
     if (lines.length!=2 || debit!=amount || credit!=amount || !hasReceivable || !hasCarried) throw StateError('القيد الأصلي غير متوازن أو لا يطابق السند');
@@ -5246,7 +5246,7 @@ void _applyPartyDieselReceipt({
       COALESCE((SELECT SUM(amount) FROM diesel_movements WHERE beneficiary_id=b.id AND station_id=? AND kind='delivery'),0) diesel_credit
       FROM beneficiaries b WHERE b.id=? AND b.station_id=?''',[station,station,station,station,id,station])).first;
     final displayDue = _beneficiaryDisplayIrrigationAmounts(id,station)
-        .values.fold<int>(0,(total,amount)=>total+amount);
+        .values.fold<int>(0,(int total, int amount)=>total+amount);
     final balance=(x['opening_balance'] as num)+(x['carried_balance'] as num)+displayDue+(x['advances'] as num)-(x['paid'] as num)-(includeDiesel?(x['diesel_credit'] as num):0);
     return _json({...x,'due':displayDue,'balance':balance,'label':balance>0?'عليه $balance ريال':balance<0?'له ${-balance} ريال':'متوازن'});
   }
