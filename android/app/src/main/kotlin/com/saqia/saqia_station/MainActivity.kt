@@ -133,7 +133,7 @@ class MainActivity : FlutterFragmentActivity() {
         val bundlePath = "flutter_assets/assets/audio/irrigation_time/saqia_audio_bundle.zip"
         val bundleBytes = assets.open(bundlePath).use { it.readBytes() }
         val actualBundleSha = java.security.MessageDigest.getInstance("SHA-256")
-            .digest(bundleBytes).joinToString("") { "%02x".format(it) }
+            .digest(bundleBytes).joinToString("") { "%02x".format(it.toInt() and 0xff) }
         if (actualBundleSha != expectedBundleSha) {
             cache.deleteRecursively()
             throw IllegalStateException("Unified audio bundle checksum mismatch")
