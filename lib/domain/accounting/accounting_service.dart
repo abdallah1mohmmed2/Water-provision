@@ -10,6 +10,7 @@ import 'report_minute_pricing.dart';
 import '../../data/local/database.dart';
 import '../../data/local/queue_rotation.dart';
 import 'balance_sql.dart';
+import '../../services/solar_operating_hours.dart';
 
 /// رصيد ديزل المستفيد (لترات) = افتتاحي + مرحّل + تسليم + سلف − استهلاك.
 /// السلف داخلة في الرصيد حتى لا يبقى الرصيد سالبًا فتتضاعف السلفة التالية.
@@ -1248,6 +1249,20 @@ class AccountingService {
     final endDt = (allowMidnight && !end.isAfter(start))
         ? end.add(const Duration(days: 1))
         : end;
+    if (SolarOperatingHours.shouldEnforce(
+      systemType: effectiveType,
+      hybridSource: hybridSource,
+    )) {
+      final solarError = SolarOperatingHours.validateIrrigation(
+        start: start,
+        end: endDt,
+        sunrise: set[SolarOperatingHours.sunriseKey] ??
+            SolarOperatingHours.defaultSunrise,
+        sunset: set[SolarOperatingHours.sunsetKey] ??
+            SolarOperatingHours.defaultSunset,
+      );
+      if (solarError != null) throw ArgumentError(solarError);
+    }
     if (minuteDiscount < 0) throw ArgumentError('خصم الدقائق لا يمكن أن يكون سالبًا');
     final runtimeEndDt = endDt.add(Duration(minutes: minuteDiscount));
     final runtimeMinutes = actualRuntimeMinutes ?? AccountingCalculations.minutesBetween(start, runtimeEndDt, allowMidnightCrossing: allowMidnight);
