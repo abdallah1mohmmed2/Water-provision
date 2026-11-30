@@ -1356,12 +1356,6 @@ class ReportService {
           value: '${money(totalWorkBasis)} ريال',
         ),
         StatBoxData(
-          number: '8',
-          title: 'صافي فارق العمل المسجل',
-          value: '${money(totalWorkDifference)} ريال',
-          isBlueTint: true,
-        ),
-        StatBoxData(
           number: '9',
           title: 'إجمالي المدفوع',
           value: '${money(totalPaid)} ريال',
