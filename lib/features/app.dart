@@ -14576,7 +14576,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         [startText, endText],
       );
       final collected = (collections.first['total'] as num?)?.round() ?? 0;
-      final debtRows = await widget.r.report('debts');
+      final debtRows = await widget.r.report('debts', to: to);
       final debts = debtRows.fold<int>(0, (sum, row) {
         final balance = (row['balance'] as num?)?.round() ?? 0;
         return sum + (balance > 0 ? balance : 0);
@@ -14647,15 +14647,15 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         rightHeader3: 'نظام إدارة السقاية',
         date: DateFormat('yyyy/MM/dd').format(now),
         refNumber: 'SP-${DateFormat('yyMMdd-HHmm').format(now)}',
-        attachments: 'لا يوجد',
+        attachments: 'الفترة: ${DateFormat('yyyy/MM/dd').format(from)} إلى ${DateFormat('yyyy/MM/dd').format(to)}',
         reportTitle: 'تقرير مالي وإحصائي للشركاء',
         summaryBoxes: [
           StatBoxData(number: '1', title: 'إجمالي عدد الساعات', value: '${totalHours.toStringAsFixed(2)} ساعة'),
           StatBoxData(number: '2', title: 'إجمالي المصروفات', value: amountText(totalExpenses), isBlueTint: true),
-          StatBoxData(number: '3', title: 'الرواتب ومستحقات العمال', value: amountText(salaries)),
+          StatBoxData(number: '3', title: 'مصروف أجور الفترة', value: amountText(salaries)),
           StatBoxData(number: '4', title: 'صافي الربح المحاسبي المعتمد للتوزيع', value: amountText(distributableProfit), isBlueTint: true, isLarge: true),
           StatBoxData(number: '5', title: 'المستلمات من الرعية', value: amountText(collected)),
-          StatBoxData(number: '6', title: 'المديونيات القائمة', value: amountText(debts), isBlueTint: true),
+          StatBoxData(number: '6', title: 'مديونيات المستفيدين حتى نهاية الفترة', value: amountText(debts), isBlueTint: true),
           StatBoxData(number: '7', title: 'إجمالي المسحوبات', value: amountText(totalWithdrawals)),
         ],
         columns: const [
@@ -14839,9 +14839,9 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
             _kpi('إجمالي الإيرادات',_money(revenue),Icons.trending_up_rounded,_reportGreen),
             _kpi('المصروفات العامة',_money(expenses),Icons.receipt_long_rounded,_reportOrange),
             _kpi('مصروف أجور الفترة',_money(workers),Icons.engineering_rounded,_reportOliveDark),
-            _kpi('إجمالي مستحقات العمال',_money(workerDue),Icons.badge_rounded,_reportOliveDark),
-            _kpi('إجمالي مستحقات الشركاء',_money(partnerDue),Icons.groups_rounded,_reportGreen),
-            _kpi('الحسابات الشخصية للشركاء','${partners.length}',Icons.account_tree_rounded,_reportOrange),
+            _kpi('مستحقات العمال حتى نهاية الفترة',_money(workerDue),Icons.badge_rounded,_reportOliveDark),
+            _kpi('مستحقات الشركاء حتى نهاية الفترة',_money(partnerDue),Icons.groups_rounded,_reportGreen),
+            _kpi('الشركاء المشمولون بالتقرير','${partners.length}',Icons.account_tree_rounded,_reportOrange),
           ],
         ),SizedBox(height:12),Container(padding:EdgeInsets.all(15),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(18),border:Border.all(color:_reportLine)),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[Row(children:[Icon(_n(irrigationAudit['difference'])==0?Icons.verified_rounded:Icons.warning_amber_rounded,color:_n(irrigationAudit['difference'])==0?_reportGreen:_reportOrange),SizedBox(width:8),Expanded(child:Text('مطابقة السقايات مع دفتر الأستاذ',style:TextStyle(color:_reportInk,fontWeight:FontWeight.w900,fontSize:14))),Text(_n(irrigationAudit['difference'])==0?'متطابق':'يوجد فرق',style:TextStyle(color:_n(irrigationAudit['difference'])==0?_reportGreen:_reportOrange,fontWeight:FontWeight.w800))]),SizedBox(height:10),Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text('إجمالي السقايات في الفترة',style:TextStyle(color:_reportInk.withValues(alpha:.72),fontSize:12)),Text(_money(irrigationAudit['irrigation_total']),style:TextStyle(color:_reportInk,fontWeight:FontWeight.w800))]),SizedBox(height:5),Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text('إيراد الأستاذ في الفترة',style:TextStyle(color:_reportInk.withValues(alpha:.72),fontSize:12)),Text(_money(irrigationAudit['ledger_revenue_total']),style:TextStyle(color:_reportInk,fontWeight:FontWeight.w800))]),SizedBox(height:5),Row(mainAxisAlignment:MainAxisAlignment.spaceBetween,children:[Text('الفرق',style:TextStyle(color:_reportInk.withValues(alpha:.72),fontSize:12)),Text(_money(irrigationAudit['difference']),style:TextStyle(color:_n(irrigationAudit['difference'])==0?_reportGreen:_reportOrange,fontWeight:FontWeight.w900))]),Divider(height:18),Text('السقايات الملغاة في الفترة: ${_n(irrigationAudit['cancelled_irrigation_count'])} • إجماليها: ${_money(irrigationAudit['cancelled_irrigation_total'])}',style:TextStyle(color:_reportInk.withValues(alpha:.72),fontSize:11)),Text('سجلات إلغاء/حذف السقايات المسجلة بالتدقيق: ${_n(irrigationAudit['irrigation_audit_event_count'])}',style:TextStyle(color:_reportInk.withValues(alpha:.72),fontSize:11)),if(((irrigationAudit['mismatched_irrigations'] as List?)??[]).isNotEmpty)Text('تنبيه: توجد سقايات غير مطابقة لقيودها (${((irrigationAudit['mismatched_irrigations'] as List?)??[]).length}). راجعها قبل ترحيل الأرباح.',style:TextStyle(color:_reportOrange,fontWeight:FontWeight.w800,fontSize:12))])),SizedBox(height:12),Container(padding:EdgeInsets.all(19),decoration:BoxDecoration(gradient:LinearGradient(colors:[profit>=0?_reportGreen:_reportOrange,profit>=0?_reportGreen.withValues(alpha: .72):_reportOrange.withValues(alpha: .72)]),borderRadius:BorderRadius.circular(23)),child:Row(children:[Icon(Icons.account_balance_wallet_rounded,color:Colors.white,size:38),SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('صافي الربح القابل للتوزيع',style:TextStyle(color:Colors.white.withValues(alpha: .82),fontSize:12)),SizedBox(height:5),Text(_money(profit),style:TextStyle(color:Colors.white,fontSize:25,fontWeight:FontWeight.w900))])),Text('${partners.length} شركاء',style:TextStyle(color:Colors.white.withValues(alpha: .85),fontWeight:FontWeight.w800))])),SizedBox(height:14),TextField(onChanged:(v)=>setState(()=>partnerSearch=v),decoration:InputDecoration(labelText:'اكتب اسم الشريك للبحث',prefixIcon:Icon(Icons.person_search_rounded),border:OutlineInputBorder())),SizedBox(height:18),Row(children:[Icon(Icons.groups_rounded,color:_reportOliveDark),SizedBox(width:8),Text('توزيع الاستحقاقات',style:TextStyle(fontWeight:FontWeight.w900,fontSize:19,color:_reportInk)),Spacer(),Text('$totalShares إجمالي الحصص/النسب',style:TextStyle(color:_reportInk.withValues(alpha: .55),fontSize:11))]),SizedBox(height:10),if(partners.isEmpty)EmptyView('أضف شركاء لعرض التوزيع')else if(visiblePartners.isEmpty)EmptyView('لا يوجد شريك يطابق الاسم المكتوب')else ...[for(final p in visiblePartners)_partnerCard(p,profit)],SizedBox(height:8),Container(padding:EdgeInsets.all(15),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(19),border:Border.all(color:_reportLine)),child:Row(children:[Icon(Icons.info_outline_rounded,color:_reportOliveDark),SizedBox(width:9),Expanded(child:Text('يتم خصم مستحقات العمال أولاً، ثم توزيع الصافي حسب النسبة أو الحصص المسجلة لكل شريك.',style:TextStyle(color:_reportInk.withValues(alpha: .72),fontSize:12,fontWeight:FontWeight.w700)))]))])));}
 }
