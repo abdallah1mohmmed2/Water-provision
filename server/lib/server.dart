@@ -5244,7 +5244,7 @@ void _applyPartyDieselReceipt({
       FROM beneficiaries b WHERE b.id=? AND b.station_id=?''',[station,station,station,station,id,station])).first;
     final displayDue = _beneficiaryDisplayIrrigationAmounts(id,station)
         .values.fold<int>(0,(int total, int amount)=>total+amount);
-    final balance=(x['opening_balance'] as num)+(x['carried_balance'] as num)+displayDue+(x['advances'] as num)-(x['paid'] as num)-(includeDiesel?(x['diesel_credit'] as num):0);
+    final balance=(x['opening_balance'] as num).toInt()+(x['carried_balance'] as num).toInt()+displayDue+(x['advances'] as num).toInt()-(x['paid'] as num).toInt()-(includeDiesel?(x['diesel_credit'] as num).toInt():0);
     return _json({...x,'due':displayDue,'balance':balance,'label':balance>0?'عليه $balance ريال':balance<0?'له ${-balance} ريال':'متوازن'});
   }
   Future<Response> _beneficiaryNotifications(Request r,Map<String,dynamic> c) async => _json(_rows(db.select('SELECT * FROM notifications WHERE beneficiary_id=? ORDER BY created_at DESC',[_bid(c)])));
