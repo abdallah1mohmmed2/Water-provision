@@ -1265,6 +1265,17 @@ class AccountingService {
     }
     if (minuteDiscount < 0) throw ArgumentError('خصم الدقائق لا يمكن أن يكون سالبًا');
     final runtimeEndDt = endDt.add(Duration(minutes: minuteDiscount));
+    final solarOperation = effectiveType == 'solar' ||
+        (effectiveType == 'equivalent_hybrid' && hybridSource == 'solar');
+    if (solarOperation) {
+      final solarError = SolarOperatingHours.validateIrrigation(
+        start: start,
+        end: runtimeEndDt,
+        sunrise: set[SolarOperatingHours.sunriseKey] ?? SolarOperatingHours.defaultSunrise,
+        sunset: set[SolarOperatingHours.sunsetKey] ?? SolarOperatingHours.defaultSunset,
+      );
+      if (solarError != null) throw StateError(solarError);
+    }
     final runtimeMinutes = actualRuntimeMinutes ?? AccountingCalculations.minutesBetween(start, runtimeEndDt, allowMidnightCrossing: allowMidnight);
     if (runtimeMinutes <= 0 || minuteDiscount >= runtimeMinutes) throw ArgumentError('مدة السقاية بعد الخصم يجب أن تبقى أكبر من صفر');
     final normalizedCloudPeriods = <Map<String, Object?>>[];
