@@ -48,6 +48,7 @@ flutter:
     - assets/audio/irrigation_time/erp_alerts_audio.zip
     - assets/audio/irrigation_time/extras_audio (1).zip
     - assets/audio/irrigation_time/saqia_audio_bundle.zip
+    - assets/audio/saqia_audio_manifest.json
 hooks:
   user_defines:
     sqlite3:
