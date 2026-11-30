@@ -14582,11 +14582,8 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         return sum + (balance > 0 ? balance : 0);
       });
       final stationId = await widget.r.accounting.currentStationId();
-      final partnerRecords = await widget.r.db.rawQuery(
-        'SELECT id,name,ownership_mode,shares_count,ownership_percentage '
-        'FROM partners WHERE station_id=? ORDER BY id',
-        [stationId],
-      );
+      // استخدم نفس الشركاء الظاهرين في معاينة الفترة، ولا تضف حسابات خارج التقرير.
+      final partnerRecords = partners;
       final withdrawalsByPartner = <int, int>{};
       var totalWithdrawals = 0;
       for (final partner in partnerRecords) {
@@ -14650,13 +14647,16 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         attachments: 'الفترة: ${DateFormat('yyyy/MM/dd').format(from)} إلى ${DateFormat('yyyy/MM/dd').format(to)}',
         reportTitle: 'تقرير مالي وإحصائي للشركاء',
         summaryBoxes: [
-          StatBoxData(number: '1', title: 'إجمالي عدد الساعات', value: '${totalHours.toStringAsFixed(2)} ساعة'),
-          StatBoxData(number: '2', title: 'إجمالي المصروفات', value: amountText(totalExpenses), isBlueTint: true),
-          StatBoxData(number: '3', title: 'مصروف أجور الفترة', value: amountText(salaries)),
-          StatBoxData(number: '4', title: 'صافي الربح المحاسبي المعتمد للتوزيع', value: amountText(distributableProfit), isBlueTint: true, isLarge: true),
-          StatBoxData(number: '5', title: 'المستلمات من الرعية', value: amountText(collected)),
-          StatBoxData(number: '6', title: 'مديونيات المستفيدين حتى نهاية الفترة', value: amountText(debts), isBlueTint: true),
-          StatBoxData(number: '7', title: 'إجمالي المسحوبات', value: amountText(totalWithdrawals)),
+          StatBoxData(number: '1', title: 'إجمالي الإيرادات للفترة', value: amountText(summary['revenue'])),
+          StatBoxData(number: '2', title: 'إجمالي عدد الساعات', value: '${totalHours.toStringAsFixed(2)} ساعة'),
+          StatBoxData(number: '3', title: 'المصروفات العامة للفترة', value: amountText(totalExpenses), isBlueTint: true),
+          StatBoxData(number: '4', title: 'مصروف أجور الفترة', value: amountText(salaries)),
+          StatBoxData(number: '5', title: 'مستحقات العمال حتى نهاية الفترة', value: amountText(summary['worker_due'])),
+          StatBoxData(number: '6', title: 'مستحقات الشركاء حتى نهاية الفترة', value: amountText(summary['partner_due']), isBlueTint: true),
+          StatBoxData(number: '7', title: 'صافي الربح المحاسبي المعتمد للتوزيع', value: amountText(distributableProfit), isBlueTint: true, isLarge: true),
+          StatBoxData(number: '8', title: 'المستلمات خلال الفترة', value: amountText(collected)),
+          StatBoxData(number: '9', title: 'مديونيات المستفيدين حتى نهاية الفترة', value: amountText(debts), isBlueTint: true),
+          StatBoxData(number: '10', title: 'إجمالي المسحوبات خلال الفترة', value: amountText(totalWithdrawals)),
         ],
         columns: const [
           'اسم الشريك',
@@ -15346,7 +15346,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
         rightHeader3: 'نظام إدارة السقاية',
         date: DateFormat('yyyy/MM/dd').format(now),
         refNumber: 'PA-${DateFormat('yyMMdd-HHmm').format(now)}',
-        attachments: 'لا يوجد',
+        attachments: 'الفترة: ${DateFormat('yyyy/MM/dd').format(from)} إلى ${DateFormat('yyyy/MM/dd').format(to)}',
         reportTitle: 'كشف حساب شريك: ${p['name'] ?? 'غير محدد'} — $periodLabel',
         summaryBoxes: [
           StatBoxData(number: '1', title: 'إجمالي ساعات التشغيل', value: '${(minutes / 60).toStringAsFixed(2)} ساعة'),
