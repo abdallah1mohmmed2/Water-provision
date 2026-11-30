@@ -173,7 +173,8 @@ class MainActivity : FlutterFragmentActivity() {
             erpAlertAudioTtsSpeaking || erpAlertAudioRunnable != null
 
     private fun pumpIrrigationTimeAnnouncements() {
-        if (activeIrrigationAnnouncement != null) return
+        if (activeIrrigationAnnouncement != null || erpAlertAudioPlayer != null ||
+            erpAlertAudioTtsSpeaking || erpAlertAudioRunnable != null) return
         if (irrigationTimeAnnouncements.isEmpty()) {
             // Irrigation announcements have strict priority; ERP starts only after this queue drains.
             pumpErpAlertsWhenIrrigationIdle()
@@ -464,6 +465,13 @@ class MainActivity : FlutterFragmentActivity() {
     }
 
     private fun playNextErpAlertClip() {
+        // Yield between ERP clips when a time announcement is waiting; resume the FIFO
+        // ERP queue only after the irrigation-time queue has drained.
+        if (irrigationTimeAnnouncements.isNotEmpty() && erpAlertAudioPlayer == null &&
+            !erpAlertAudioTtsSpeaking && erpAlertAudioRunnable == null) {
+            pumpIrrigationTimeAnnouncements()
+            return
+        }
         if (erpAlertAudioQueue.isEmpty()) {
             pumpIrrigationTimeAnnouncements()
             return
