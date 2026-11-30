@@ -27,6 +27,16 @@ void main() {
       expect(diesel, startsWith('رسالة خاصة'));
       expect(MessageTemplateService.availableFields(key, systemType: 'diesel'), containsAll(MessageTemplateService.dieselFields));
       expect(MessageTemplateService.defaultFor(key, systemType: 'diesel'), contains('{الديزل المستهلك}'));
+      // Previously saved templates are automatically augmented with the new fields.
+      final oldTemplate = MessageTemplateService.render(
+        'السقاية: {اسم العميل}',
+        key,
+        values,
+        systemType: 'diesel',
+      );
+      expect(oldTemplate, contains('رصيد الديزل السابق: له 12 لتر'));
+      expect(oldTemplate, contains('الديزل المستهلك: 9.3 لتر'));
+      expect(oldTemplate, contains('رصيد الديزل المتبقي: عليه 3.55 لتر'));
       expect(MessageTemplateService.render(saved, key, values, systemType: 'solar'), 'رسالة خاصة\nالاسم: سالم');
       expect(MessageTemplateService.availableFields(key, systemType: 'solar'), isNot(contains('الديزل المستهلك')));
       expect(MessageTemplateService.defaultFor(key, systemType: 'solar'), isNot(contains('ديزل')));
