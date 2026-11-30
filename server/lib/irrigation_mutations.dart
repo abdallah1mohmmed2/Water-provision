@@ -30,11 +30,11 @@ class _P1Mutations {
   }) {
     final debit = lines.fold<int>(
       0,
-      (s, x) => s + ((x['debit'] as num?)?.round() ?? 0),
+      (int s, x) => s + ((x['debit'] as num?)?.round() ?? 0),
     );
     final credit = lines.fold<int>(
       0,
-      (s, x) => s + ((x['credit'] as num?)?.round() ?? 0),
+      (int s, x) => s + ((x['credit'] as num?)?.round() ?? 0),
     );
     if (debit != credit) {
       throw StateError('القيد غير متوازن: المدين $debit / الدائن $credit');
@@ -1558,7 +1558,7 @@ extension _P1Sync on SaqiaServer {
     final result = <String, Map<int, Map<String, Object?>>>{};
     for (final table in _p1Tables) {
       if (!_hasTable(table)) {
-        result[table] = {};
+        result[table] = <int, Map<String, Object?>>{};
         continue;
       }
       final scope = switch (table) {
