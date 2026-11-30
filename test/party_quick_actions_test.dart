@@ -176,11 +176,12 @@ void main() {
     });
 
     Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
-      for (var n = 0; n < 160 && !ready(); n++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
-        await tester.pump(const Duration(milliseconds: 50));
+      // Use fake-clock pumps only. runAsync delays can stall when sqflite FFI
+      // and page timers are mixed in this widget test.
+      for (var n = 0; n < 80 && !ready(); n++) {
+        await tester.pump(const Duration(milliseconds: 100));
       }
-      expect(ready(), isTrue);
+      expect(ready(), isTrue, reason: 'Widget state did not become ready within 8 seconds of test time.');
     }
     Future<void> pumpDialogFrames(WidgetTester tester) async {
       // PaymentsPage contains recurring timers/animations; avoid unbounded settle.
@@ -224,6 +225,8 @@ void main() {
       expect(find.textContaining('${selected['name']}'), findsWidgets);
       final edit = find.byTooltip('تعديل سند القبض/الصرف');
       expect(edit, findsOneWidget);
+      await tester.ensureVisible(edit);
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(edit);
       await pumpDialogFrames(tester);
       expect(find.text('تعديل سند قبض/صرف'), findsOneWidget);
