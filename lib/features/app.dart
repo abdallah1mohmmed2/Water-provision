@@ -2969,6 +2969,9 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
           d = {};
       }
       if (const ['beneficiary', 'worker', 'partner'].contains(widget.kind)) {
+        d = (await PartyDieselBalance.loadRows(widget.r, widget.kind, [d])).first;
+      }
+      if (const ['beneficiary', 'worker', 'partner'].contains(widget.kind)) {
         // Only the newest 100 rows are rendered here. Fetch their payment
         // states in one query instead of issuing a query for every timeline row.
         final paymentRowsById = <int, Map<String, Object?>>{};
@@ -3005,8 +3008,6 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
         }
       }
 
-        d = (await PartyDieselBalance.loadRows(widget.r, widget.kind, [d])).first;
-      }
       if (mounted) {
         setState(() {
           data = d;
