@@ -3580,11 +3580,13 @@ void main() {
     // historical month to avoid both pump collisions and test fixture dates.
     final settings = await svc.settings();
     final testPumpId = int.parse(settings['selected_pump_id']!);
-    // Keep the report in the real current month so payment timestamps match,
-    // but use a future irrigation slot to avoid overlapping existing fixtures.
-    final now = DateTime.now().add(const Duration(hours: 3));
-    final reportEnd = now.add(const Duration(days: 2));
-    final monthStart = DateTime(now.year, now.month, 1);
+    // Keep both irrigation and payment in the current report month. Use a
+    // fixed midday slot on day 15, safely inside the solar operating window,
+    // and extend the report through month-end so current-date payments are included.
+    final current = DateTime.now();
+    final now = DateTime(current.year, current.month, 15, 12);
+    final reportEnd = DateTime(current.year, current.month + 1, 0, 23, 59, 59);
+    final monthStart = DateTime(current.year, current.month, 1);
     final beneficiary = await repo.createBeneficiary(name: 'مستفيد اختبار الإيراد والتحصيل');
     final before = await repo.report('monthly_financial', from: monthStart, to: reportEnd);
     final baseline = before.firstWhere(
