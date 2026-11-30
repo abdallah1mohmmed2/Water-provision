@@ -425,7 +425,7 @@ extension _P2Sync on SaqiaServer {
           ? 'id IN (SELECT jl.id FROM journal_lines jl JOIN journal_entries j ON j.id=jl.journal_entry_id WHERE j.station_id=?)'
           : 'station_id=?';
       result[table] = !_hasTable(table)
-          ? {}
+          ? <int, Map<String, Object?>>{}
           : {
               for (final r in db.select(
                 'SELECT * FROM $table WHERE $scope ORDER BY id',
