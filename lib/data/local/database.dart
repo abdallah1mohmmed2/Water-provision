@@ -31,7 +31,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     _db = await openDatabase(
       path,
-      version: 39,
+      version: 40,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -258,6 +258,31 @@ class AppDatabase {
       final columns = await d.rawQuery('PRAGMA table_info(workers)');
       if (!columns.any((row) => row['name'] == 'source_affiliation')) await d.execute("ALTER TABLE workers ADD COLUMN source_affiliation TEXT NOT NULL DEFAULT 'shared'");
       await d.execute("UPDATE workers SET source_affiliation='shared' WHERE source_affiliation IS NULL OR source_affiliation NOT IN ('solar','diesel','shared')");
+    }
+    if (oldV < 40) {
+      // Solar operating-hours defaults migrate without overwriting custom values.
+      final now = AppClock.now().toIso8601String();
+      final defaults = {
+        'solar_operating_sunrise': '05:00',
+        'solar_operating_sunset': '18:30',
+      };
+      final selectedPumpRows = await d.query('settings', columns: ['value'], where: "key='selected_pump_id'", limit: 1);
+      final selectedPumpId = int.tryParse(selectedPumpRows.isEmpty ? '1' : '${selectedPumpRows.first['value']}') ?? 1;
+      final stationRows = await d.query('pumps', columns: ['station_id'], where: 'id=?', whereArgs: [selectedPumpId], limit: 1);
+      final stationId = stationRows.isEmpty ? 1 : (stationRows.first['station_id'] as num).toInt();
+      for (final entry in defaults.entries) {
+        await d.insert('settings', {
+          'key': entry.key,
+          'value': entry.value,
+          'updated_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        await d.insert('station_settings', {
+          'station_id': stationId,
+          'key': entry.key,
+          'value': entry.value,
+          'updated_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
     }
     if (oldV < 39) {
       // Previous false was the legacy default, so enable crossing once on upgrade.
@@ -841,6 +866,8 @@ class AppDatabase {
       'diesel_tank_capacity_liters': '0',
       'diesel_snooze_minutes': '10',
       'pdf_rows': '30',
+      'solar_operating_sunrise': '05:00',
+      'solar_operating_sunset': '18:30',
       'solar_hourly_rate': '0',
       'diesel_hourly_water_rate': '0',
       'diesel_liters_per_hour': '0',
