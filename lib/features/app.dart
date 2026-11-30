@@ -6801,7 +6801,9 @@ int? parseClock(String raw) {
       if (mounted && !keepQuickForm) await newOperation();
     } catch (e) {
       final errorText = friendlyError(e);
-      if (errorText.contains('تعارض زمني') || errorText.contains('يتعارض الوقت المحدد')) {
+      if (errorText.contains('تعارض') || errorText.contains('يتعارض') ||
+          errorText.contains('متداخل') || errorText.contains('تداخل') ||
+          errorText.toLowerCase().contains('overlap')) {
         unawaited(ErpAlertAudioService.conflictOwner(enabled: AppPrefs.current.sound));
       } else if (errorText.contains('وقت النهاية') || errorText.contains('منتصف الليل')) {
         unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
