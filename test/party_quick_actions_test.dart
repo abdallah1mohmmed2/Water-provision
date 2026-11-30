@@ -176,12 +176,17 @@ void main() {
     });
 
     Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
-      // Use fake-clock pumps only. runAsync delays can stall when sqflite FFI
-      // and page timers are mixed in this widget test.
-      for (var n = 0; n < 80 && !ready(); n++) {
-        await tester.pump(const Duration(milliseconds: 100));
+      // SQLite FFI and page initialization perform real asynchronous work.
+      // Fake-clock pumps alone never yield to that work, causing false readiness
+      // timeouts across all shortcut cases. Alternate bounded real-time yields
+      // with frame pumps while keeping a finite ~6-second wait.
+      for (var n = 0; n < 150 && !ready(); n++) {
+        await tester.runAsync(() => Future<void>.delayed(
+          const Duration(milliseconds: 40),
+        ));
+        await tester.pump(const Duration(milliseconds: 50));
       }
-      expect(ready(), isTrue, reason: 'Widget state did not become ready within 8 seconds of test time.');
+      expect(ready(), isTrue, reason: 'Widget state did not become ready within 6 seconds.');
     }
     Future<void> pumpDialogFrames(WidgetTester tester) async {
       // PaymentsPage contains recurring timers/animations; avoid unbounded settle.
