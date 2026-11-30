@@ -3513,15 +3513,11 @@ void main() {
     await db.update('workers', {'active': 0}, 'id>?', [0]);
     await db.update('partners', {'active': 0}, 'id>?', [0]);
     final repo = StationRepository(db);
-    // Use a dedicated pump to avoid collisions with fixture data or other tests
-    // that leave irrigations on pump 1 within the current month.
-    final testPumpId = await db.insert('pumps', {
-      'station_id': 1,
-      'name': 'مضخة اختبار التقرير الشهري',
-      'system_type': 'solar',
-      'active': 1,
-    });
-    final now = DateTime.now();
+    // Use the configured pump (recordIrrigation enforces it) and an isolated
+    // historical month to avoid both pump collisions and test fixture dates.
+    final settings = await svc.settings();
+    final testPumpId = int.parse(settings['selected_pump_id']!);
+    final now = DateTime(2091, 5, 15, 10);
     final reportEnd = now.add(const Duration(minutes: 1));
     final monthStart = DateTime(now.year, now.month, 1);
     final beneficiary = await repo.createBeneficiary(name: 'مستفيد اختبار الإيراد والتحصيل');
