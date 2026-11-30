@@ -230,10 +230,12 @@ void main() {
         initialPartyId: selected['id'] as int, partyOnly: true,
       ))));
       print('PARTY_HISTORY_STAGE: page pumped');
-      await waitFor(tester, () => find.textContaining('HISTORY-SELECTED').evaluate().isNotEmpty);
+      // Reference numbers are searchable but intentionally not displayed in the list.
+      // Wait for the selected party's visible row, then verify the amount and isolation.
+      await waitFor(tester, () => find.text('${selected['name']}').evaluate().isNotEmpty);
       print('PARTY_HISTORY_STAGE: history visible');
-      expect(find.textContaining('HISTORY-OTHER'), findsNothing);
-      expect(find.textContaining('${selected['name']}'), findsWidgets);
+      expect(find.text('111 ريال'), findsNothing);
+      expect(find.text('222 ريال'), findsOneWidget);
       final edit = find.byTooltip('تعديل سند القبض/الصرف');
       expect(edit, findsOneWidget);
       await tester.ensureVisible(edit);
