@@ -2969,17 +2969,31 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
           d = {};
       }
       if (const ['beneficiary', 'worker', 'partner'].contains(widget.kind)) {
-        // Attach edit/cancel affordances only to active, standalone cash vouchers.
-        // The source row id is a payment id for beneficiary statements; worker
-        // and partner ledger rows carry it in reference_id.
-        for (final row in h) {
-          final paymentId = _cashPaymentIdForHistoryRow(row);
-          if (paymentId == null) continue;
-          final paymentRows = await widget.r.db.query(
-            'payments', where: 'id=?', whereArgs: [paymentId], limit: 1,
+        // Only the newest 100 rows are rendered here. Fetch their payment
+        // states in one query instead of issuing a query for every timeline row.
+        final paymentRowsById = <int, Map<String, Object?>>{};
+        final visiblePaymentIds = h.take(100)
+            .map(_cashPaymentIdForHistoryRow)
+            .whereType<int>()
+            .toSet()
+            .toList();
+        if (visiblePaymentIds.isNotEmpty) {
+          final placeholders = List.filled(visiblePaymentIds.length, '?').join(',');
+          final paymentRows = await widget.r.db.rawQuery(
+            'SELECT id,status,beneficiary_id,worker_id,partner_id,irrigation_id,reference_number '
+            'FROM payments WHERE id IN ($placeholders)',
+            visiblePaymentIds,
           );
-          if (paymentRows.isEmpty) continue;
-          final payment = paymentRows.single;
+          for (final payment in paymentRows) {
+            paymentRowsById[(payment['id'] as num).toInt()] = payment;
+          }
+        }
+        // A beneficiary statement uses its row id; worker/partner ledgers
+        // carry the payment id in reference_id.
+        for (final row in h.take(100)) {
+          final paymentId = _cashPaymentIdForHistoryRow(row);
+          final payment = paymentId == null ? null : paymentRowsById[paymentId];
+          if (payment == null) continue;
           final partyId = widget.kind == 'beneficiary'
               ? payment['beneficiary_id']
               : widget.kind == 'worker' ? payment['worker_id'] : payment['partner_id'];
