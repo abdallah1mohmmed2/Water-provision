@@ -4835,14 +4835,6 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
                                       const SizedBox(height: 10),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
-                                      PartyPaymentActions(
-                                        repository: widget.r,
-                                        userId: widget.userId,
-                                        partyType: 'beneficiary',
-                                        partyId: x['id'] as int,
-                                        onChanged: load,
-                                      ),
-                                      const SizedBox(height: 8),
                                       Align(
                                         alignment: Alignment.centerLeft,
                                         child: Wrap(
@@ -10991,14 +10983,6 @@ style: TextStyle(
                                           const SizedBox(height: 12),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
-                                      PartyPaymentActions(
-                                        repository: widget.r,
-                                        userId: widget.userId,
-                                        partyType: 'worker',
-                                        partyId: x['id'] as int,
-                                        onChanged: load,
-                                      ),
-                                      const SizedBox(height: 8),
                                           Align(
                                             alignment: Alignment.centerLeft,
                                             child: OutlinedButton.icon(
@@ -11578,14 +11562,6 @@ style: TextStyle(
                                           const SizedBox(height: 12),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
-                                      PartyPaymentActions(
-                                        repository: widget.r,
-                                        userId: widget.userId,
-                                        partyType: 'partner',
-                                        partyId: x['id'] as int,
-                                        onChanged: load,
-                                      ),
-                                      const SizedBox(height: 8),
                                           Row(
                                             children: [
                                               Expanded(
