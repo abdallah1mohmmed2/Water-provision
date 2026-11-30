@@ -145,6 +145,7 @@ class PartyQuickActions extends StatelessWidget {
     required this.name,
     required this.onNewIrrigation,
     this.onDieselDelivery,
+    this.onPayments,
     this.dieselEnabled = false,
     this.hybridSystem = false,
     super.key,
@@ -157,6 +158,7 @@ class PartyQuickActions extends StatelessWidget {
   final String name;
   final VoidCallback onNewIrrigation;
   final VoidCallback? onDieselDelivery;
+  final VoidCallback? onPayments;
   final bool dieselEnabled;
   final bool hybridSystem;
 
@@ -203,6 +205,12 @@ class PartyQuickActions extends StatelessWidget {
           icon: const Icon(Icons.water_drop_rounded),
           label: const Text('سقاية جديدة'),
         ),
+        if (onPayments != null)
+          OutlinedButton.icon(
+            onPressed: onPayments,
+            icon: const Icon(Icons.receipt_long_outlined),
+            label: const Text('قبض وصرف'),
+          ),
         if (dieselEnabled && onDieselDelivery != null)
           OutlinedButton.icon(
             key: ValueKey('party-diesel-delivery-$partyType-$partyId'),
