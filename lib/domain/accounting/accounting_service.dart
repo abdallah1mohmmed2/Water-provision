@@ -1255,7 +1255,7 @@ class AccountingService {
     )) {
       final solarError = SolarOperatingHours.validateIrrigation(
         start: start,
-        end: endDt,
+        end: endDt.add(Duration(minutes: minuteDiscount)),
         sunrise: set[SolarOperatingHours.sunriseKey] ??
             SolarOperatingHours.defaultSunrise,
         sunset: set[SolarOperatingHours.sunsetKey] ??
