@@ -91,15 +91,17 @@ class MessageTemplateService {
         return !tokens.any(dieselFields.contains);
       }).join('\n');
     }
-    // Backfill newly introduced fuel fields for already-saved irrigation templates.
-    // Preserve explicit empty templates; those are intentionally disabled.
-    if (key == irrigationKey && fuelSelected && template.trim().isNotEmpty) {
+    // Backfill newly introduced fuel fields for older saved templates.
+    // Preserve explicitly empty templates; those are intentionally disabled.
+    if (key == irrigationKey && fuelSelected && template.trim().isNotEmpty &&
+        dieselFields.take(3).any((field) => !template.contains('{$field}'))) {
       final newline = String.fromCharCode(10);
-      for (final field in dieselFields.take(3)) {
-        if (!template.contains('{$field}')) {
-          template = '$template${newline}$field: {$field}';
-        }
-      }
+      final lines = template.split(newline).where((line) {
+        final tokens = RegExp(r'\\{([^{}]+)\\}').allMatches(line).map((m) => m.group(1)!.trim());
+        return !tokens.any(dieselFields.contains);
+      }).toList();
+      template = lines.join(newline);
+      template = '$template${newline}رصيد الديزل السابق: {رصيد الديزل السابق}${newline}الديزل المستهلك: {الديزل المستهلك}${newline}رصيد الديزل المتبقي: {رصيد الديزل المتبقي}';
     }
     return template.replaceAllMapped(RegExp(r'\{([^{}]+)\}'), (match) {
       final name = match.group(1)!.trim();
