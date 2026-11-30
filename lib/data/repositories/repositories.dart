@@ -1434,7 +1434,7 @@ class StationRepository {
           if (currentDebt != null) 'previous_debt_amount': currentDebt['amount'],
           if (currentDebt != null) 'previous_debt_notes': currentDebt['notes'],
         };
-        final note = '${row['transaction_notes'] ?? row['notes'] ?? row['memo'] ?? ''}'.trim();
+        final note = '${row['payment_notes'] ?? row['transaction_notes'] ?? row['notes'] ?? row['memo'] ?? ''}'.trim();
         final isPayment = row['type'] == 'payment' || row['type'] == 'worker_payment';
         if (!isPayment) return detail;
         if (note.isNotEmpty) {
@@ -1541,7 +1541,7 @@ class StationRepository {
           if (currentDebt != null) 'previous_debt_notes': currentDebt['notes'],
         };
         if (row['type'] != 'payment') return detail;
-        final note = '${row['memo'] ?? row['notes'] ?? ''}'.trim();
+        final note = '${row['payment_notes'] ?? row['memo'] ?? row['notes'] ?? ''}'.trim();
         return {...detail, 'description': note.isEmpty ? 'صرف' : 'صرف - $note'};
       }).toList();
     }
@@ -1608,8 +1608,9 @@ class StationRepository {
         : "a.code=? AND jl.$partyColumn=?";
     final args = partyColumn == null ? [accountCode, legacyAccountCode, id] : [accountCode, id];
     final rows = await db.rawQuery('''
-      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo
+      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes
       FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id
+      LEFT JOIN payments p ON p.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
       WHERE $partyFilter AND je.status='posted' ORDER BY je.date ASC,je.id ASC,jl.id ASC''', args);
     var running=0; final out=<Map<String,Object?>>[];
     for (final row in rows) {
