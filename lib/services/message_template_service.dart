@@ -63,8 +63,13 @@ class MessageTemplateService {
     if (key == irrigationKey && _dieselCapable(systemType)) ...dieselFields,
   ];
 
-  static String defaultFor(String key, {String? systemType}) =>
-      '${defaults[key] ?? ''}${key == irrigationKey && systemType == 'diesel' ? '\nالديزل المستهلك: {الديزل المستهلك}\nرصيد الديزل المتبقي: {رصيد الديزل المتبقي}' : ''}';
+  static String defaultFor(String key, {String? systemType}) {
+    final base = defaults[key] ?? '';
+    if (key == irrigationKey && _dieselCapable(systemType)) {
+      return '$base\\nرصيد الديزل السابق: {رصيد الديزل السابق}\\nالديزل المستهلك: {الديزل المستهلك}\\nرصيد الديزل المتبقي: {رصيد الديزل المتبقي}';
+    }
+    return base;
+  }
 
   static String render(
     Object? savedTemplate,
@@ -83,7 +88,7 @@ class MessageTemplateService {
     if (key == irrigationKey && !fuelSelected) {
       template = template.split('\n').where((line) {
         final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line).map((m) => m.group(1)!.trim()).toList();
-        return !tokens.any(dieselFields.contains) || tokens.any(knownFields.contains);
+        return !tokens.any(dieselFields.contains);
       }).join('\n');
     }
     return template.replaceAllMapped(RegExp(r'\{([^{}]+)\}'), (match) {
@@ -120,7 +125,7 @@ class MessageTemplateService {
       'رقم العملية': '125',
     };
     if (key != null) {
-      return render(template, key, samples, systemType: systemType, dieselSourceSelected: systemType == 'diesel');
+      return render(template, key, samples, systemType: systemType, dieselSourceSelected: _dieselCapable(systemType));
     }
     for (final key in defaults.keys) {
       if (fields[key]!.any((field) => template.contains('{$field}'))) {
