@@ -31,7 +31,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     _db = await openDatabase(
       path,
-      version: 40,
+      version: 41,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -63,6 +63,18 @@ class AppDatabase {
   Future<void> _upgrade(Database d, int oldV, int newV) async {
     await _createHelpers(d);
     await _ensureSyncSchema(d);
+    // Backfill configurable solar operating hours for existing installations.
+    final solarDefaults = {'solar_operating_sunrise': '05:00', 'solar_operating_sunset': '18:30'};
+    final solarNow = AppClock.now().toIso8601String();
+    for (final entry in solarDefaults.entries) {
+      await d.insert('settings', {'key': entry.key, 'value': entry.value, 'updated_at': solarNow}, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    final stationRows = await d.query('stations', columns: ['id']);
+    for (final stationRow in stationRows) {
+      for (final entry in solarDefaults.entries) {
+        await d.insert('station_settings', {'station_id': stationRow['id'], 'key': entry.key, 'value': entry.value, 'updated_at': solarNow}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
     if (oldV < 2) {
       await d.execute(
         'CREATE INDEX IF NOT EXISTS idx_sessions_status ON irrigation_sessions(status)',
@@ -869,6 +881,8 @@ class AppDatabase {
       'solar_operating_sunrise': '05:00',
       'solar_operating_sunset': '18:30',
       'solar_hourly_rate': '0',
+      'solar_operating_sunrise': '05:00',
+      'solar_operating_sunset': '18:30',
       'diesel_hourly_water_rate': '0',
       'diesel_liters_per_hour': '0',
       'diesel_price_per_liter': '0',
