@@ -39,7 +39,6 @@ class MainActivity : FlutterFragmentActivity() {
     // Invalidates asynchronous MediaPlayer callbacks after stop/interruption/fallback.
     private var irrigationAudioGeneration = 0
 
-    private var erpAlertAudioPlayer: MediaPlayer? = null
     private val erpAlertAudioQueue = mutableListOf<String>()
     private val erpAlertAudioHandler = Handler(Looper.getMainLooper())
     private var erpAlertAudioRunnable: Runnable? = null
