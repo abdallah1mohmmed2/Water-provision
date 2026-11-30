@@ -201,26 +201,26 @@ void main() {
     ''');
 
     testWidgets('party cash history shows only selected party and opens edit form', (tester) async {
-      final beneficiaries = await repo.beneficiaries();
+      final beneficiaries = (await tester.runAsync(repo.beneficiaries))!;
       expect(beneficiaries.length, greaterThanOrEqualTo(2));
       final first = beneficiaries.first;
       final selected = beneficiaries.last;
-      final methods = await repo.paymentMethods();
-      final boxes = await repo.cashboxes();
+      final methods = (await tester.runAsync(repo.paymentMethods))!;
+      final boxes = (await tester.runAsync(repo.cashboxes))!;
       expect(methods, isNotEmpty);
       expect(boxes, isNotEmpty);
       final methodId = methods.first['id'] as int;
       final cashboxId = cashboxForMethod(methods, boxes, methodId, null)!;
-      await repo.accounting.receivePayment(
+      await tester.runAsync(() => repo.accounting.receivePayment(
         beneficiaryId: first['id'] as int, amount: 111,
         paymentMethodId: methodId, cashboxId: cashboxId, userId: 1,
         referenceNumber: 'HISTORY-OTHER',
-      );
-      await repo.accounting.receivePayment(
+      ));
+      await tester.runAsync(() => repo.accounting.receivePayment(
         beneficiaryId: selected['id'] as int, amount: 222,
         paymentMethodId: methodId, cashboxId: cashboxId, userId: 1,
         referenceNumber: 'HISTORY-SELECTED',
-      );
+      ));
       await tester.pumpWidget(MaterialApp(home: PaymentsPage(
         repo, userId: 1, initialTarget: 'beneficiary',
         initialPartyId: selected['id'] as int, partyOnly: true,
