@@ -19,8 +19,8 @@ void main() {
 
     test('fuel fields and defaults belong only to diesel irrigation templates', () {
       const key = MessageTemplateService.irrigationKey;
-      const saved = 'رسالة خاصة\nالاسم: {اسم العميل}\nاستهلاك: {الديزل المستهلك}\nالوقود المتبقي: {رصيد الديزل المتبقي}';
-      const values = {'اسم العميل':'سالم', 'الديزل المستهلك':'9.3 لتر', 'رصيد الديزل المتبقي':'عليه 3.55 لتر'};
+      const saved = 'رسالة خاصة\nالاسم: {اسم العميل}\nالسابق: {رصيد الديزل السابق}\nاستهلاك: {الديزل المستهلك}\nالوقود المتبقي: {رصيد الديزل المتبقي}';
+      const values = {'اسم العميل':'سالم', 'رصيد الديزل السابق':'له 12 لتر', 'الديزل المستهلك':'9.3 لتر', 'رصيد الديزل المتبقي':'عليه 3.55 لتر'};
       final diesel = MessageTemplateService.render(saved, key, values, systemType: 'diesel');
       expect(diesel, contains('9.3 لتر'));
       expect(diesel, contains('عليه 3.55 لتر'));
@@ -32,8 +32,8 @@ void main() {
       expect(MessageTemplateService.defaultFor(key, systemType: 'solar'), isNot(contains('ديزل')));
       final hybridDiesel = MessageTemplateService.render(saved, key, values, systemType: 'equivalent_hybrid', dieselSourceSelected: true);
       expect(hybridDiesel, contains('له 12 لتر'));
-      expect(hybridDiesel, contains('4 لتر'));
-      expect(hybridDiesel, contains('له 8 لتر'));
+      expect(hybridDiesel, contains('9.3 لتر'));
+      expect(hybridDiesel, contains('عليه 3.55 لتر'));
       expect(MessageTemplateService.availableFields(key, systemType: 'equivalent_hybrid'), containsAll(MessageTemplateService.dieselFields));
       expect(MessageTemplateService.defaultFor(key, systemType: 'equivalent_hybrid'), contains('{رصيد الديزل السابق}'));
       final hybridSolar = MessageTemplateService.render(saved, key, values, systemType: 'equivalent_hybrid', dieselSourceSelected: false);
