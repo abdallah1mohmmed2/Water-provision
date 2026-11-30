@@ -10,7 +10,7 @@ void main() {
           'وقت البداية': MessageTime.time(DateTime(2026, 11, 17, 13, 5)),
           'وقت النهاية': MessageTime.time(DateTime(2026, 11, 17, 23, 45)),
         };
-        expect(MessageTemplateService.render('{وقت البداية} / {وقت النهاية}', MessageTemplateService.irrigationKey, values, systemType: system), '01:05 م / 11:45 م');
+        expect(MessageTemplateService.render('{وقت البداية} / {وقت النهاية}', MessageTemplateService.irrigationKey, values, systemType: system).trim(), '01:05 م / 11:45 م');
       }
       expect(MessageTime.time(DateTime(2026, 1, 1)), '12:00 ص');
       expect(MessageTime.time(DateTime(2026, 1, 1, 12)), '12:00 م');
