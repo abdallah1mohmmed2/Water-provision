@@ -14,8 +14,8 @@ class PartyListSummaryCard extends StatefulWidget {
 
 class _PartyListSummaryCardState extends State<PartyListSummaryCard> {
   bool expanded = false;
-  String _money(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\\d{3})+(?!\\d))'), (_) => ',');
-  String _liters(double n) => n.abs().toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '').replaceAllMapped(RegExp(r'\B(?=(\\d{3})+(?!\\d))'), (_) => ',');
+  String _money(int n) => n.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
+  String _liters(double n) => n.abs().toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '').replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (_) => ',');
 
   @override
   Widget build(BuildContext context) {
