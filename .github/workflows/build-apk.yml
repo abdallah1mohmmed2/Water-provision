@@ -92,7 +92,7 @@ jobs:
         run: flutter analyze --no-fatal-infos
 
       - name: اختبارات Flutter
-        run: flutter test
+        run: timeout 10m flutter test --timeout 90s --reporter expanded
 
       - name: تجهيز Android NDK مع إعادة المحاولة عند تلف التنزيل
         shell: bash
