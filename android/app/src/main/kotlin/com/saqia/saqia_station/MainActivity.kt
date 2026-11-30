@@ -2,6 +2,7 @@ package com.saqia.saqia_station
 
 import android.app.Activity
 import android.media.MediaPlayer
+import android.media.MediaMetadataRetriever
 import java.io.File
 import java.io.FileOutputStream
 import java.util.zip.ZipInputStream
@@ -71,6 +72,23 @@ class MainActivity : FlutterFragmentActivity() {
         "n_57" to 1634, "n_58" to 1674, "n_59" to 1572
     )
 
+    // A non-empty file can still be a truncated or undecodable MP3. Validate its
+    // container metadata as part of cache health so corrupted local copies are rebuilt.
+    private fun isPlayableAudioFile(file: File): Boolean {
+        if (!file.isFile || file.length() <= 0L) return false
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(file.absolutePath)
+            val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 0L
+            duration > 0L
+        } catch (_: Exception) {
+            false
+        } finally {
+            try { retriever.release() } catch (_: Exception) { }
+        }
+    }
+
     private fun cachedIrrigationAudio(): File {
         val cache = File(cacheDir, "irrigation_time_audio")
         val expectedNames = buildSet {
@@ -78,12 +96,12 @@ class MainActivity : FlutterFragmentActivity() {
             for (hour in 1..12) add("h_$hour.mp3")
             for (minute in 1..59) add("n_$minute.mp3")
         }
-        val replacementMarker = File(cache, ".replacement_audio_v3")
+        val replacementMarker = File(cache, ".replacement_audio_v4")
         fun cacheIsValid(): Boolean {
             val files = cache.listFiles()?.filter { it.extension == "mp3" } ?: return false
             return cache.exists() && replacementMarker.exists() &&
                 files.map { it.name }.toSet() == expectedNames &&
-                files.all { it.isFile && it.length() > 0L }
+                files.all { isPlayableAudioFile(it) }
         }
         if (cacheIsValid()) return cache
 
@@ -116,13 +134,13 @@ class MainActivity : FlutterFragmentActivity() {
 
         val extracted = cache.listFiles()?.filter { it.extension == "mp3" } ?: emptyList()
         if (extracted.map { it.name }.toSet() != expectedNames ||
-            extracted.any { !it.isFile || it.length() <= 0L } ||
+            extracted.any { !isPlayableAudioFile(it) } ||
             allowedReplacements.any { !File(cache, it).exists() }
         ) {
             cache.deleteRecursively()
             throw IllegalStateException("Irrigation audio bundle incomplete")
         }
-        replacementMarker.writeText("v3")
+        replacementMarker.writeText("v4")
         return cache
     }
 
