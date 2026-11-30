@@ -140,6 +140,7 @@ void main() {
     final settings = await svc.settings();
     final pumpId = int.parse(settings['selected_pump_id']!);
     final originalSystemType = settings['system_type'] ?? 'diesel';
+    final originalHybridDieselRate = settings['hybrid_diesel_hourly_rate'] ?? '0';
     final now = DateTime.now();
     final beneficiaryId = await db.insert('beneficiaries', {
       'station_id': stationId,
@@ -171,6 +172,7 @@ void main() {
     expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], before);
 
     await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
+    await db.update('settings', {'value': '1000'}, 'key=?', ['hybrid_diesel_hourly_rate']);
     final dieselIrrigationId = await svc.recordIrrigation(
       stationId: stationId,
       pumpId: pumpId,
@@ -192,6 +194,7 @@ void main() {
       containsPair('hybrid_source', 'diesel'),
     );
     await svc.cancelIrrigation(dieselIrrigationId, 1, 'تنظيف اختبار ساعات الشمس');
+    await db.update('settings', {'value': originalHybridDieselRate}, 'key=?', ['hybrid_diesel_hourly_rate']);
     await db.update('settings', {'value': originalSystemType}, 'key=?', ['system_type']);
   });
 
