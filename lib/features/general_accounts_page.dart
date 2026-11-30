@@ -347,8 +347,6 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
       );
       final opening = (account['opening_balance'] as num?)?.toInt() ?? 0;
       var runningBalance = opening;
-      var totalReceipts = 0;
-      var totalPayments = 0;
       var totalLah = 0;
       var totalAlayh = 0;
       final rows = <List<String>>[];
@@ -369,10 +367,8 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
         final receipt = type == 'receipt';
         final movement = generalAccountPdfMovementAmounts(type, amount);
         if (receipt) {
-          totalReceipts += amount;
           runningBalance -= amount;
         } else {
-          totalPayments += amount;
           runningBalance += amount;
         }
         totalLah += movement.lah;
