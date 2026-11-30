@@ -3438,9 +3438,9 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
       message: 'سيُعكس السند السابق ويُسجّل سند بديل. أدخل سبب التعديل للمراجعة والتدقيق.',
     );
     if (reason == null || !mounted) return;
-    final replacementId = await runGuarded(
-      context,
-      () => widget.r.accounting.replacePayment(
+    var replacementId = 0;
+    final success = await runGuarded(context, () async {
+      replacementId = await widget.r.accounting.replacePayment(
         id: paymentId,
         userId: widget.userId!,
         reason: reason,
@@ -3452,9 +3452,9 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
         cashboxId: (old['cashbox_id'] as num).toInt(),
         referenceNumber: reference.text.trim(),
         notes: notes.text.trim(),
-      ),
-    );
-    if (replacementId == null || !mounted) return;
+      );
+    });
+    if (!success || replacementId <= 0 || !mounted) return;
     await load();
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text('تم تعديل السند بعكس الأصل وإنشاء السند البديل رقم $replacementId')),
