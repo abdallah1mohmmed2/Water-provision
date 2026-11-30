@@ -173,8 +173,12 @@ class MainActivity : FlutterFragmentActivity() {
             erpAlertAudioTtsSpeaking || erpAlertAudioRunnable != null
 
     private fun pumpIrrigationTimeAnnouncements() {
-        if (isErpAlertPlaybackActive() || activeIrrigationAnnouncement != null ||
-            irrigationTimeAnnouncements.isEmpty()) return
+        if (activeIrrigationAnnouncement != null) return
+        if (irrigationTimeAnnouncements.isEmpty()) {
+            // Irrigation announcements have strict priority; ERP starts only after this queue drains.
+            pumpErpAlertsWhenIrrigationIdle()
+            return
+        }
         val announcement = irrigationTimeAnnouncements.removeAt(0)
         activeIrrigationAnnouncement = announcement
         val clips = announcement.clips
@@ -228,12 +232,17 @@ class MainActivity : FlutterFragmentActivity() {
         speakQueuedIrrigationTime(activeIrrigationAnnouncement?.text ?: "")
     }
 
-    private fun interruptIrrigationTimeForErpAlert() {
-        activeIrrigationAnnouncement?.let { irrigationTimeAnnouncements.add(0, it) }
-        activeIrrigationAnnouncement = null
-        stopIrrigationAudio()
-        irrigationTimeTtsToken++
-        irrigationTimeTts?.stop()
+    // ERP never interrupts irrigation-time playback. The irrigation queue owns the audio lane.
+    private fun isIrrigationTimeBusy(): Boolean =
+        activeIrrigationAnnouncement != null || irrigationTimeAnnouncements.isNotEmpty() ||
+            irrigationAudioPlayer != null || irrigationAudioQueue.isNotEmpty()
+
+    private fun pumpErpAlertsWhenIrrigationIdle() {
+        if (isIrrigationTimeBusy()) return
+        if (erpAlertAudioPlayer == null && !erpAlertAudioTtsSpeaking &&
+            erpAlertAudioRunnable == null && erpAlertAudioQueue.isNotEmpty()) {
+            playNextErpAlertClip()
+        }
     }
 
     private fun playNextIrrigationClip() {
@@ -442,20 +451,11 @@ class MainActivity : FlutterFragmentActivity() {
                 }
             }
 
-            // Keep ERP alerts FIFO: a second announcement must not cut the first
-            // (e.g. irrigation duration immediately followed by a cash receipt).
-            val alertPlaybackActive = erpAlertAudioPlayer != null ||
-                erpAlertAudioQueue.isNotEmpty() ||
-                erpAlertAudioTtsSpeaking ||
-                erpAlertAudioRunnable != null
-            if (!alertPlaybackActive) {
-                interruptIrrigationTimeForErpAlert()
-            }
+            // ERP events remain FIFO, but are held until every queued irrigation-time
+            // announcement has completed. They must not stop or restart irrigation audio.
             erpAlertAudioQueue.addAll(clips)
             erpAlertAudioQueue.add("__event_pause__")
-            if (erpAlertAudioPlayer == null && !erpAlertAudioTtsSpeaking &&
-                erpAlertAudioRunnable == null
-            ) playNextErpAlertClip()
+            pumpErpAlertsWhenIrrigationIdle()
             result.success(true)
         } catch (_: Exception) {
             stopErpAlertAudio()
@@ -465,7 +465,11 @@ class MainActivity : FlutterFragmentActivity() {
 
     private fun playNextErpAlertClip() {
         if (erpAlertAudioQueue.isEmpty()) {
-            startPendingIrrigationAnnouncement()
+            pumpIrrigationTimeAnnouncements()
+            return
+        }
+        if (isIrrigationTimeBusy()) {
+            pumpIrrigationTimeAnnouncements()
             return
         }
         val token = erpAlertAudioToken
