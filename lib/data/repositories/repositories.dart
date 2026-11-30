@@ -2818,9 +2818,9 @@ class StationRepository {
     final endExclusive = DateTime(to.year, to.month, to.day + 1);
     final args = [stationId, start.toIso8601String(), endExclusive.toIso8601String()];
     Future<int> value(String sql) async => ((await db.rawQuery(sql, args)).first['n'] as num?)?.round() ?? 0;
-    Future<int> currentLiability(String code) async => ((await db.rawQuery(
-      "SELECT COALESCE(SUM(jl.credit-jl.debit),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND (a.code=? OR a.parent_id=(SELECT id FROM accounts WHERE code=?))",
-      [stationId, code, code],
+    Future<int> liabilityAtPeriodEnd(String code) async => ((await db.rawQuery(
+      "SELECT COALESCE(SUM(jl.credit-jl.debit),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND je.date<? AND (a.code=? OR a.parent_id=(SELECT id FROM accounts WHERE code=?))",
+      [stationId, endExclusive.toIso8601String(), code, code],
     )).first['n'] as num?)?.round() ?? 0;
     final revenue = await value("SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?");
     final recordedDifference = await value(
@@ -2837,8 +2837,8 @@ class StationRepository {
       'hourly_base_revenue': hourlyBaseRevenue,
       'expenses': expenses,
       'workers': workers,
-      'worker_due': await currentLiability('2100'),
-      'partner_due': await currentLiability('2200'),
+      'worker_due': await liabilityAtPeriodEnd('2100'),
+      'partner_due': await liabilityAtPeriodEnd('2200'),
       'distributable': AccountingCalculations.distributableProfit(totalRevenue: hourlyBaseRevenue, generalExpenses: expenses, workerEntitlements: workers),
     };
   }
