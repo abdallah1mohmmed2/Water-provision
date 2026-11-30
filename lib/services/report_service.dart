@@ -1276,9 +1276,6 @@ class ReportService {
     final totalWorkBasis = data.fold<int>(
       0, (sum, row) => sum + amountAtHourlyRate(row, beforeCloud: false),
     );
-    // The recorded operational difference does not depend on the display mode.
-    final totalWorkDifference =
-        data.fold<int>(0, (sum, row) => sum + n(row['work_difference_snapshot']));
     final cloudDeductionAmount =
         (totalAmountBeforeCloud - totalAmount).clamp(0, 1 << 62);
     final totalPaid =
