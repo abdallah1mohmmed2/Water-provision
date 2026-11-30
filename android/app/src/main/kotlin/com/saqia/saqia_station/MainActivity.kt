@@ -591,9 +591,10 @@ class MainActivity : FlutterFragmentActivity() {
         erpAlertAudioTtsSpeaking = true
         if (erpAlertAudioTts == null) {
             erpAlertAudioTts = android.speech.tts.TextToSpeech(this) { status ->
-                if (token != erpAlertAudioToken) return@TextToSpeech
                 val engine = erpAlertAudioTts
                 if (engine == null || status != android.speech.tts.TextToSpeech.SUCCESS) {
+                    erpAlertAudioTtsReady = false
+                    if (token != erpAlertAudioToken) return@TextToSpeech
                     erpAlertAudioTtsSpeaking = false
                     erpAlertAudioTtsCurrentClip = null
                     val callback = erpAlertAudioTtsPending
@@ -604,6 +605,9 @@ class MainActivity : FlutterFragmentActivity() {
                 val languageStatus = engine.setLanguage(java.util.Locale("ar"))
                 erpAlertAudioTtsReady = languageStatus != android.speech.tts.TextToSpeech.LANG_MISSING_DATA &&
                     languageStatus != android.speech.tts.TextToSpeech.LANG_NOT_SUPPORTED
+                // Initialization may finish after time voice has taken priority. Record
+                // readiness for the queued ERP resume, but never start the stale segment.
+                if (token != erpAlertAudioToken) return@TextToSpeech
                 installErpAlertTtsListener(token)
                 if (erpAlertAudioTtsReady) speakErpAlertTts(text, token)
                 else {
