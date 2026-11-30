@@ -1232,6 +1232,64 @@ void main() {
     );
   });
 
+  test('تعديل وإلغاء سندات صرف العامل والشريك يعكس الصندوق والأستاذ وسجل الطرف', () async {
+    final repo = StationRepository(db);
+    await db.transaction((tx) => tx.rawUpdate(
+      'UPDATE cashboxes SET current_balance=100000 WHERE id=1',
+    ));
+    final initialCash = await cashboxBalance(1);
+    final worker = await repo.createWorker(name: 'عامل تعديل سند', payType: 'fixed');
+    final partner = await repo.createPartner(name: 'شريك تعديل سند', mode: 'shares', shares: 1);
+    final workerPayment = await svc.payWorker(
+      workerId: worker, amount: 300, paymentMethodId: 1, cashboxId: 1, userId: 1,
+      referenceNumber: 'WORKER-OLD', notes: 'صرف العامل الأصلي',
+    );
+    final partnerPayment = await svc.payPartner(
+      partnerId: partner, amount: 300, paymentMethodId: 1, cashboxId: 1, userId: 1,
+      referenceNumber: 'PARTNER-OLD', notes: 'صرف الشريك الأصلي',
+    );
+    final beforeReplace = await cashboxBalance(1);
+
+    final workerReplacement = await svc.replacePayment(
+      id: workerPayment, userId: 1, reason: 'تصحيح صرف العامل',
+      workerId: worker, amount: 450, paymentMethodId: 1, cashboxId: 1,
+      referenceNumber: 'WORKER-NEW', notes: 'صرف العامل المصحح',
+    );
+    final partnerReplacement = await svc.replacePayment(
+      id: partnerPayment, userId: 1, reason: 'تصحيح صرف الشريك',
+      partnerId: partner, amount: 550, paymentMethodId: 1, cashboxId: 1,
+      referenceNumber: 'PARTNER-NEW', notes: 'صرف الشريك المصحح',
+    );
+    expect(await cashboxBalance(1), beforeReplace - 400);
+    for (final id in [workerPayment, partnerPayment]) {
+      expect((await db.query('SELECT status FROM payments WHERE id=?', args: [id])).single['status'], 'cancelled');
+    }
+    expect((await db.query('SELECT amount,status,reference_number FROM payments WHERE id=?', args: [workerReplacement])).single,
+      {'amount': 450, 'status': 'posted', 'reference_number': 'WORKER-NEW'});
+    expect((await db.query('SELECT amount,status,reference_number FROM payments WHERE id=?', args: [partnerReplacement])).single,
+      {'amount': 550, 'status': 'posted', 'reference_number': 'PARTNER-NEW'});
+    expect((await db.query(
+      "SELECT COUNT(*) n FROM worker_transactions WHERE worker_id=? AND reference_type='payment' AND reference_id=? AND type='payment'",
+      args: [worker, workerReplacement],
+    )).single['n'], 1);
+    expect((await db.query(
+      "SELECT COUNT(*) n FROM partner_transactions WHERE partner_id=? AND reference_type='payment' AND reference_id=? AND type='payment'",
+      args: [partner, partnerReplacement],
+    )).single['n'], 1);
+
+    await svc.cancelPayment(workerReplacement, 1, 'إلغاء صرف العامل');
+    await svc.cancelPayment(partnerReplacement, 1, 'إلغاء صرف الشريك');
+    expect(await cashboxBalance(1), initialCash);
+    expect((await db.query(
+      "SELECT COUNT(*) n FROM worker_transactions WHERE worker_id=? AND type='payment_reversal' AND reference_id=?",
+      args: [worker, workerReplacement],
+    )).single['n'], 1);
+    expect((await db.query(
+      "SELECT COUNT(*) n FROM partner_transactions WHERE partner_id=? AND type='payment_reversal' AND reference_id=?",
+      args: [partner, partnerReplacement],
+    )).single['n'], 1);
+  });
+
   test('حذف مستفيد برصيد غير صفر مرفوض، وتعديل الافتتاحي يقيّد فرقًا', () async {
     final repo = StationRepository(db);
     final b = await repo.createBeneficiary(name: 'برصيد', opening: 500);
