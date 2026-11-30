@@ -1520,19 +1520,25 @@ class AccountingService {
       var totalWorkerEntitlement = 0;
       final wageWorkers = await tx.query(
         'workers',
-        columns: ['id'],
+        columns: ['id', 'pay_type'],
         where: "station_id=? AND active=1 AND pay_type IN ('hourly', 'percentage')",
         whereArgs: [stationId],
         orderBy: 'id',
       );
       for (final wageWorker in wageWorkers) {
         final wageWorkerId = (wageWorker['id'] as num).toInt();
+        final payType = '${wageWorker['pay_type']}';
+        // Hourly wages use the full irrigation duration less cloud only.
+        // Percentage wages retain their existing base and do not depend on hours.
+        final entitlementMinutes = payType == 'hourly'
+            ? (calc.minutes - effectiveCloud).clamp(0, calc.minutes).toInt()
+            : calc.chargeableMinutes;
         totalWorkerEntitlement += await _accrueWorkerIrrigationTx(
           tx,
           workerId: wageWorkerId,
           irrigationId: id,
           amount: workBaseTotal,
-          hours: calc.chargeableMinutes / 60.0,
+          hours: entitlementMinutes / 60.0,
           date: start,
           userId: userId,
         );
