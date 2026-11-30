@@ -2669,6 +2669,7 @@ class StationRepository {
       'solar_hourly_rate', 'third_type_hourly_rate', 'hybrid_diesel_hourly_rate',
       'rounding', 'partial_hour', 'allow_midnight_crossing',
       'work_minute_rate', 'work_price_difference_enabled',
+      SolarOperatingHours.sunriseKey, SolarOperatingHours.sunsetKey,
     };
     if (api != null && serverPricingKeys.contains(key)) {
       final current = await settings();
