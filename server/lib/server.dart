@@ -1159,8 +1159,8 @@ class SaqiaServer {
       if (original.length != 1) throw StateError('يجب وجود قيد أصلي واحد مرحّل للتحويل');
       final originalId = (original.single['id'] as num).toInt();
       final lines = db.select('SELECT account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo FROM journal_lines WHERE journal_entry_id=? ORDER BY id',[originalId]);
-      final debit = lines.fold<int>(0,(sum,line)=>sum+(line['debit'] as num).toInt());
-      final credit = lines.fold<int>(0,(sum,line)=>sum+(line['credit'] as num).toInt());
+      final debit = lines.fold<int>(0,(int sum,line)=>sum+(line['debit'] as num).toInt());
+      final credit = lines.fold<int>(0,(int sum,line)=>sum+(line['credit'] as num).toInt());
       final expectedDebitAccount = _accountId(_syncCashboxLedgerCode(station,toId));
       final expectedCreditAccount = _accountId(opening ? '3000' : _syncCashboxLedgerCode(station,fromId!));
       final debitLineValid = lines.any((line) => (line['account_id'] as num).toInt()==expectedDebitAccount &&
@@ -1678,8 +1678,8 @@ void _applyPartyDieselReceipt({
     if (original.isEmpty || original.first['status']!='posted' || original.first['reference_type']!='beneficiary_manual_debt' || (original.first['reference_id'] as num?)?.toInt()!=debtId) throw StateError('القيد الأصلي غير صالح');
     if (db.select("SELECT 1 FROM journal_entries WHERE reference_type='reversal' AND reference_id=? LIMIT 1",[originalId]).isNotEmpty) throw StateError('سبق عكس القيد الأصلي');
     final lines=db.select("SELECT jl.account_id,jl.beneficiary_id,jl.debit,jl.credit,jl.memo,a.code FROM journal_lines jl JOIN accounts a ON a.id=jl.account_id WHERE jl.journal_entry_id=? ORDER BY jl.id",[originalId]);
-    final debit=lines.fold<int>(0,(int s,l)=>s+(l['debit'] as num).toInt);
-    final credit=lines.fold<int>(0,(int s,l)=>s+(l['credit'] as num).toInt);
+    final debit=lines.fold<int>(0,(int s,l)=>s+(l['debit'] as num).toInt());
+    final credit=lines.fold<int>(0,(int s,l)=>s+(l['credit'] as num).toInt());
     final hasReceivable=lines.any((l)=>l['code']=='1200' && (l['beneficiary_id'] as num?)?.toInt()==beneficiaryId && (l['debit'] as num).toInt()==amount && (l['credit'] as num).toInt()==0);
     final hasCarried=lines.any((l)=>l['code']=='3100' && l['beneficiary_id']==null && (l['debit'] as num).toInt()==0 && (l['credit'] as num).toInt()==amount);
     if (lines.length!=2 || debit!=amount || credit!=amount || !hasReceivable || !hasCarried) throw StateError('القيد الأصلي غير متوازن أو لا يطابق السند');
@@ -4656,14 +4656,11 @@ void _applyPartyDieselReceipt({
     for(final x in db.select('SELECT key,value FROM station_settings WHERE station_id=?',[stationId]))
       x['key'] as String: x['value'] as String,
   };
-  int? _solarTimeMinutes(String? value) {
-    final text = (value ?? '').trim();
-    if (text.length != 5 || text.substring(2, 3) != ':') return null;
-    final hour = int.tryParse(text.substring(0, 2));
-    final minute = int.tryParse(text.substring(3, 5));
-    if (hour == null || minute == null || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
-    return hour * 60 + minute;
+  int? _solarTimeMinutes(String text) {
+    if (!RegExp(r'^\d{2}:\d{2}$').hasMatch(text)) return null;
+    return int.parse(text.substring(0, 2)) * 60 + int.parse(text.substring(3, 5));
   }
+
   String? _solarOperatingError(DateTime start, DateTime end, Map<String,String> settings) {
     final sunrise = settings['solar_operating_sunrise'] ?? '05:00';
     final sunset = settings['solar_operating_sunset'] ?? '18:30';
