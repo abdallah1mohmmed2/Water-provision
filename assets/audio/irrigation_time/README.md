@@ -1,19 +1,10 @@
-# MP3 irrigation-time assets
+# Unified audio asset
 
-The source archive was inspected and validated: 76 MP3 files, all parseable by ffprobe. Total playback length is about 173 seconds.
+- The previous separate irrigation-time, ERP, and replacement ZIP assets have been removed.
+- Single bundle: `saqia_audio_bundle.zip` (201 MP3s; root folder inside ZIP is `saqia_audio_bundle/`).
+- Manifest: `../saqia_audio_manifest.json`, containing the expected SHA-256 and MP3 count.
+- CI verifies bundle SHA-256, all 201 required clip names, and ffprobe readability.
+- Android extracts into one versioned cache, validates the bundle checksum and extracted files, and uses one shared MediaPlayer lane with irrigation-time priority.
+- Spoken quality, trims, and priority handoff still require listening on a physical Android device.
 
-Expected original names:
-- `n_1.mp3` to `n_59.mp3`
-- `h_1.mp3` to `h_12.mp3`
-- `from.mp3`, `to.mp3`, `and.mp3`, `am.mp3`, `pm.mp3`
-
-The prepared ZIP places them under the intended Flutter destination: `assets/audio/irrigation_time/`.
-
-The original 76-clip bundle is included and playback is wired through Android `MediaPlayer`. The five user-provided replacement clips are stored in `extras_audio (1).zip` and overlaid at cache extraction time. Arabic TTS remains a fallback if MP3 playback fails. See `docs/irrigation-time-voice.md` for implementation notes and remaining verification.
-
-## ERP alert voice bundle
-
-- `erp_alerts_audio.zip` contains 125 recorded MP3 clips for event prompts and number composition.
-- It is registered as a Flutter asset and extracted by Android into the app cache.
-- Clip inventory and MP3 validation are enforced in CI; spoken quality still needs device listening.
-- See `docs/audio-system.md` for event mapping, number sequence rules, and reminder behavior.
+See `docs/audio-system.md` and `docs/irrigation-time-voice.md` for event mapping and implementation details.
