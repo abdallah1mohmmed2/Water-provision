@@ -3513,6 +3513,14 @@ void main() {
     await db.update('workers', {'active': 0}, 'id>?', [0]);
     await db.update('partners', {'active': 0}, 'id>?', [0]);
     final repo = StationRepository(db);
+    // Use a dedicated pump to avoid collisions with fixture data or other tests
+    // that leave irrigations on pump 1 within the current month.
+    final testPumpId = await db.insert('pumps', {
+      'station_id': 1,
+      'name': 'مضخة اختبار التقرير الشهري',
+      'system_type': 'solar',
+      'active': 1,
+    });
     final now = DateTime.now();
     final reportEnd = now.add(const Duration(minutes: 1));
     final monthStart = DateTime(now.year, now.month, 1);
@@ -3523,7 +3531,7 @@ void main() {
       orElse: () => <String, Object?>{'income': 0, 'collections': 0, 'uncollected_difference': 0, 'beneficiary_receivable': 0},
     );
     final irrigationId = await svc.recordIrrigation(
-      stationId: 1, pumpId: 1, beneficiaryId: beneficiary,
+      stationId: 1, pumpId: testPumpId, beneficiaryId: beneficiary,
       start: now.subtract(const Duration(hours: 2)),
       end: now.subtract(const Duration(hours: 1)),
       systemType: 'solar', waterRate: 0, litersPerHour: 0, dieselPrice: 0,
