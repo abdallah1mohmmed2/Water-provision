@@ -25,7 +25,34 @@ void main() {
       try {
         expect(await ErpAlertAudioService.welcomeOnce(enabled: true), isTrue);
         expect(playerCalls, 1);
-        expect(await File('${markerFolder.path}/welcome_promo_v2').readAsString(), 'played');
+        expect(await File('${markerFolder.path}/welcome_promo_v3').readAsString(), 'played');
+      } finally {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pathChannel, null);
+        await temp.delete(recursive: true);
+      }
+    });
+
+    test('retries after failed playback and ignores stale v2 marker', () async {
+      final temp = await Directory.systemTemp.createTemp('saqia_erp_audio_test');
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pathChannel, (call) async => temp.path);
+      final markerFolder = Directory('${temp.path}/erp_alert_audio_state');
+      await markerFolder.create(recursive: true);
+      await File('${markerFolder.path}/welcome_promo_v2').writeAsString('played');
+      var attempts = 0;
+      ErpAlertAudioService.playerForTesting = (clips) async {
+        attempts++;
+        expect(clips, ['welcome_promo']);
+        return attempts > 1;
+      };
+      try {
+        expect(await ErpAlertAudioService.welcomeOnce(enabled: true), isFalse);
+        expect(await File('${markerFolder.path}/welcome_promo_v3').exists(), isFalse);
+        expect(await ErpAlertAudioService.welcomeOnce(enabled: true), isTrue);
+        expect(attempts, 2);
+        expect(await File('${markerFolder.path}/welcome_promo_v3').readAsString(), 'played');
       } finally {
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(pathChannel, null);
