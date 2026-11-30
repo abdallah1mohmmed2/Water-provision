@@ -97,10 +97,17 @@ String _messageBalanceLabel(
 Future<String> _renderSavedMessageTemplate(
   StationRepository repository,
   String key,
-  Map<String, Object?> values,
-) async {
+  Map<String, Object?> values, {
+  bool? dieselSourceSelected,
+}) async {
   final savedSettings = await repository.settings();
-  return MessageTemplateService.render(savedSettings[key], key, values, systemType: savedSettings['system_type']);
+  return MessageTemplateService.render(
+    savedSettings[key],
+    key,
+    values,
+    systemType: savedSettings['system_type'],
+    dieselSourceSelected: dieselSourceSelected,
+  );
 }
 
 String friendlyError(Object e) {
@@ -6802,6 +6809,9 @@ int? parseClock(String raw) {
             'رقم العملية': '$irrigationId',
             ...fuelFields,
           },
+          dieselSourceSelected: irrigationRow['system_type'] == 'diesel' ||
+              (irrigationRow['system_type'] == 'equivalent_hybrid' &&
+                  irrigationRow['hybrid_source'] == 'diesel'),
         );
         if (!mounted) return;
         await ManualMessageService.offerChoices(
