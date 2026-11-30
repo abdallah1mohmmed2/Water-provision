@@ -38,6 +38,9 @@ jobs:
       - name: Run accounting integration tests (اختبارات المحاسبة والتراجع)
         run: flutter test test/accounting_integration_test.dart
 
+      - name: Test configurable solar operating window
+        run: flutter test test/solar_operating_hours_test.dart
+
       - name: Run accounting calculation and balance unit tests (اختبارات الحسابات والأرصدة)
         run: flutter test test/calculations_test.dart test/general_account_balance_test.dart
 
