@@ -182,6 +182,12 @@ void main() {
       }
       expect(ready(), isTrue);
     }
+    Future<void> pumpDialogFrames(WidgetTester tester) async {
+      // PaymentsPage contains recurring timers/animations; avoid unbounded settle.
+      for (var frame = 0; frame < 6; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+    }
     Future<List<Map<String, Object?>>> counts() => app.query('''
       SELECT (SELECT COUNT(*) FROM irrigations) AS irrigations,
              (SELECT COUNT(*) FROM journal_entries) AS journals,
@@ -219,12 +225,12 @@ void main() {
       final edit = find.byTooltip('تعديل سند القبض/الصرف');
       expect(edit, findsOneWidget);
       await tester.tap(edit);
-      await tester.pumpAndSettle();
+      await pumpDialogFrames(tester);
       expect(find.text('تعديل سند قبض/صرف'), findsOneWidget);
       expect(find.text('222'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.tap(find.text('إلغاء'));
-      await tester.pumpAndSettle();
+      await pumpDialogFrames(tester);
       await tester.pumpWidget(const SizedBox());
     });
 
