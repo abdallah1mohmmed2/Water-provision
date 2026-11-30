@@ -121,7 +121,7 @@ class ErpAlertAudioService {
     if ((enabled ?? true) == false || _welcomeAttemptInProgress) return false;
     _welcomeAttemptInProgress = true;
     try {
-      final marker = await _markerFile('welcome_promo_v1');
+      final marker = await _markerFile('welcome_promo_v2');
       if (await marker.exists()) return false;
       final played = await play(const ['welcome_promo'], enabled: enabled);
       if (played) await marker.writeAsString('played');
