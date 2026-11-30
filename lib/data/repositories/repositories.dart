@@ -1,5 +1,6 @@
 import '../../core/party_diesel_rate.dart';
 import '../../domain/accounting/report_minute_pricing.dart';
+import '../../services/solar_operating_hours.dart';
 import 'dart:async';
 
 import '../../api/api_client.dart';
@@ -2610,6 +2611,17 @@ class StationRepository {
   }
 
   Future<void> setSetting(String key, String value) async {
+    if (const {SolarOperatingHours.sunriseKey, SolarOperatingHours.sunsetKey}.contains(key)) {
+      final config = await settings();
+      final sunrise = key == SolarOperatingHours.sunriseKey
+          ? value
+          : config[SolarOperatingHours.sunriseKey] ?? SolarOperatingHours.defaultSunrise;
+      final sunset = key == SolarOperatingHours.sunsetKey
+          ? value
+          : config[SolarOperatingHours.sunsetKey] ?? SolarOperatingHours.defaultSunset;
+      final validation = SolarOperatingHours.validateWindow(sunrise, sunset);
+      if (validation != null) throw ArgumentError(validation);
+    }
     if (const {'solar_hourly_rate','hybrid_diesel_hourly_rate'}.contains(key)) {
       final rate = int.tryParse(value);
       if (rate == null || rate < 0 || rate > 1000000) {
