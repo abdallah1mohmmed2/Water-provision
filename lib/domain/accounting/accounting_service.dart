@@ -1270,7 +1270,7 @@ class AccountingService {
     if (solarOperation) {
       final solarError = SolarOperatingHours.validateIrrigation(
         start: start,
-        end: runtimeEndDt,
+        end: endDt,
         sunrise: set[SolarOperatingHours.sunriseKey] ?? SolarOperatingHours.defaultSunrise,
         sunset: set[SolarOperatingHours.sunsetKey] ?? SolarOperatingHours.defaultSunset,
       );
