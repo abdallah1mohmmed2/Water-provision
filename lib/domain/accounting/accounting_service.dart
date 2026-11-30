@@ -1274,7 +1274,7 @@ class AccountingService {
         sunrise: set[SolarOperatingHours.sunriseKey] ?? SolarOperatingHours.defaultSunrise,
         sunset: set[SolarOperatingHours.sunsetKey] ?? SolarOperatingHours.defaultSunset,
       );
-      if (solarError != null) throw StateError(solarError);
+      if (solarError != null) throw ArgumentError(solarError);
     }
     final runtimeMinutes = actualRuntimeMinutes ?? AccountingCalculations.minutesBetween(start, runtimeEndDt, allowMidnightCrossing: allowMidnight);
     if (runtimeMinutes <= 0 || minuteDiscount >= runtimeMinutes) throw ArgumentError('مدة السقاية بعد الخصم يجب أن تبقى أكبر من صفر');
