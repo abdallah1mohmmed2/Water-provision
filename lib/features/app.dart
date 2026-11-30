@@ -2969,6 +2969,28 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
           d = {};
       }
       if (const ['beneficiary', 'worker', 'partner'].contains(widget.kind)) {
+        // Attach edit/cancel affordances only to active, standalone cash vouchers.
+        // The source row id is a payment id for beneficiary statements; worker
+        // and partner ledger rows carry it in reference_id.
+        for (final row in h) {
+          final paymentId = _cashPaymentIdForHistoryRow(row);
+          if (paymentId == null) continue;
+          final paymentRows = await widget.r.db.query(
+            'payments', where: 'id=?', whereArgs: [paymentId], limit: 1,
+          );
+          if (paymentRows.isEmpty) continue;
+          final payment = paymentRows.single;
+          final partyId = widget.kind == 'beneficiary'
+              ? payment['beneficiary_id']
+              : widget.kind == 'worker' ? payment['worker_id'] : payment['partner_id'];
+          row['_cash_voucher_active'] =
+              payment['status'] == 'posted' &&
+              (partyId as num?)?.toInt() == widget.id &&
+              payment['irrigation_id'] == null &&
+              !'${payment['reference_number'] ?? ''}'.startsWith('IRR-');
+        }
+      }
+
         d = (await PartyDieselBalance.loadRows(widget.r, widget.kind, [d])).first;
       }
       if (mounted) {
@@ -3339,6 +3361,126 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
     }
   }
 
+  int? _cashPaymentIdForHistoryRow(Map<String, Object?> row) {
+    if (widget.kind == 'beneficiary') {
+      if (row['type'] != 'p' || row['status'] != 'posted') return null;
+      return (row['id'] as num?)?.toInt();
+    }
+    if (widget.kind == 'worker' || widget.kind == 'partner') {
+      if (row['reference_type'] != 'payment' ||
+          !const {'payment', 'payment_note'}.contains(row['type'])) {
+        return null;
+      }
+      return (row['reference_id'] as num?)?.toInt();
+    }
+    return null;
+  }
+
+  Future<void> editCashVoucher(Map<String, Object?> row) async {
+    final paymentId = _cashPaymentIdForHistoryRow(row);
+    if (paymentId == null || widget.userId == null) return;
+    final rows = await widget.r.db.query(
+      'payments', where: 'id=?', whereArgs: [paymentId], limit: 1,
+    );
+    if (rows.isEmpty || rows.single['status'] != 'posted') {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('السند غير موجود أو ملغى مسبقًا')),
+      );
+      return;
+    }
+    final old = rows.single;
+    final expectedPartyId = widget.kind == 'beneficiary'
+        ? old['beneficiary_id']
+        : widget.kind == 'worker' ? old['worker_id'] : old['partner_id'];
+    if ((expectedPartyId as num?)?.toInt() != widget.id ||
+        old['irrigation_id'] != null ||
+        '${old['reference_number'] ?? ''}'.startsWith('IRR-')) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('هذا السند غير قابل للتعديل من سجل الطرف؛ السندات المرتبطة بالسقايات تُعدّل من شاشة السقايات.')),
+      );
+      return;
+    }
+    final amount = TextEditingController(text: '${(old['amount'] as num).toInt()}');
+    final notes = TextEditingController(text: '${old['notes'] ?? ''}');
+    final reference = TextEditingController(text: '${old['reference_number'] ?? ''}');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => FormDialog(
+        title: 'تعديل سند قبض/صرف',
+        children: [
+          const Text('سيُعكس أثر السند الأصلي محاسبيًا ويُنشأ سند بديل داخل معاملة واحدة. يبقى السند الأصلي محفوظًا في سجل التدقيق، ولا يتغير الطرف أو تاريخ العملية أو الصندوق أو طريقة الدفع.'),
+          TextField(
+            controller: amount,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'المبلغ الجديد *'),
+          ),
+          TextField(
+            controller: notes,
+            minLines: 2,
+            maxLines: 3,
+            decoration: const InputDecoration(labelText: 'البيان / الملاحظات'),
+          ),
+          TextField(
+            controller: reference,
+            decoration: const InputDecoration(labelText: 'رقم المرجع'),
+          ),
+        ],
+        onSave: () => Navigator.pop(
+          dialogContext,
+          (int.tryParse(amount.text) ?? 0) > 0,
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final reason = await askReason(
+      context,
+      'سبب تعديل سند قبض/صرف',
+      message: 'سيُعكس السند السابق ويُسجّل سند بديل. أدخل سبب التعديل للمراجعة والتدقيق.',
+    );
+    if (reason == null || !mounted) return;
+    final replacementId = await runGuarded(
+      context,
+      () => widget.r.accounting.replacePayment(
+        id: paymentId,
+        userId: widget.userId!,
+        reason: reason,
+        beneficiaryId: widget.kind == 'beneficiary' ? widget.id : null,
+        workerId: widget.kind == 'worker' ? widget.id : null,
+        partnerId: widget.kind == 'partner' ? widget.id : null,
+        amount: int.parse(amount.text),
+        paymentMethodId: (old['payment_method_id'] as num).toInt(),
+        cashboxId: (old['cashbox_id'] as num).toInt(),
+        referenceNumber: reference.text.trim(),
+        notes: notes.text.trim(),
+      ),
+    );
+    if (replacementId == null || !mounted) return;
+    await load();
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('تم تعديل السند بعكس الأصل وإنشاء السند البديل رقم $replacementId')),
+    );
+  }
+
+  Future<void> cancelCashVoucher(Map<String, Object?> row) async {
+    final paymentId = _cashPaymentIdForHistoryRow(row);
+    if (paymentId == null || widget.userId == null) return;
+    final reason = await askReason(
+      context,
+      'إلغاء سند قبض/صرف',
+      message: 'سيُعكس أثر السند على رصيد الطرف والصندوق والقيود المحاسبية، مع إبقاء السند الأصلي وسجل الإلغاء للتدقيق.',
+    );
+    if (reason == null || !mounted) return;
+    final success = await runGuarded(
+      context,
+      () => widget.r.accounting.cancelPayment(paymentId, widget.userId!, reason),
+    );
+    if (!success || !mounted) return;
+    await load();
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('تم إلغاء سند القبض/الصرف وعكس أثره المحاسبي')),
+    );
+  }
+
   bool _canOpenIrrigationActions(Map<String, Object?> irrigation) =>
       canManageIrrigations &&
       widget.userId != null &&
@@ -3447,6 +3589,18 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                 IconButton(
                   tooltip: 'إلغاء المديونية بعكس القيد',
                   onPressed: () => cancelPriorDebt(history[i]),
+                  icon: Icon(Icons.undo_rounded, color: SaqiaTheme.reportError),
+                ),
+              ],
+              if (history[i]['_cash_voucher_active'] == true) ...[
+                IconButton(
+                  tooltip: 'تعديل سند القبض/الصرف',
+                  onPressed: () => editCashVoucher(history[i]),
+                  icon: const Icon(Icons.edit_outlined),
+                ),
+                IconButton(
+                  tooltip: 'إلغاء السند بعكس القيد',
+                  onPressed: () => cancelCashVoucher(history[i]),
                   icon: Icon(Icons.undo_rounded, color: SaqiaTheme.reportError),
                 ),
               ],
