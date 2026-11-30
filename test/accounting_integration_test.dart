@@ -135,6 +135,65 @@ void main() {
   }
 
 
+  test('منع الشمس خارج ساعات التشغيل وإعفاء ديزل النوع الثالث', () async {
+    final repo = StationRepository(db);
+    final stationId = await svc.currentStationId();
+    final settings = await svc.settings();
+    final pumpId = int.parse(settings['selected_pump_id']!);
+    final now = DateTime.now();
+    final beneficiaryId = await db.insert('beneficiaries', {
+      'station_id': stationId,
+      'name': 'اختبار قيد ساعات الشمس',
+      'status': 'active',
+      'created_at': now.toIso8601String(),
+      'updated_at': now.toIso8601String(),
+    });
+    await db.update('settings', {'value': 'solar'}, 'key=?', ['system_type']);
+    final before = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
+    await expectLater(
+      svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: beneficiaryId,
+        start: DateTime(now.year, now.month, now.day, 4),
+        end: DateTime(now.year, now.month, now.day, 5),
+        systemType: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      ),
+      throwsA(isA<ArgumentError>().having((e) => e.message, 'message', contains('قبل بداية التشغيل'))),
+    );
+    expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], before);
+
+    await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
+    final dieselIrrigationId = await svc.recordIrrigation(
+      stationId: stationId,
+      pumpId: pumpId,
+      beneficiaryId: beneficiaryId,
+      start: DateTime(now.year, now.month, now.day, 2),
+      end: DateTime(now.year, now.month, now.day, 3),
+      systemType: 'equivalent_hybrid',
+      hybridSource: 'diesel',
+      waterRate: 0,
+      litersPerHour: 0,
+      dieselPrice: 0,
+      solarRate: 0,
+      thirdRate: 0,
+      cloudMinutes: 0,
+      paidAmount: 0,
+    );
+    expect(
+      (await db.query('SELECT status,hybrid_source FROM irrigations WHERE id=?', args: [dieselIrrigationId])).single,
+      containsPair('hybrid_source', 'diesel'),
+    );
+    await svc.cancelIrrigation(dieselIrrigationId, 1, 'تنظيف اختبار ساعات الشمس');
+  });
+
   test('التقرير المالي العام يضم يوم النهاية ويظل للقراءة فقط ويحد قبض الدين السابق لكل مستفيد', () async {
     final stationId = await StationRepository(db).accounting.currentStationId();
     final priorDay = DateTime(2089, 12, 30);
@@ -2039,7 +2098,7 @@ void main() {
     expect(await cashboxBalance(1), baselineCash);
   });
 
-  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وتصل إلى الإصدار 37', () async {
+  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وتصل إلى الإصدار 40', () async {
     final opened = await db.db;
     await opened.execute('PRAGMA user_version=17');
     await db.close();
@@ -2061,7 +2120,7 @@ void main() {
     }));
     expect(cashIndex, isNotEmpty);
     expect(generalIndex, isNotEmpty);
-    expect((version.single.values.single as num).toInt(), 39);
+    expect((version.single.values.single as num).toInt(), 40);
     final dieselColumns = (await upgraded.rawQuery('PRAGMA table_info(diesel_movements)')).map((r) => r['name']).toSet();
     expect(dieselColumns, containsAll({'worker_id','partner_id','party_receipt','request_id'}));
     final irrigationColumns = (await upgraded.rawQuery(
@@ -2231,7 +2290,7 @@ void main() {
     final monthStart = DateTime(now.year, now.month, 1);
     final nextMonth = DateTime(now.year, now.month + 1, 1);
     final monthEnd = nextMonth.subtract(const Duration(days: 1));
-    final operationStart = DateTime(now.year, now.month, now.day, 1);
+    final operationStart = DateTime(now.year, now.month, now.day, 10);
     const cashboxId = 1;
     const paymentMethodId = 1;
 
