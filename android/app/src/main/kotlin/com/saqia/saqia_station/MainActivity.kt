@@ -273,12 +273,32 @@ class MainActivity : FlutterFragmentActivity() {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                         prepared.playbackParams = prepared.playbackParams.setSpeed(speed)
                     }
+                    var playbackStarted = false
+                    // Seeking is optional: some Android/device decoders never deliver seek-complete
+                    // reliably for these bundled MP3s. Keep a watchdog so the announcement cannot
+                    // silently stall; if seek fails to callback, start from the beginning.
+                    val seekWatchdog = Runnable {
+                        if (isCurrent(player) && !playbackStarted) {
+                            try {
+                                playbackStarted = true
+                                prepared.start()
+                            } catch (_: Exception) {
+                                if (isCurrent(player)) {
+                                    stopIrrigationAudio()
+                                    fallbackActiveTimeAnnouncement()
+                                }
+                            }
+                        }
+                    }
                     prepared.setOnSeekCompleteListener { seeked ->
                         if (!isCurrent(seeked)) {
                             releaseIfStale(seeked)
                             return@setOnSeekCompleteListener
                         }
+                        if (playbackStarted) return@setOnSeekCompleteListener
+                        irrigationAudioHandler.removeCallbacks(seekWatchdog)
                         try {
+                            playbackStarted = true
                             seeked.start()
                             val audibleEnd = audibleEndMs[clipId] ?: (seeked.duration - 120)
                             val margin = if (clipId == "from" || clipId == "to" || clipId == "and") 20 else 35
@@ -302,7 +322,22 @@ class MainActivity : FlutterFragmentActivity() {
                             } else releaseIfStale(player)
                         }
                     }
-                    prepared.seekTo(startTrimMs)
+                    irrigationAudioHandler.postDelayed(seekWatchdog, 450)
+                    try {
+                        prepared.seekTo(startTrimMs)
+                    } catch (_: Exception) {
+                        // Seek itself is unreliable on some decoders: start untrimmed.
+                        irrigationAudioHandler.removeCallbacks(seekWatchdog)
+                        if (isCurrent(player) && !playbackStarted) {
+                            try {
+                                playbackStarted = true
+                                prepared.start()
+                            } catch (_: Exception) {
+                                stopIrrigationAudio()
+                                fallbackActiveTimeAnnouncement()
+                            }
+                        }
+                    }
                 } catch (_: Exception) {
                     if (isCurrent(player)) {
                         stopIrrigationAudio()
