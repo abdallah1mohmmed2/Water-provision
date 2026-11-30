@@ -5365,14 +5365,9 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
       partyDieselBalance = dieselBalance;
       _dropStaleLinks();
     });
-    final dieselSelected = type == 'diesel' ||
-        (type == 'equivalent_hybrid' && hybridSource == 'diesel');
-    if (dieselSelected && partyDieselBalance > 0) {
-      unawaited(ErpAlertAudioService.announceDieselRemaining(
-        partyDieselBalance,
-        enabled: AppPrefs.current.sound,
-      ));
-    }
+    // توحيد مسار تنبيه الديزل؛ يتحقق من النوع/المصدر الحالي ويحدّث الرصيد
+    // ثم يشغّل الصوت عند وجود رصيد، بدلاً من الاعتماد على قيمة قديمة.
+    unawaited(_announceSelectedPartyDieselIfNeeded());
   }
 
   /// اختيار صاحب الحساب من نتائج البحث الموحد دون مطالبة المستخدم بتحديد الفئة.
@@ -5411,14 +5406,9 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     );
     if (!mounted) return;
     setState(() => partyDieselBalance = dieselBalance);
-    final dieselSelected = type == 'diesel' ||
-        (type == 'equivalent_hybrid' && hybridSource == 'diesel');
-    if (dieselSelected && dieselBalance > 0) {
-      unawaited(ErpAlertAudioService.announceDieselRemaining(
-        dieselBalance,
-        enabled: AppPrefs.current.sound,
-      ));
-    }
+    // بعد اختيار عامل/شريك نستخدم المسار الموحد حتى لا يفوت التنبيه
+    // عند اختلاف ترتيب اختيار الشخص ومصدر التشغيل.
+    unawaited(_announceSelectedPartyDieselIfNeeded());
   }
 
   // ---- الدور/الحجز/الجلسة: تخص المستفيد المختار فقط ----
