@@ -14581,7 +14581,6 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         final balance = (row['balance'] as num?)?.round() ?? 0;
         return sum + (balance > 0 ? balance : 0);
       });
-      final stationId = await widget.r.accounting.currentStationId();
       // استخدم نفس الشركاء الظاهرين في معاينة الفترة، ولا تضف حسابات خارج التقرير.
       final partnerRecords = partners;
       final withdrawalsByPartner = <int, int>{};
