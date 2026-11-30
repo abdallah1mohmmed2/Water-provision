@@ -881,8 +881,6 @@ class AppDatabase {
       'solar_operating_sunrise': '05:00',
       'solar_operating_sunset': '18:30',
       'solar_hourly_rate': '0',
-      'solar_operating_sunrise': '05:00',
-      'solar_operating_sunset': '18:30',
       'diesel_hourly_water_rate': '0',
       'diesel_liters_per_hour': '0',
       'diesel_price_per_liter': '0',
