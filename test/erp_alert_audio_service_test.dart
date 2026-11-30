@@ -8,6 +8,31 @@ void main() {
   setUp(ErpAlertAudioService.resetForTesting);
 
   group('first-launch promotion', () {
+    test('retries welcome after an older version recorded a failed attempt', () async {
+      final temp = await Directory.systemTemp.createTemp('saqia_erp_audio_test');
+      const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(pathChannel, (call) async => temp.path);
+      final markerFolder = Directory('${temp.path}/erp_alert_audio_state');
+      await markerFolder.create(recursive: true);
+      await File('${markerFolder.path}/welcome_promo_v1').writeAsString('played');
+      var playerCalls = 0;
+      ErpAlertAudioService.playerForTesting = (clips) async {
+        playerCalls++;
+        expect(clips, ['welcome_promo']);
+        return true;
+      };
+      try {
+        expect(await ErpAlertAudioService.welcomeOnce(enabled: true), isTrue);
+        expect(playerCalls, 1);
+        expect(await File('${markerFolder.path}/welcome_promo_v2').readAsString(), 'played');
+      } finally {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(pathChannel, null);
+        await temp.delete(recursive: true);
+      }
+    });
+
     test('concurrent startup calls play the promotion only once', () async {
       final temp = await Directory.systemTemp.createTemp('saqia_erp_audio_test');
       const pathChannel = MethodChannel('plugins.flutter.io/path_provider');
