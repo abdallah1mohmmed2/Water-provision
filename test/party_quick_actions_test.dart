@@ -116,6 +116,18 @@ void main() {
     }
   }
 
+  testWidgets('party card exposes cash movement history action', (tester) async {
+    var opened = 0;
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PartyQuickActions(
+      repository: StationRepository(), partyType: 'beneficiary', partyId: 12, name: 'مستفيد',
+      onNewIrrigation: () {}, onPayments: () { opened++; },
+    ))));
+    expect(find.text('قبض وصرف'), findsOneWidget);
+    await tester.tap(find.text('قبض وصرف'));
+    expect(opened, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('party action buttons wrap at 320 pixels and new irrigation invokes once', (tester) async {
     tester.view.physicalSize = const Size(320, 700);
     tester.view.devicePixelRatio = 1;
