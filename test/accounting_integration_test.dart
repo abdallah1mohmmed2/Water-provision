@@ -136,7 +136,6 @@ void main() {
 
 
   test('منع الشمس خارج ساعات التشغيل وإعفاء ديزل النوع الثالث', () async {
-    final repo = StationRepository(db);
     final stationId = await svc.currentStationId();
     final settings = await svc.settings();
     final pumpId = int.parse(settings['selected_pump_id']!);
