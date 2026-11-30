@@ -140,6 +140,7 @@ void main() {
     final stationId = await svc.currentStationId();
     final settings = await svc.settings();
     final pumpId = int.parse(settings['selected_pump_id']!);
+    final originalSystemType = settings['system_type'] ?? 'diesel';
     final now = DateTime.now();
     final beneficiaryId = await db.insert('beneficiaries', {
       'station_id': stationId,
@@ -192,6 +193,7 @@ void main() {
       containsPair('hybrid_source', 'diesel'),
     );
     await svc.cancelIrrigation(dieselIrrigationId, 1, 'تنظيف اختبار ساعات الشمس');
+    await db.update('settings', {'value': originalSystemType}, 'key=?', ['system_type']);
   });
 
   test('التقرير المالي العام يضم يوم النهاية ويظل للقراءة فقط ويحد قبض الدين السابق لكل مستفيد', () async {
