@@ -58,5 +58,9 @@ Branch: `feature/app-audio-system`
 7. Tests and CI must validate bundle filenames, integrity, queue priority, and fallback behavior.
 8. Device listening is still required for natural pronunciation, pacing, and clip trimming.
 
-## Migration status
-Inventory is completed. Old ZIPs and code are not removed yet. The inventory is the reference before migration.
+## Migration status (updated 2026-11-30)
+- Unified bundle registered and old 3 ZIPs deleted from repo/assets: completed.
+- Android cache/extraction moved to unified ZIP and manifest SHA-256 validation: implemented.
+- Shared native MediaPlayer lane aliases with queue arbitration (irrigation time highest priority): implemented.
+- CI validation switched to unified ZIP: implemented; current run pending.
+- Analyze/build and runtime device testing: pending.
