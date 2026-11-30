@@ -43,6 +43,7 @@ import '../services/backup_service.dart';
 import '../services/report_service.dart';
 import 'global_financial_report.dart';
 import '../services/automatic_irrigation_period.dart';
+import '../services/solar_operating_hours.dart';
 import '../services/report_file_name_service.dart';
 import '../services/report_pdf_preview_service.dart';
 import '../services/official_report_template.dart';
@@ -6598,6 +6599,24 @@ int? parseClock(String raw) {
     }
     final currentSettings = await widget.r.settings();
     type = currentSettings['system_type'] ?? type;
+    final isSolarOperation = type == 'solar' ||
+        (type == 'equivalent_hybrid' && hybridSource == 'solar');
+    if (isSolarOperation) {
+      final sunrise = currentSettings[SolarOperatingHours.sunriseKey] ??
+          SolarOperatingHours.defaultSunrise;
+      final sunset = currentSettings[SolarOperatingHours.sunsetKey] ??
+          SolarOperatingHours.defaultSunset;
+      final solarError = SolarOperatingHours.validateIrrigation(
+        start: start,
+        end: end,
+        sunrise: sunrise,
+        sunset: sunset,
+      );
+      if (solarError != null) {
+        msg(solarError);
+        return;
+      }
+    }
     if (type == 'solar') cloudPeriods.removeWhere((p) => p['end']!.isAfter(end));
     setState(() => loading = true);
     try {
@@ -17087,6 +17106,72 @@ class _SettingsState extends State<SettingsPage> {
     );
   }
 
+  String _solarSettingValue(String key) => s[key] ??
+      (key == SolarOperatingHours.sunriseKey
+          ? SolarOperatingHours.defaultSunrise
+          : SolarOperatingHours.defaultSunset);
+
+  Future<void> _editSolarTime(String key, String label) async {
+    final initial = SolarOperatingHours.parseTime(_solarSettingValue(key));
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: initial.hour, minute: initial.minute),
+      helpText: label,
+      builder: (context, child) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: child ?? const SizedBox.shrink(),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final value = SolarOperatingHours.formatTime(picked.hour, picked.minute);
+    final candidateSunrise = key == SolarOperatingHours.sunriseKey
+        ? value
+        : _solarSettingValue(SolarOperatingHours.sunriseKey);
+    final candidateSunset = key == SolarOperatingHours.sunsetKey
+        ? value
+        : _solarSettingValue(SolarOperatingHours.sunsetKey);
+    final validation = SolarOperatingHours.validateWindow(candidateSunrise, candidateSunset);
+    if (validation != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(validation)));
+      return;
+    }
+    if (!await runGuarded(context, () => widget.r.setSetting(key, value))) return;
+    await load();
+  }
+
+  Widget _solarHoursGroup() => SettingGroup(
+    title: 'ساعات تشغيل الطاقة الشمسية',
+    children: [
+      ListTile(
+        leading: const Icon(Icons.wb_sunny_outlined),
+        title: const Text('بداية السماح (الشروق)'),
+        subtitle: Text(_solarSettingValue(SolarOperatingHours.sunriseKey)),
+        trailing: const Icon(Icons.edit),
+        onTap: () => _editSolarTime(
+          SolarOperatingHours.sunriseKey,
+          'تحديد بداية السماح بالسقاية الشمسية',
+        ),
+      ),
+      ListTile(
+        leading: const Icon(Icons.nights_stay_outlined),
+        title: const Text('نهاية السماح (الغروب)'),
+        subtitle: Text(_solarSettingValue(SolarOperatingHours.sunsetKey)),
+        trailing: const Icon(Icons.edit),
+        onTap: () => _editSolarTime(
+          SolarOperatingHours.sunsetKey,
+          'تحديد نهاية السماح بالسقاية الشمسية',
+        ),
+      ),
+      const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Text(
+          'تمنع السقايات الشمسية قبل بداية السماح أو بعد نهايته. يجب أن تكون بداية التشغيل قبل نهاية التشغيل في اليوم نفسه. النوع الثالث يطبق هذا القيد عند اختيار شمسي فقط، ولا يؤثر على الديزل.',
+          style: TextStyle(fontSize: 12, height: 1.5),
+        ),
+      ),
+    ],
+  );
+
   Widget _pumpSettingTile() => ListTile(
     title: const Text('المضخة المستخدمة في السقي'),
     subtitle: Text(s['pump_name'] ?? 'غير محددة'),
@@ -17433,6 +17518,9 @@ class _SettingsState extends State<SettingsPage> {
               ]),
             ],
           ),
+          if ((s['system_type'] ?? 'diesel') == 'solar' ||
+              (s['system_type'] ?? 'diesel') == 'equivalent_hybrid')
+            _solarHoursGroup(),
           SettingGroup(
             title: 'الطابور والجلسات',
             children: [
