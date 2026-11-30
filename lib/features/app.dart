@@ -6599,9 +6599,10 @@ int? parseClock(String raw) {
     }
     final currentSettings = await widget.r.settings();
     type = currentSettings['system_type'] ?? type;
-    final isSolarOperation = type == 'solar' ||
-        (type == 'equivalent_hybrid' && hybridSource == 'solar');
-    if (isSolarOperation) {
+    if (SolarOperatingHours.shouldEnforce(
+      systemType: type,
+      hybridSource: hybridSource,
+    )) {
       final sunrise = currentSettings[SolarOperatingHours.sunriseKey] ??
           SolarOperatingHours.defaultSunrise;
       final sunset = currentSettings[SolarOperatingHours.sunsetKey] ??
