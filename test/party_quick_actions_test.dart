@@ -201,12 +201,15 @@ void main() {
     ''');
 
     testWidgets('party cash history shows only selected party and opens edit form', (tester) async {
+      print('PARTY_HISTORY_STAGE: start');
       final beneficiaries = (await tester.runAsync(repo.beneficiaries))!;
+      print('PARTY_HISTORY_STAGE: beneficiaries loaded');
       expect(beneficiaries.length, greaterThanOrEqualTo(2));
       final first = beneficiaries.first;
       final selected = beneficiaries.last;
       final methods = (await tester.runAsync(repo.paymentMethods))!;
       final boxes = (await tester.runAsync(repo.cashboxes))!;
+      print('PARTY_HISTORY_STAGE: methods and boxes loaded');
       expect(methods, isNotEmpty);
       expect(boxes, isNotEmpty);
       final methodId = methods.first['id'] as int;
@@ -221,11 +224,14 @@ void main() {
         paymentMethodId: methodId, cashboxId: cashboxId, userId: 1,
         referenceNumber: 'HISTORY-SELECTED',
       ));
+      print('PARTY_HISTORY_STAGE: payments inserted');
       await tester.pumpWidget(MaterialApp(home: PaymentsPage(
         repo, userId: 1, initialTarget: 'beneficiary',
         initialPartyId: selected['id'] as int, partyOnly: true,
       )));
+      print('PARTY_HISTORY_STAGE: page pumped');
       await waitFor(tester, () => find.textContaining('HISTORY-SELECTED').evaluate().isNotEmpty);
+      print('PARTY_HISTORY_STAGE: history visible');
       expect(find.textContaining('HISTORY-OTHER'), findsNothing);
       expect(find.textContaining('${selected['name']}'), findsWidgets);
       final edit = find.byTooltip('تعديل سند القبض/الصرف');
@@ -233,7 +239,9 @@ void main() {
       await tester.ensureVisible(edit);
       await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(edit);
+      print('PARTY_HISTORY_STAGE: edit tapped');
       await pumpDialogFrames(tester);
+      print('PARTY_HISTORY_STAGE: dialog frames pumped');
       expect(find.text('تعديل سند قبض/صرف'), findsOneWidget);
       expect(find.text('222'), findsOneWidget);
       expect(tester.takeException(), isNull);
