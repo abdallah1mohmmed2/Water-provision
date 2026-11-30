@@ -4658,7 +4658,23 @@ void _applyPartyDieselReceipt({
   };
   int? _solarTimeMinutes(String? value) {
     final text = (value ?? '').trim();
-    if (!RegExp(r'^(?:[01]\d|2[0-3]):[0-5]\d
+    if (text.length != 5 || text.substring(2, 3) != ':') return null;
+    final hour = int.tryParse(text.substring(0, 2));
+    final minute = int.tryParse(text.substring(3, 5));
+    if (hour == null || minute == null || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+    return hour * 60 + minute;
+  }
+  String? _solarOperatingError(DateTime start, DateTime end, Map<String,String> settings) {
+    final sunrise = settings['solar_operating_sunrise'] ?? '05:00';
+    final sunset = settings['solar_operating_sunset'] ?? '18:30';
+    final sunriseMinutes = _solarTimeMinutes(sunrise);
+    final sunsetMinutes = _solarTimeMinutes(sunset);
+    if (sunriseMinutes == null || sunsetMinutes == null || sunriseMinutes >= sunsetMinutes) return 'إعدادات ساعات التشغيل الشمسية غير صالحة';
+    if (start.year != end.year || start.month != end.month || start.day != end.day) return 'السقاية الشمسية يجب أن تنتهي في اليوم نفسه قبل غروب الشمس';
+    if (start.hour * 60 + start.minute < sunriseMinutes) return 'لا يمكن تسجيل سقاية شمسية قبل بداية السماح ($sunrise)';
+    if (end.hour * 60 + end.minute > sunsetMinutes) return 'لا يمكن تسجيل سقاية شمسية بعد نهاية السماح ($sunset)';
+    return null;
+  }
   Future<Response> _settings(Request r,Map<String,dynamic> c) async => _json(_settingsForStation(_stationId(c)));
   Future<Response> _settingsPut(Request r,Map<String,dynamic> c) async {
     final changes=await _body(r);
