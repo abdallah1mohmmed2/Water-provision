@@ -188,6 +188,46 @@ void main() {
              (SELECT COUNT(*) FROM sync_queue) AS outbox
     ''');
 
+    testWidgets('party cash history shows only selected party and opens edit form', (tester) async {
+      final beneficiaries = await repo.beneficiaries();
+      expect(beneficiaries.length, greaterThanOrEqualTo(2));
+      final first = beneficiaries.first;
+      final selected = beneficiaries.last;
+      final methods = await repo.paymentMethods();
+      final boxes = await repo.cashboxes();
+      expect(methods, isNotEmpty);
+      expect(boxes, isNotEmpty);
+      final methodId = methods.first['id'] as int;
+      final cashboxId = boxes.first['id'] as int;
+      await repo.accounting.receivePayment(
+        beneficiaryId: first['id'] as int, amount: 111,
+        paymentMethodId: methodId, cashboxId: cashboxId, userId: 1,
+        referenceNumber: 'HISTORY-OTHER',
+      );
+      await repo.accounting.receivePayment(
+        beneficiaryId: selected['id'] as int, amount: 222,
+        paymentMethodId: methodId, cashboxId: cashboxId, userId: 1,
+        referenceNumber: 'HISTORY-SELECTED',
+      );
+      await tester.pumpWidget(MaterialApp(home: PaymentsPage(
+        repo, userId: 1, initialTarget: 'beneficiary',
+        initialPartyId: selected['id'] as int, partyOnly: true,
+      )));
+      await waitFor(tester, () => find.textContaining('HISTORY-SELECTED').evaluate().isNotEmpty);
+      expect(find.textContaining('HISTORY-OTHER'), findsNothing);
+      expect(find.textContaining('${selected['name']}'), findsWidgets);
+      final edit = find.byTooltip('تعديل سند القبض/الصرف');
+      expect(edit, findsOneWidget);
+      await tester.tap(edit);
+      await tester.pumpAndSettle();
+      expect(find.text('تعديل سند قبض/صرف'), findsOneWidget);
+      expect(find.text('222'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('إلغاء'));
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox());
+    });
+
     for (final system in ['diesel', 'solar', 'third']) {
       for (final kind in ['beneficiary', 'worker', 'partner']) {
         testWidgets('$system $kind shortcut selects exact second party without accounting writes', (tester) async {
