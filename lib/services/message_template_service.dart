@@ -91,6 +91,16 @@ class MessageTemplateService {
         return !tokens.any(dieselFields.contains);
       }).join('\n');
     }
+    // Backfill newly introduced fuel fields for already-saved irrigation templates.
+    // Preserve explicit empty templates; those are intentionally disabled.
+    if (key == irrigationKey && fuelSelected && template.trim().isNotEmpty) {
+      final newline = String.fromCharCode(10);
+      for (final field in dieselFields.take(3)) {
+        if (!template.contains('{$field}')) {
+          template = '$template${newline}$field: {$field}';
+        }
+      }
+    }
     return template.replaceAllMapped(RegExp(r'\{([^{}]+)\}'), (match) {
       final name = match.group(1)!.trim();
       if (!knownFields.contains(name) || (dieselFields.contains(name) && !fuelSelected)) return '';
