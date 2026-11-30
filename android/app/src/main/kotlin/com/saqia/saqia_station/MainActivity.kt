@@ -41,6 +41,10 @@ class MainActivity : FlutterFragmentActivity() {
     private var irrigationAudioGeneration = 0
 
     private val erpAlertAudioQueue = mutableListOf<String>()
+    // A MethodChannel result is completed only after the entire queued alert has
+    // finished (including the event gap), so one-time welcome markers are not
+    // persisted merely because an alert was accepted into the queue.
+    private val erpAlertAudioCompletionQueue = mutableListOf<MethodChannel.Result>()
     private val erpAlertAudioHandler = Handler(Looper.getMainLooper())
     private var erpAlertAudioRunnable: Runnable? = null
     private var erpAlertAudioTts: android.speech.tts.TextToSpeech? = null
@@ -443,6 +447,8 @@ class MainActivity : FlutterFragmentActivity() {
         erpAlertAudioRunnable?.let { erpAlertAudioHandler.removeCallbacks(it) }
         erpAlertAudioRunnable = null
         erpAlertAudioQueue.clear()
+        erpAlertAudioCompletionQueue.forEach { it.success(false) }
+        erpAlertAudioCompletionQueue.clear()
         if (unifiedAudioPlayerOwner == "erp") {
             erpAlertAudioPlayer?.let { player ->
                 try { player.stop() } catch (_: Exception) { }
@@ -478,8 +484,8 @@ class MainActivity : FlutterFragmentActivity() {
             // announcement has completed. They must not stop or restart irrigation audio.
             erpAlertAudioQueue.addAll(clips)
             erpAlertAudioQueue.add("__event_pause__")
+            erpAlertAudioCompletionQueue.add(result)
             pumpErpAlertsWhenIrrigationIdle()
-            result.success(true)
         } catch (_: Exception) {
             stopErpAlertAudio()
             result.success(false)
@@ -508,6 +514,9 @@ class MainActivity : FlutterFragmentActivity() {
             val pause = Runnable {
                 if (token == erpAlertAudioToken) {
                     erpAlertAudioRunnable = null
+                    if (erpAlertAudioCompletionQueue.isNotEmpty()) {
+                        erpAlertAudioCompletionQueue.removeAt(0).success(true)
+                    }
                     playNextErpAlertClip()
                 }
             }
