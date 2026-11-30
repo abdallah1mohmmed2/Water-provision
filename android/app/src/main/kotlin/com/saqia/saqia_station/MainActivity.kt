@@ -27,6 +27,7 @@ class MainActivity : FlutterFragmentActivity() {
     // Single native MediaPlayer shared by both audio domains; arbitration queues
     // prevent simultaneous ownership and enforce irrigation-time priority.
     private var unifiedAudioPlayer: MediaPlayer? = null
+    private var unifiedAudioPlayerOwner: String? = null
     private var irrigationAudioPlayer: MediaPlayer?
         get() = unifiedAudioPlayer
         set(value) { unifiedAudioPlayer = value }
@@ -172,10 +173,13 @@ class MainActivity : FlutterFragmentActivity() {
         irrigationAudioTrimRunnable?.let { irrigationAudioHandler.removeCallbacks(it) }
         irrigationAudioTrimRunnable = null
         irrigationAudioQueue.clear()
-        irrigationAudioPlayer?.let { player ->
-            irrigationAudioPlayer = null
-            try { player.stop() } catch (_: Exception) { }
-            try { player.release() } catch (_: Exception) { }
+        if (unifiedAudioPlayerOwner == "time") {
+            irrigationAudioPlayer?.let { player ->
+                irrigationAudioPlayer = null
+                try { player.stop() } catch (_: Exception) { }
+                try { player.release() } catch (_: Exception) { }
+            }
+            unifiedAudioPlayerOwner = null
         }
     }
 
@@ -288,6 +292,7 @@ class MainActivity : FlutterFragmentActivity() {
         val file = irrigationAudioQueue.removeAt(0)
         val player = MediaPlayer()
         irrigationAudioPlayer = player
+        unifiedAudioPlayerOwner = "time"
         fun isCurrent(candidate: MediaPlayer): Boolean =
             generation == irrigationAudioGeneration && irrigationAudioPlayer === candidate
         fun releaseIfStale(candidate: MediaPlayer) {
@@ -352,6 +357,7 @@ class MainActivity : FlutterFragmentActivity() {
                                     try { player.stop() } catch (_: Exception) { }
                                     try { player.release() } catch (_: Exception) { }
                                     irrigationAudioPlayer = null
+                                    unifiedAudioPlayerOwner = null
                                     irrigationAudioTrimRunnable = null
                                     playNextIrrigationClip()
                                 }
@@ -396,6 +402,7 @@ class MainActivity : FlutterFragmentActivity() {
                 irrigationAudioTrimRunnable?.let { runnable -> irrigationAudioHandler.removeCallbacks(runnable) }
                 irrigationAudioTrimRunnable = null
                 irrigationAudioPlayer = null
+                unifiedAudioPlayerOwner = null
                 try { completed.release() } catch (_: Exception) { }
                 playNextIrrigationClip()
             }
@@ -407,6 +414,7 @@ class MainActivity : FlutterFragmentActivity() {
                 irrigationAudioTrimRunnable?.let { runnable -> irrigationAudioHandler.removeCallbacks(runnable) }
                 irrigationAudioTrimRunnable = null
                 irrigationAudioPlayer = null
+                unifiedAudioPlayerOwner = null
                 try { failed.release() } catch (_: Exception) { }
                 invalidateUnifiedAudioCache()
                 stopIrrigationAudio()
@@ -417,6 +425,7 @@ class MainActivity : FlutterFragmentActivity() {
         } catch (_: Exception) {
             if (isCurrent(player)) {
                 irrigationAudioPlayer = null
+                unifiedAudioPlayerOwner = null
                 try { player.release() } catch (_: Exception) { }
                 stopIrrigationAudio()
                 fallbackActiveTimeAnnouncement()
@@ -429,11 +438,14 @@ class MainActivity : FlutterFragmentActivity() {
         erpAlertAudioRunnable?.let { erpAlertAudioHandler.removeCallbacks(it) }
         erpAlertAudioRunnable = null
         erpAlertAudioQueue.clear()
-        erpAlertAudioPlayer?.let { player ->
-            try { player.stop() } catch (_: Exception) { }
-            player.release()
+        if (unifiedAudioPlayerOwner == "erp") {
+            erpAlertAudioPlayer?.let { player ->
+                try { player.stop() } catch (_: Exception) { }
+                player.release()
+            }
+            erpAlertAudioPlayer = null
+            unifiedAudioPlayerOwner = null
         }
-        erpAlertAudioPlayer = null
         erpAlertAudioTtsPending = null
         erpAlertAudioTtsSpeaking = false
         erpAlertAudioTts?.stop()
@@ -514,6 +526,7 @@ class MainActivity : FlutterFragmentActivity() {
         }
         val player = MediaPlayer()
         erpAlertAudioPlayer = player
+        unifiedAudioPlayerOwner = "erp"
         try {
             player.setDataSource(file.absolutePath)
             player.setOnPreparedListener { prepared ->
@@ -523,13 +536,19 @@ class MainActivity : FlutterFragmentActivity() {
                 }
                 try { prepared.start() } catch (_: Exception) {
                     prepared.release()
-                    if (erpAlertAudioPlayer === prepared) erpAlertAudioPlayer = null
+                    if (erpAlertAudioPlayer === prepared) {
+                        erpAlertAudioPlayer = null
+                        unifiedAudioPlayerOwner = null
+                    }
                     playNextErpAlertClip()
                 }
             }
             player.setOnCompletionListener { completed ->
                 completed.release()
-                if (erpAlertAudioPlayer === completed) erpAlertAudioPlayer = null
+                if (erpAlertAudioPlayer === completed) {
+                    erpAlertAudioPlayer = null
+                    unifiedAudioPlayerOwner = null
+                }
                 val pause = Runnable {
                     if (token == erpAlertAudioToken) {
                         erpAlertAudioRunnable = null
@@ -541,7 +560,10 @@ class MainActivity : FlutterFragmentActivity() {
             }
             player.setOnErrorListener { failed, _, _ ->
                 failed.release()
-                if (erpAlertAudioPlayer === failed) erpAlertAudioPlayer = null
+                if (erpAlertAudioPlayer === failed) {
+                    erpAlertAudioPlayer = null
+                    unifiedAudioPlayerOwner = null
+                }
                 invalidateUnifiedAudioCache()
                 if (token == erpAlertAudioToken) playNextErpAlertClip()
                 true
@@ -549,7 +571,10 @@ class MainActivity : FlutterFragmentActivity() {
             player.prepareAsync()
         } catch (_: Exception) {
             player.release()
-            if (erpAlertAudioPlayer === player) erpAlertAudioPlayer = null
+            if (erpAlertAudioPlayer === player) {
+                erpAlertAudioPlayer = null
+                unifiedAudioPlayerOwner = null
+            }
             if (token == erpAlertAudioToken) playNextErpAlertClip()
         }
     }
