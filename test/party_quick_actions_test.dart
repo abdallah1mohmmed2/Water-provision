@@ -198,7 +198,7 @@ void main() {
       expect(methods, isNotEmpty);
       expect(boxes, isNotEmpty);
       final methodId = methods.first['id'] as int;
-      final cashboxId = boxes.first['id'] as int;
+      final cashboxId = cashboxForMethod(methods, boxes, methodId, null)!;
       await repo.accounting.receivePayment(
         beneficiaryId: first['id'] as int, amount: 111,
         paymentMethodId: methodId, cashboxId: cashboxId, userId: 1,
