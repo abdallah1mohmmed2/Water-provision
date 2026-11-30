@@ -1893,15 +1893,15 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     final hybridSolarResponse = await createHybrid(
       eventId: '88880000-0000-4000-8000-000000000003',
       globalId: '88880000-0000-4000-8000-000000000004',
-      start: '2026-11-08T18:00:00.000',
-      end: '2026-11-08T19:00:00.000',
+      start: '2026-11-08T17:30:00.000',
+      end: '2026-11-08T18:30:00.000',
       source: 'solar',
       cloudMinutes: 10,
     );
     expect((hybridSolarResponse['results'] as List).single['status'], 'accepted',
       reason: '$hybridSolarResponse');
     final hybridSolar = database.select(
-      "SELECT * FROM irrigations WHERE start_datetime='2026-11-08T18:00:00.000'").single;
+      "SELECT * FROM irrigations WHERE start_datetime='2026-11-08T17:30:00.000'").single;
     expect(hybridSolar['hybrid_source'], 'solar');
     expect(hybridSolar['hybrid_diesel_hourly_rate_snapshot'], 0);
     expect(hybridSolar['solar_hourly_rate_snapshot'], 9000);
