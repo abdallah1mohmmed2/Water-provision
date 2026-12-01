@@ -574,14 +574,19 @@ class ReportService {
       return _shapeArabic(label);
     }).toList();
 
-    final tableRows = rows.isEmpty
+    // Worker statement PDFs summarize irrigation income instead of listing each
+    // associated irrigation. Keep the underlying report rows unchanged.
+    final pdfRows = key == 'worker_transactions'
+        ? rows.where((row) => row['type'] != 'worker_irrigation_info').toList()
+        : rows;
+    final tableRows = pdfRows.isEmpty
         ? <List<String>>[
             [
               _shapeArabic('لا توجد بيانات مطابقة'),
               ...List<String>.filled(sourceHeaders.length - 1, ''),
             ],
           ]
-        : rows.map((row) {
+        : pdfRows.map((row) {
             return sourceHeaders
                 .map((header) {
                   // Informational irrigation rows have no running balance.
@@ -669,7 +674,7 @@ class ReportService {
         title: rows.any((row) => row.containsKey('minutes'))
             ? 'عدد السقايات / السجلات'
             : 'عدد السجلات',
-        value: NumberFormat('#,##0').format(rows.length),
+        value: NumberFormat('#,##0').format(pdfRows.length),
         isBlueTint: true,
       ),
       if (rows.any((row) => row.containsKey('minutes')))
@@ -785,7 +790,7 @@ class ReportService {
       rightHeader3: settings['station_name'] ?? 'محطة ساقية',
       date: DateFormat('yyyy/MM/dd').format(started),
       refNumber: reportNumber,
-      attachments: filterText.isEmpty ? 'عدد السجلات: ${rows.length}' : filterText,
+      attachments: filterText.isEmpty ? 'عدد السجلات: ${pdfRows.length}' : filterText,
       reportTitle: reportTitle,
       summaryBoxes: summaryBoxes,
       columns: headers,
