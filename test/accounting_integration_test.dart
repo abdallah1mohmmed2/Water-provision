@@ -1381,7 +1381,8 @@ void main() {
     expect(irrigationRow['alayh'], 6000);
     expect(paymentRow['lah'], 2000);
     expect(paymentRow['alayh'], 0);
-    expect('${paymentRow['description']}', contains('طريقة الدفع:'));
+    final paymentMethodName = (await db.query('SELECT name FROM payment_methods WHERE id=1')).single['name'];
+    expect('${paymentRow['description']}', contains('قبض - $paymentMethodName'));
     expect(advanceRow['lah'], 0);
     expect(advanceRow['alayh'], 500);
     final openingRow = stmt.singleWhere((row) => row['type'] == 'opening_balance');
