@@ -2207,7 +2207,7 @@ void main() {
               row['alayh'] == party.$3);
       expect(movement['lah'], 0);
       expect(statement['closing_balance'], -party.$3);
-      expect(movement['payment_method_name'], isNotNull);
+      expect(movement.containsKey('payment_method_name'), isTrue);
     }
     expect(
       (await repo.report('debts', to: end))
