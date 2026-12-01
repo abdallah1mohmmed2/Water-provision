@@ -14361,15 +14361,18 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     try {
       final settings = await widget.r.settings();
       final result = await widget.r.report('invoices', from: from, to: to, systemType: 'all');
-      final stationId = await widget.r.accounting.currentStationId();
-      final downtimeClauses = <String>['station_id=?'];
-      final downtimeArgs = <Object?>[stationId];
-      if (from != null) { downtimeClauses.add('start_datetime>=?'); downtimeArgs.add(from!.toIso8601String()); }
-      if (to != null) { downtimeClauses.add('start_datetime<?'); downtimeArgs.add(to!.add(const Duration(days:1)).toIso8601String()); }
-      final downtimeResult = await widget.r.db.rawQuery(
-        'SELECT * FROM downtime_records WHERE ${downtimeClauses.join(' AND ')} ORDER BY start_datetime,id',
-        downtimeArgs,
-      );
+      List<Map<String,Object?>> downtimeResult = [];
+      try {
+        final stationId = await widget.r.accounting.currentStationId();
+        final downtimeClauses = <String>['station_id=?'];
+        final downtimeArgs = <Object?>[stationId];
+        if (from != null) { downtimeClauses.add('start_datetime>=?'); downtimeArgs.add(from!.toIso8601String()); }
+        if (to != null) { downtimeClauses.add('start_datetime<?'); downtimeArgs.add(to!.add(const Duration(days:1)).toIso8601String()); }
+        downtimeResult = await widget.r.db.rawQuery(
+          'SELECT * FROM downtime_records WHERE ${downtimeClauses.join(' AND ')} ORDER BY start_datetime,id',
+          downtimeArgs,
+        );
+      } catch (_) { downtimeResult = []; }
       if (mounted) {
         setState(() {
           rows = result;
