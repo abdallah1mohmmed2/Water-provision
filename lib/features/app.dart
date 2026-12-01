@@ -6239,6 +6239,20 @@ int? parseClock(String raw) {
       await _announceSelectedPartyDieselIfNeeded();
     }
 
+    var quickMode = 'irrigation';
+    var downtimeStart = start;
+    var downtimeEnd = end;
+    final downtimeNotesController = TextEditingController();
+    Future<DateTime?> pickDowntimeDateTime(DateTime current, String label) async {
+      final date = await showDatePicker(context: context, firstDate: DateTime(2020),
+        lastDate: DateTime(2100), initialDate: current, locale: const Locale('ar'),
+        helpText: 'تاريخ $label');
+      if (date == null || !mounted) return null;
+      final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(current),
+        helpText: 'وقت $label');
+      if (time == null || !mounted) return null;
+      return DateTime(date.year,date.month,date.day,time.hour,time.minute);
+    }
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -6300,7 +6314,7 @@ int? parseClock(String raw) {
             }
           }
           return AlertDialog(
-            title: const Text('سقاية جديدة'),
+            title: const Text('إضافة سجل'),
             content: SizedBox(
               width: 420,
               child: SingleChildScrollView(
@@ -6308,6 +6322,31 @@ int? parseClock(String raw) {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Wrap(spacing: 8, children: [
+                      ChoiceChip(label: const Text('سقاية'), selected: quickMode == 'irrigation',
+                        onSelected: (_) { quickMode='irrigation'; dialogSetState(() {}); }),
+                      ChoiceChip(label: const Text('طفّي'), selected: quickMode == 'downtime',
+                        onSelected: (_) { quickMode='downtime'; dialogSetState(() {}); }),
+                    ]),
+                    const SizedBox(height: 10),
+                    if (quickMode == 'downtime') ...[
+                      const Text('تسجيل فترة طافية', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                      OutlinedButton.icon(onPressed: () async {
+                        final value=await pickDowntimeDateTime(downtimeStart,'بداية الطفّي');
+                        if(value==null||!dialogContext.mounted)return;
+                        downtimeStart=value;
+                        if(!downtimeEnd.isAfter(downtimeStart))downtimeEnd=downtimeStart.add(const Duration(hours:1));
+                        dialogSetState(() {});
+                      }, icon: const Icon(Icons.schedule), label: Text('من: ${DateFormat('yyyy/MM/dd').format(downtimeStart)} • ${_hm12Label(downtimeStart)}')),
+                      OutlinedButton.icon(onPressed: () async {
+                        final value=await pickDowntimeDateTime(downtimeEnd,'نهاية الطفّي');
+                        if(value==null||!dialogContext.mounted)return;
+                        downtimeEnd=value;
+                        dialogSetState(() {});
+                      }, icon: const Icon(Icons.av_timer), label: Text('إلى: ${DateFormat('yyyy/MM/dd').format(downtimeEnd)} • ${_hm12Label(downtimeEnd)}')),
+                      TextField(controller: downtimeNotesController, maxLines: 2,
+                        decoration: const InputDecoration(labelText: 'ملاحظات (اختياري)', border: OutlineInputBorder())),
+                    ] else ...[
                     const Text('بطاقة وقت التشغيل', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
                     if (type == 'equivalent_hybrid') ...[
                       const SizedBox(height: 10),
@@ -6457,6 +6496,7 @@ int? parseClock(String raw) {
                       if (!quickCloudMode && cloudPeriods.isNotEmpty)
                         ...cloudPeriods.map((p) => Text('الغيم: ${_hm12Label(p['start']!)} – ${_hm12Label(p['end']!)}')),
                     ],
+                    ],
                   ],
                 ),
               ),
@@ -6466,6 +6506,24 @@ int? parseClock(String raw) {
                 onPressed: () => Navigator.of(dialogContext).pop(),
                 child: const Text('إغلاق'),
               ),
+              if (quickMode == 'downtime')
+                FilledButton.icon(onPressed: loading ? null : () async {
+                  if(!downtimeEnd.isAfter(downtimeStart)){msg('وقت النهاية يجب أن يكون بعد وقت البداية');return;}
+                  try {
+                    final pump=int.tryParse(settings['selected_pump_id']??'');
+                    final pumpRows=pump==null? <Map<String,Object?>>[]:await widget.r.db.rawQuery('SELECT station_id FROM pumps WHERE id=? AND active=1 LIMIT 1',[pump]);
+                    final stationId=pumpRows.isEmpty?1:((pumpRows.first['station_id'] as num?)?.toInt()??1);
+                    await widget.r.db.insert('downtime_records',{
+                      'station_id':stationId,'start_datetime':downtimeStart.toIso8601String(),
+                      'end_datetime':downtimeEnd.toIso8601String(),
+                      'notes':downtimeNotesController.text.trim().isEmpty?null:downtimeNotesController.text.trim(),
+                      'created_at':AppClock.now().toIso8601String(),'updated_at':AppClock.now().toIso8601String(),
+                    });
+                    if(dialogContext.mounted)Navigator.of(dialogContext).pop();
+                    msg('تم حفظ فترة الطفّي');
+                  } catch(e) {msg('تعذر حفظ الطفّي: ${friendlyError(e)}');}
+                }, icon: const Icon(Icons.save_rounded), label: const Text('حفظ الطفّي')),
+              if (quickMode == 'irrigation')
               FilledButton.icon(
                 onPressed: loading ? null : () async {
                   final savedEnd = discountedEnd;
@@ -6533,6 +6591,7 @@ int? parseClock(String raw) {
         },
       ),
     );
+    downtimeNotesController.dispose();
   }
 
   Future<void> _setMinuteDiscount() async {
