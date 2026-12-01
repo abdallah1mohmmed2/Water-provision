@@ -90,18 +90,24 @@ android {
     }
 
     signingConfigs {
-        // Use the documented shared key to keep release APK update signatures stable.
-        create("sharedUpdate") {
-            storeFile = rootProject.file("signing/debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+        create("githubRelease") {
+            val releaseKeystore = rootProject.file("app/release-keystore.jks")
+            storeFile = releaseKeystore
+            storePassword = System.getenv("STORE_PASSWORD")
+                ?: error("STORE_PASSWORD secret is required for release signing")
+            keyAlias = System.getenv("KEY_ALIAS")
+                ?: error("KEY_ALIAS secret is required for release signing")
+            keyPassword = System.getenv("KEY_PASSWORD")
+                ?: error("KEY_PASSWORD secret is required for release signing")
+            check(releaseKeystore.exists()) {
+                "Release keystore is missing. Decode KEYSTORE_BASE64 before building."
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("sharedUpdate")
+            signingConfig = signingConfigs.getByName("githubRelease")
         }
     }
 }
