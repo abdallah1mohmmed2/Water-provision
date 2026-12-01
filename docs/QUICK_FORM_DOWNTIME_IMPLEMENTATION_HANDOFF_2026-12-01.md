@@ -66,3 +66,12 @@
 - Wait for the latest signed APK build and verify its artifact/signature.
 - If the latest APK workflow reports failures, diagnose and fix before marking the feature complete.
 - No PR created; no main merge.
+
+
+## تحسين نموذج التسقية عند فتحه من بطاقة شخص — 2026-12-01
+
+- أضيف قفل اختيار الطرف عند فتح نموذج التسقية السريع مع `initialPartyType` و`initialPartyId` من بطاقة المستفيد أو العامل أو الشريك.
+- في هذا السياق فقط، يتم إخفاء حقل البحث وقائمة نتائج الأسماء، ويظهر اسم الشخص المحدد ونوعه.
+- يبقى الطرف نفسه محددًا بعد حفظ سقاية عند متابعة إضافة سقاية أخرى داخل النموذج السريع.
+- النموذج العام الذي لا يحمل طرفًا ابتدائيًا يحتفظ بالبحث والقائمة وسلوك اختيار الطرف كما كان.
+- لم يتغير مسار حفظ السقاية أو حساب الوقت/المبالغ أو منطق الطفّي.
