@@ -14825,6 +14825,11 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
 
 
 
+                          _summaryCard('إجمالي الساعات والدقائق', _hoursMinutes(totalMinutes), Icons.timer_rounded, _reportOliveDark, 9),
+                          _summaryCard('دقائق خصم الغيم', _duration(totalCloudMinutes), Icons.cloud_rounded, _reportOliveDark, 9),
+                          _summaryCard('الإيرادات قبل خصم الغيم', '${_money(totalAmountBeforeCloud)} ريال', Icons.price_check_rounded, _reportGreen, 10),
+                          _summaryCard('قيمة خصم الغيم', '${_money(totalCloudDeduction)} ريال', Icons.remove_circle_outline_rounded, _reportOrange, 3),
+                          _summaryCard('الإيرادات بعد خصم الغيم', '${_money(totalAmount)} ريال', Icons.receipt_long_rounded, _reportGreen, 4),
                           _summaryCard('المسلّمة', '${_money(totalPaid)} ريال', Icons.payments_rounded, _reportOrange, 11),
                           if (isHybridType3) _summaryCard('المتبقي الإجمالي', '${_money(totalAmount - totalPaid)} ريال', Icons.account_balance_wallet_rounded, _reportOrange, 12),
                           if (isHybridType3) _summaryCard('استهلاك الديزل (لتر)', DieselQuantity.format(dieselRows.fold<num>(0, (sum, row) => sum + ((row['diesel_consumption_liters'] as num?) ?? 0))), Icons.local_gas_station, _reportOrange, 13),
