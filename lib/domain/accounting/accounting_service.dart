@@ -941,10 +941,11 @@ class AccountingService {
       [stationId, endExclusive.toIso8601String()],
     );
     final warnings = <String>[
+      'تقييم مخزون الديزل ماليًا غير مشمول بالإقفال؛ راجع قيمة المخزون وطريقة التقييم المعتمدة يدويًا قبل الاعتماد.',
       'توزيع أرباح الشركاء لا يتم تلقائيًا عند الإقفال؛ راجع سياسة التوزيع ونفّذها قبل إغلاق السنة إذا لزم.',
     ];
     final salaryWorkers = await tx.rawQuery(
-      "SELECT COUNT(*) n FROM workers WHERE active=1 AND pay_type='fixed' AND fixed_salary>0",
+      "SELECT COUNT(*) n FROM workers WHERE station_id=? AND active=1 AND pay_type='fixed' AND fixed_salary>0",
     );
     final fixedSalaryWorkers = (salaryWorkers.first['n'] as num).toInt();
     if (fixedSalaryWorkers > 0) {
