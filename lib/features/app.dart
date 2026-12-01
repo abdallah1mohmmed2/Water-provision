@@ -13237,7 +13237,7 @@ class _ReportsState extends State<ReportsPage> {
     }
     if (k == 'expenses') {
       if (!mounted) return;
-      Navigator.push(context, MaterialPageRoute(builder: (_) => ExpensesDetailedReportPage(widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to, initialCategory: category, initialStatus: status)));
+      Navigator.push(context, MaterialPageRoute(builder: (_) => ExpensesDetailedReportPage(widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to, initialCategory: category, initialStatus: status, initialExpenseSystemType: currentType == 'equivalent_hybrid' ? 'all' : currentType, allowSourceSwitch: currentType == 'equivalent_hybrid')));
       return;
     }
     if (k == 'invoices') {
