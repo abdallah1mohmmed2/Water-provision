@@ -274,8 +274,8 @@ void main() {
         final entries = await tx.query(
           'journal_entries',
           columns: ['id'],
-          where: "reference_type IN ('payment','payment_cancel') AND reference_id IN (?,?)",
-          whereArgs: [savedReceiptId, cancelledReceiptId],
+          where: "((reference_type='payment' AND reference_id IN (?,?)) OR (reference_type='reversal' AND reference_id IN (SELECT id FROM journal_entries WHERE reference_type='payment' AND reference_id IN (?,?))))",
+          whereArgs: [savedReceiptId, cancelledReceiptId, savedReceiptId, cancelledReceiptId],
         );
         for (final entry in entries) {
           await tx.delete(
