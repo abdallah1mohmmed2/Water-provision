@@ -1382,6 +1382,7 @@ void main() {
     expect(irrigationRow['alayh'], 6000);
     expect(paymentRow['lah'], 2000);
     expect(paymentRow['alayh'], 0);
+    expect('${paymentRow['description']}', contains('طريقة الدفع:'));
     expect(advanceRow['lah'], 0);
     expect(advanceRow['alayh'], 500);
     final openingRow = stmt.singleWhere((row) => row['type'] == 'opening_balance');
@@ -2206,6 +2207,7 @@ void main() {
               row['alayh'] == party.$3);
       expect(movement['lah'], 0);
       expect(statement['closing_balance'], -party.$3);
+      expect(movement['payment_method_name'], isNotNull);
     }
     expect(
       (await repo.report('debts', to: end))
