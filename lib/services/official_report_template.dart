@@ -143,6 +143,7 @@ class OfficialReportTemplate {
       isLarge: box.isLarge,
     )).toList();
     final localizedColumns = columns.map(localizeCurrency).toList();
+    final localizedRows = normalizedRows.map((row) => row.map(localizeCurrency).toList()).toList();
     final localizedFooter = footerTotalRow?.map(localizeCurrency).toList();
     final localizedSections = additionalSections.map((section) => OfficialReportTableSection(
       title: localizeCurrency(section.title),
