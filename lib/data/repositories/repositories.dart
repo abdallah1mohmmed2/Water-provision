@@ -3799,7 +3799,8 @@ class StationRepository {
           });
           // يُضاف ملخص الدخل أخيرًا بعد ترتيب الحركات والسقايات.
           rows.addAll(finalIncomeRows);
-          return rows;
+          // Hide reversal lines in report previews; running/closing balances were computed from the full ledger.
+          return rows.where((row) => !('${row['type'] ?? ''}'.contains('reversal'))).toList();
         }
       case 'partner_accounts':
         {
@@ -4019,7 +4020,8 @@ class StationRepository {
                 .compareTo((a['journal_line_id'] as num?) ?? 0);
           });
           rows.addAll(profitSummaryRows);
-          return rows;
+          // Reversal movements remain in the underlying ledger and balance math, but are not listed as separate report rows.
+          return rows.where((row) => !('${row['type'] ?? ''}'.contains('reversal'))).toList();
         }
       case 'partner_profit_distribution':
         {
