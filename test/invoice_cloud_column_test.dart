@@ -18,6 +18,7 @@ class InvoiceRepository extends StationRepository {
     DateTime? from, DateTime? to, int? beneficiaryId, int? workerId,
     int? partnerId, String? systemType, int? cashboxId,
     int? paymentMethodId, String? category, String? status,
+    String? expenseSystemType,
   }) async => records;
 }
 
