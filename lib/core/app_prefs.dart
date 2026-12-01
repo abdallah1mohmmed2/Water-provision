@@ -7,7 +7,10 @@ import 'app_clock.dart';
 /// اسم التطبيق، تقليل الحركة، النوافذ المنبثقة، التنبيهات الصوتية، ومصدر الوقت.
 class AppPrefsData {
   final String appName, themeKey, themeMode;
-  final bool reducedMotion, popup, sound, irrigationTimeVoice;
+  final bool reducedMotion, popup, sound;
+  final bool irrigationTimeVoice, welcomeVoice, dieselAlertVoice, irrigationDurationVoice;
+  final bool conflictOwnerVoice, endBeforeStartVoice, moneyVoice;
+  final bool workerSalaryVoice, partnerShareVoice, oilChangeVoice;
   const AppPrefsData({
     this.appName = 'منظومة',
     this.themeKey = 'olive',
@@ -16,6 +19,15 @@ class AppPrefsData {
     this.popup = true,
     this.sound = true,
     this.irrigationTimeVoice = true,
+    this.welcomeVoice = true,
+    this.dieselAlertVoice = true,
+    this.irrigationDurationVoice = true,
+    this.conflictOwnerVoice = true,
+    this.endBeforeStartVoice = true,
+    this.moneyVoice = true,
+    this.workerSalaryVoice = true,
+    this.partnerShareVoice = true,
+    this.oilChangeVoice = true,
   });
 }
 
@@ -38,6 +50,15 @@ class AppPrefs {
       popup: (s['popup_notifications'] ?? 'true') == 'true',
       sound: (s['sound_notifications'] ?? 'true') == 'true',
       irrigationTimeVoice: (s['irrigation_time_voice'] ?? 'true') == 'true',
+      welcomeVoice: (s['welcome_voice'] ?? 'true') == 'true',
+      dieselAlertVoice: (s['diesel_alert_voice'] ?? 'true') == 'true',
+      irrigationDurationVoice: (s['irrigation_duration_voice'] ?? 'true') == 'true',
+      conflictOwnerVoice: (s['conflict_owner_voice'] ?? 'true') == 'true',
+      endBeforeStartVoice: (s['end_before_start_voice'] ?? 'true') == 'true',
+      moneyVoice: (s['money_voice'] ?? 'true') == 'true',
+      workerSalaryVoice: (s['worker_salary_voice'] ?? 'true') == 'true',
+      partnerShareVoice: (s['partner_share_voice'] ?? 'true') == 'true',
+      oilChangeVoice: (s['oil_change_voice'] ?? 'true') == 'true',
     );
     await AppClock.configure(
       source: s['time_source'] ?? 'device',
