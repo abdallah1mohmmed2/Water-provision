@@ -2054,6 +2054,7 @@ void main() {
     expect(matchedRows.every((row) => row['difference'] == 0 && row['status'] == 'matched'), isTrue);
     final preview = await svc.previewFiscalYear(stationId: 1, start: start, endExclusive: endExclusive);
     expect(preview['valid'], true, reason: '${preview['errors']}');
+    expect('${preview['warnings']}', contains('تقييم مخزون الديزل ماليًا غير مشمول'));
     expect(preview['income'], 10000);
     expect(preview['expenses'], 4000);
     expect(preview['net_profit'], 6000);
