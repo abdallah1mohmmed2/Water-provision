@@ -34,33 +34,35 @@
 ## Implementation progress (2026-12-01)
 
 ### Implemented in `feature/app-audio-system`
-- Quick form now switches between **سقاية** and **طفّي**. The existing irrigation branch and save flow remain unchanged.
-- Downtime form stores start/end date-time and optional notes. It is station-scoped and has no beneficiary/worker/partner reference.
-- Local SQLite schema upgraded to v42; standalone `downtime_records` table and station/date index added.
-- Local sync Outbox trigger and Inbox allowlist/projection support added for downtime records.
-- Server-side sync entity and station-scoped create/update validation added; invalid time intervals are rejected. No accounting or irrigation handler is called.
-- Invoices report screen has a separate downtime section; invoices PDF includes `طافية` rows with start/end times, but the downtime rows are excluded from invoice counts, amount/paid totals, irrigation minutes, and diesel calculations.
-- Tests added for local Outbox, Inbox projection, migration schema, and server station-scoped sync/interval validation. CI workflow now runs focused downtime sync tests.
+- Quick form switches between **سقاية** and **طفّي**. The existing irrigation controls and save flow remain intact.
+- Downtime form accepts start/end date-time and optional notes; it has no beneficiary/worker/partner links.
+- Local SQLite upgraded to v42, station-scoped `downtime_records` table, date index and sync triggers.
+- Outbox/Inbox allowlist and projection support added; server sync create/update validates UUID, station ownership and valid chronological interval.
+- Invoices screen shows a separate `فترات الطفّي` section; invoices PDF adds `طافية` rows with start/end times and optional notes. Downtime is excluded from invoice count, monetary totals, irrigation minutes and diesel calculations.
+- Tests added for migration schema, local Outbox isolation, Inbox projection, and server sync station isolation/invalid intervals.
+- CI now runs the focused server + local Outbox/Inbox downtime tests.
 
 ### Commit checkpoints
 - `8895b185` quick form mode and standalone downtime save
-- `222e82f5` database schema v42 + sync triggers
+- `222e82f5` local DB v42 and sync triggers
 - `26e3ff23` Inbox allowlist
-- `4af3d263` server sync entity
-- `d1be4b6f` invoices PDF downtime rows (followed by scope corrections)
-- `a898d44c` invoice report screen downtime display
-- `ef849dcb` migration expectation updated to v42
+- `4af3d263` server sync entity (later repaired in `5799109e`)
+- `d1be4b6f` PDF downtime rows (query scope later corrected)
+- `a898d44c` invoice screen downtime section
+- `ef849dcb` migration expectation v42
 - `8b00361c` local Outbox isolation test
-- `aef06101` scope/resilience fixes; Flutter Analyze workflow passed on this commit
-- `75db48f8` focused tests added to CI workflow (latest checkpoint)
+- `2e838fa2` server protocol tests
+- `75db48f8` focused tests added to CI
+- `5799109e` corrected server sync handler syntax
 
 ### Verification
-- Flutter Analyze workflow completed **successfully** on commit `aef06101`, including accounting integration tests and full `flutter analyze`.
-- The APK build and the newly added focused local/server downtime sync tests are still running on the latest branch checkpoint; do not declare release/build complete until those finish.
-- Earlier failures were from intermediate commits: (1) stale migration test expecting schema v41, fixed to v42; (2) downtime PDF rows initially had a misplaced query, corrected and Analyze passed afterwards.
+- **Flutter Analyze workflow passed** on commit `5799109e` (run #3165), including the focused downtime tests, existing accounting integration tests, and full `flutter analyze`.
+- The focused server sync test passed on this commit: create + station isolation + rejection of invalid intervals.
+- Focused local Outbox and Inbox tests passed on this commit.
+- Latest signed Android Release APK build is still running. Release artifact/signature are not yet confirmed.
+- Intermediate CI failures were investigated and fixed: schema test expecting v41, misplaced PDF query, and malformed server handler syntax. The passing Analyze run is after these fixes.
 
 ### Remaining
-- Wait for latest Analyze run with the focused Outbox/Inbox/server tests and latest APK build.
-- Fix any newly surfaced failures, rerun CI, and confirm the final branch head.
-- No PR created; no main merge; no release artifact confirmed yet.
-
+- Wait for the latest signed APK build and verify its artifact/signature.
+- If the latest APK workflow reports failures, diagnose and fix before marking the feature complete.
+- No PR created; no main merge.
