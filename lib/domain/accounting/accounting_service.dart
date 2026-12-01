@@ -946,6 +946,7 @@ class AccountingService {
     ];
     final salaryWorkers = await tx.rawQuery(
       "SELECT COUNT(*) n FROM workers WHERE station_id=? AND active=1 AND pay_type='fixed' AND fixed_salary>0",
+      [stationId],
     );
     final fixedSalaryWorkers = (salaryWorkers.first['n'] as num).toInt();
     if (fixedSalaryWorkers > 0) {
