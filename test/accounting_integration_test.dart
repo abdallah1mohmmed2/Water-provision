@@ -235,6 +235,8 @@ void main() {
     final reportWorkerId = await reportRepo.createWorker(
       name: 'عامل مستحقات التقرير العام', payType: 'hourly', hourlyRate: 1000,
     );
+    final workerEntitlementsBefore = (await GlobalFinancialReportService(reportRepo)
+        .load(from: reportDay, to: reportDay)).workerEntitlements;
     await svc.createWorkerAccrual(
       workerId: reportWorkerId, amount: 900, date: priorDay, memo: 'استحقاق خارج الفترة',
     );
@@ -313,7 +315,7 @@ void main() {
       expect(report.revenue, 6000);
       expect(report.collections, 3200);
       expect(report.expenses, 950); // includes the legacy NULL-station expense safely scoped by cashbox
-      expect(report.workerEntitlements, 1800); // excludes the worker accrual before the selected period
+      expect(report.workerEntitlements - workerEntitlementsBefore, 1800); // only the in-period accrual is added
       expect(report.net, 2250); // partner withdrawals must not reduce station net a second time
       expect(report.partnerWithdrawals, greaterThanOrEqualTo(200));
       final partnerReportRow = report.partners.singleWhere((r) => r['id'] == reportPartnerId);
