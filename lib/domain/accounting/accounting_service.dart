@@ -2761,7 +2761,35 @@ class AccountingService {
           final correction = reductionAmounts[(row['id'] as num).toInt()] ?? 0;
           if (correction <= 0 || available <= 0) continue;
           final partnerId = (row['partner_id'] as num).toInt();
-
+          final adjustmentId = await tx.insert('partner_transactions', {
+            'partner_id': partnerId,
+            'date': endExclusive.subtract(const Duration(microseconds: 1)).toIso8601String(),
+            'type': 'share_adjustment',
+            'amount': correction,
+            'reference_type': 'partner_profit_adjustment',
+            'reference_id': (row['id'] as num).toInt(),
+            'notes': 'تسوية فائض استحقاق مباشر حتى لا يتجاوز صافي ربح الفترة | P3D_RANGE:${start.toIso8601String().substring(0, 10)}:${endExclusive.toIso8601String().substring(0, 10)}',
+            'created_by': userId,
+          });
+          if (syncRootIds['partner_transactions']!.isEmpty) {
+            syncRootIds['partner_transactions']!.add(adjustmentId);
+          }
+          final payable = await _partnerAccountIdTx(tx, partnerId);
+          await _entry(
+            tx,
+            description: 'تسوية فائض حصة أرباح مباشرة',
+            referenceType: 'partner_profit_adjustment',
+            referenceId: adjustmentId,
+            userId: userId,
+            date: endExclusive.subtract(const Duration(microseconds: 1)),
+            stationId: stationId,
+            lines: [
+              {'account_id': payable, 'partner_id': partnerId, 'debit': correction, 'credit': 0},
+              {'account_id': equity, 'partner_id': partnerId, 'debit': 0, 'credit': correction},
+            ],
+          );
+        }
+        directTotal = profit;
       }
       final remainingProfit = (profit - directTotal).clamp(0, profit).toInt();
       final ps = await tx.query('partners', where: 'station_id=? AND active=1', whereArgs: [stationId]);
