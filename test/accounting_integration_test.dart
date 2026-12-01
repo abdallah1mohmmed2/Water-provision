@@ -347,7 +347,6 @@ void main() {
         }
         await tx.delete('expenses', where: 'id=?', whereArgs: [savedExpenseId]);
         await tx.delete('expenses', where: 'id=?', whereArgs: [expenseId]);
-        await tx.delete('expenses', where: 'id=?', whereArgs: [legacyExpenseId]);
         await tx.delete('expenses', where: 'id=?', whereArgs: [cancelledExpenseId]);
         await tx.update(
           'cashboxes',
