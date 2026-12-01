@@ -231,6 +231,7 @@ void main() {
     });
     // Exercise the real receipt-save path twice. The second receipt is cancelled
     // and must no longer contribute to the report total.
+    final cashboxBalanceBeforeReceipts = await cashboxBalance(1);
     final savedReceiptId = await svc.receivePayment(
       beneficiaryId: beneficiaryId, amount: 700, paymentMethodId: 1, cashboxId: 1,
     );
@@ -269,8 +270,34 @@ void main() {
       expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
     } finally {
       await db.delete('payments', 'id=?', [paymentId]);
-      await db.delete('payments', 'id=?', [savedReceiptId]);
-      await db.delete('payments', 'id=?', [cancelledReceiptId]);
+      await db.transaction((tx) async {
+        final entries = await tx.query(
+          'journal_entries',
+          columns: ['id'],
+          where: "reference_type IN ('payment','payment_cancel') AND reference_id IN (?,?)",
+          whereArgs: [savedReceiptId, cancelledReceiptId],
+        );
+        for (final entry in entries) {
+          await tx.delete(
+            'journal_lines',
+            where: 'journal_entry_id=?',
+            whereArgs: [entry['id']],
+          );
+          await tx.delete(
+            'journal_entries',
+            where: 'id=?',
+            whereArgs: [entry['id']],
+          );
+        }
+        await tx.delete('payments', where: 'id=?', whereArgs: [savedReceiptId]);
+        await tx.delete('payments', where: 'id=?', whereArgs: [cancelledReceiptId]);
+        await tx.update(
+          'cashboxes',
+          {'current_balance': cashboxBalanceBeforeReceipts},
+          where: 'id=?',
+          whereArgs: [1],
+        );
+      });
       await db.delete('expenses', 'id=?', [expenseId]);
       await db.delete('irrigations', 'beneficiary_id=?', [beneficiaryId]);
       await db.delete('beneficiaries', 'id=?', [beneficiaryId]);
