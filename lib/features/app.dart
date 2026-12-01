@@ -14691,24 +14691,39 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
 
   Widget _summaryCard(String title, String value, IconData icon, Color color, int delay) =>
       AnimatedContainer(
-        duration: Duration(milliseconds: 280 + delay * 80),
+        duration: Duration(milliseconds: 220 + delay * 35),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: _reportSurface,
-          borderRadius: BorderRadius.circular(19),
-          border: Border.all(color: _reportLine),
-          boxShadow: [BoxShadow(color: color.withValues(alpha: .08), blurRadius: 15, offset: const Offset(0, 5))],
+          borderRadius: BorderRadius.circular(22),
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: [color.withValues(alpha: .10), _reportSurface, _reportSurface],
+          ),
+          border: Border.all(color: color.withValues(alpha: .18)),
+          boxShadow: [
+            BoxShadow(color: color.withValues(alpha: .10), blurRadius: 18, offset: const Offset(0, 6)),
+            BoxShadow(color: _reportInk.withValues(alpha: .035), blurRadius: 5, offset: const Offset(0, 2)),
+          ],
         ),
         child: Row(children: [
-          Container(width: 40, height: 40, decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(13)),
-            child: Icon(icon, color: color, size: 21)),
-          const SizedBox(width: 9),
+          Container(
+            width: 42, height: 42,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [color.withValues(alpha: .18), color.withValues(alpha: .08)]),
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: color.withValues(alpha: .12)),
+            ),
+            child: Icon(icon, color: color, size: 21),
+          ),
+          const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: TextStyle(color: _reportInk.withValues(alpha: .58), fontSize: 10, fontWeight: FontWeight.w700)),
+            Text(title, style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 10, fontWeight: FontWeight.w800), maxLines: 2, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 5),
-            Text(value, style: TextStyle(color: _reportInk, fontSize: 15, fontWeight: FontWeight.w900), maxLines: 2, overflow: TextOverflow.ellipsis),
+            Text(value, style: TextStyle(color: _reportInk, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: .1), maxLines: 2, overflow: TextOverflow.ellipsis),
           ])),
+          Container(width: 3, height: 32, decoration: BoxDecoration(color: color.withValues(alpha: .65), borderRadius: BorderRadius.circular(8))),
         ]),
       );
 
@@ -14807,12 +14822,12 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                             _summaryCard('الديزل: المسلّمة', '${_money(sourcePaid(dieselRows))} ريال', Icons.payments_rounded, _reportOrange, 7),
                           ],
                           if (isHybridType3) _summaryCard('إجمالي عدد الفواتير', '${visible.length} فاتورة', Icons.receipt_long_rounded, _reportOliveDark, 8),
-                          _summaryCard('الإجمالي: الساعات والدقائق', _hoursMinutes(totalMinutes), Icons.timer_rounded, _reportOliveDark, 9),
-                          _summaryCard('دقائق الغيم المخصومة', _duration(totalCloudMinutes), Icons.cloud_rounded, _reportOliveDark, 9),
-                          _summaryCard('الإيرادات قبل خصم الغيم', '${_money(totalAmountBeforeCloud)} ريال', Icons.price_check_rounded, _reportGreen, 10),
-                          _summaryCard('قيمة خصم الغيم', '${_money(totalCloudDeduction)} ريال', Icons.remove_circle_outline_rounded, _reportOrange, 3),
-                          _summaryCard('الإيرادات بعد خصم الغيم', '${_money(totalAmount)} ريال', Icons.receipt_long_rounded, _reportGreen, 4),
-                          _summaryCard('أساس العمل بسعر الساعة', '${_money(totalWorkBasis)} ريال', Icons.calculate_outlined, _reportOliveDark, 5),
+
+
+
+
+
+
                           _summaryCard('المسلّمة', '${_money(totalPaid)} ريال', Icons.payments_rounded, _reportOrange, 11),
                           if (isHybridType3) _summaryCard('المتبقي الإجمالي', '${_money(totalAmount - totalPaid)} ريال', Icons.account_balance_wallet_rounded, _reportOrange, 12),
                           if (isHybridType3) _summaryCard('استهلاك الديزل (لتر)', DieselQuantity.format(dieselRows.fold<num>(0, (sum, row) => sum + ((row['diesel_consumption_liters'] as num?) ?? 0))), Icons.local_gas_station, _reportOrange, 13),
