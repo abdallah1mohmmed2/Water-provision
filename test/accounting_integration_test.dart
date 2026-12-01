@@ -200,8 +200,8 @@ void main() {
 
   test('التقرير المالي العام يضم يوم النهاية ويظل للقراءة فقط ويحد قبض الدين السابق لكل مستفيد', () async {
     final stationId = await StationRepository(db).accounting.currentStationId();
-    final priorDay = DateTime(2089, 12, 30);
-    final reportDay = DateTime(2090, 1, 12);
+    final reportDay = DateTime.now();
+    final priorDay = reportDay.subtract(const Duration(days: 1));
     final beneficiaryId = await db.insert('beneficiaries', {
       'station_id': stationId, 'name': 'اختبار تقرير مالي عام',
       'opening_balance': 1000, 'carried_balance': 0, 'status': 'active',
@@ -229,6 +229,23 @@ void main() {
       'date': reportDay.toIso8601String(), 'payment_method_id': 1, 'cashbox_id': 1,
       'status': 'posted',
     });
+    // Exercise the real receipt-save path twice. The second receipt is cancelled
+    // and must no longer contribute to the report total.
+    final savedReceiptId = await svc.receivePayment(
+      beneficiaryId: beneficiaryId, amount: 700, paymentMethodId: 1, cashboxId: 1,
+    );
+    final cancelledReceiptId = await svc.receivePayment(
+      beneficiaryId: beneficiaryId, amount: 800, paymentMethodId: 1, cashboxId: 1,
+    );
+    await svc.cancelPayment(cancelledReceiptId, 1, 'إلغاء قبض ضمن اختبار التقرير');
+    final savedReceipt = (await db.query(
+      'SELECT station_id,status FROM payments WHERE id=?', args: [savedReceiptId],
+    )).single;
+    expect(savedReceipt['station_id'], stationId);
+    expect(savedReceipt['status'], 'posted');
+    expect((await db.query(
+      'SELECT status FROM payments WHERE id=?', args: [cancelledReceiptId],
+    )).single['status'], 'cancelled');
     final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
     final paymentCountBefore = (await db.query('SELECT COUNT(*) n FROM payments')).single['n'];
     final journalCountBefore = (await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'];
@@ -237,13 +254,13 @@ void main() {
       final report = await GlobalFinancialReportService(StationRepository(db)).load(from: reportDay, to: reportDay);
       final party = report.beneficiaries.singleWhere((r) => r['id'] == beneficiaryId);
       expect(party['irrigation_total'], 6000); // all three system types and inclusive end date
-      expect(party['collections'], 2500); // same-day receipt included
-      expect(party['closing_balance'], 9500); // opening + prior + all current irrigations - receipt
-      expect(report.previousDebtCollected, 2500); // capped by debt before period
+      expect(party['collections'], 3200); // multiple real receipts included; cancelled receipt excluded
+      expect(party['closing_balance'], 8800); // opening + prior + all current irrigations - posted receipts
+      expect(report.previousDebtCollected, 3200); // capped by debt before period
       expect(report.revenue, 6000);
-      expect(report.collections, 2500);
+      expect(report.collections, 3200);
       expect(report.expenses, 300);
-      expect(report.net, 2200);
+      expect(report.net, 2900);
       expect(report.receivable, greaterThanOrEqualTo(9500));
       expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
       expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
@@ -252,6 +269,8 @@ void main() {
       expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
     } finally {
       await db.delete('payments', 'id=?', [paymentId]);
+      await db.delete('payments', 'id=?', [savedReceiptId]);
+      await db.delete('payments', 'id=?', [cancelledReceiptId]);
       await db.delete('expenses', 'id=?', [expenseId]);
       await db.delete('irrigations', 'beneficiary_id=?', [beneficiaryId]);
       await db.delete('beneficiaries', 'id=?', [beneficiaryId]);
