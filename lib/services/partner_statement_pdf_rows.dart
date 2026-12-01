@@ -1,8 +1,9 @@
-/// Returns only real financial movements for the hybrid partner statement PDF.
+/// Returns only real financial movements for partner statement PDFs across
+/// every station system type.
 ///
-/// Informational/summary rows remain available to the caller for separate
-/// display, but must never be folded into movement totals.
-List<Map<String, Object?>> hybridPartnerPdfMovementRows(
+/// Summary, informational, and balance-marker rows are not transactions and
+/// must never be folded into the PDF's movement totals.
+List<Map<String, Object?>> partnerStatementPdfFinancialMovements(
   Iterable<Map<String, Object?>> rows,
 ) {
   const excludedTypes = {
@@ -14,7 +15,5 @@ List<Map<String, Object?>> hybridPartnerPdfMovementRows(
   };
   return rows
       .where((row) => !excludedTypes.contains(row['type']))
-      .toList()
-      .reversed
       .toList();
 }
