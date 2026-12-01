@@ -7,7 +7,7 @@ import 'app_clock.dart';
 /// اسم التطبيق، تقليل الحركة، النوافذ المنبثقة، التنبيهات الصوتية، ومصدر الوقت.
 class AppPrefsData {
   final String appName, themeKey, themeMode;
-  final bool reducedMotion, popup, sound, irrigationDurationVoice;
+  final bool reducedMotion, popup, sound, irrigationTimeVoice;
   const AppPrefsData({
     this.appName = 'منظومة',
     this.themeKey = 'olive',
@@ -15,7 +15,7 @@ class AppPrefsData {
     this.reducedMotion = false,
     this.popup = true,
     this.sound = true,
-    this.irrigationDurationVoice = true,
+    this.irrigationTimeVoice = true,
   });
 }
 
@@ -37,7 +37,7 @@ class AppPrefs {
       reducedMotion: s['reduced_motion'] == 'true',
       popup: (s['popup_notifications'] ?? 'true') == 'true',
       sound: (s['sound_notifications'] ?? 'true') == 'true',
-      irrigationDurationVoice: (s['irrigation_duration_voice'] ?? 'true') == 'true',
+      irrigationTimeVoice: (s['irrigation_time_voice'] ?? 'true') == 'true',
     );
     await AppClock.configure(
       source: s['time_source'] ?? 'device',
