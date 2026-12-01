@@ -38,4 +38,35 @@ void main() {
       expect(rows.any((row) => row['type'] == 'partner_profit_total'), isTrue);
     });
   });
+
+  test('keeps partner profit summary separate from movements and closing balance', () {
+    final rows = <Map<String, Object?>>[
+      {'type': 'share_accrual', 'lah': 60000, 'alayh': 0},
+      {'type': 'partner_profit_adjustment', 'lah': 0, 'alayh': 7500},
+      {
+        'type': 'partner_profit_total',
+        'lah': 52500,
+        'alayh': 0,
+        'signed_amount': 52500,
+        'balance': 45500,
+      },
+      {'type': 'payment', 'lah': 0, 'alayh': 7000},
+    ];
+
+    final summary = partnerStatementPdfProfitSummary(rows);
+    final movements = partnerStatementPdfFinancialMovements(rows);
+
+    expect(summary?['signed_amount'], 52500);
+    expect(summary?['lah'], 52500);
+    expect(summary?['balance'], 45500);
+    expect(movements.any((row) => row['type'] == 'partner_profit_total'), isFalse);
+    expect(
+      movements.fold<int>(0, (sum, row) => sum + ((row['lah'] as num?)?.round() ?? 0)),
+      60000,
+    );
+    expect(
+      movements.fold<int>(0, (sum, row) => sum + ((row['alayh'] as num?)?.round() ?? 0)),
+      14500,
+    );
+  });
 }
