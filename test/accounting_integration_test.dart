@@ -269,6 +269,21 @@ void main() {
     expect((await db.query(
       'SELECT status FROM payments WHERE id=?', args: [cancelledReceiptId],
     )).single['status'], 'cancelled');
+    // Exercise partner withdrawals through the real payment path. A cancelled withdrawal must not appear.
+    final reportRepo = StationRepository(db);
+    final reportPartnerId = await reportRepo.createPartner(
+      name: 'شريك اختبار سحبيات التقرير', mode: 'shares', shares: 1, opening: 1000,
+    );
+    final cashboxBalanceBeforePartnerWithdrawals = await cashboxBalance(1);
+    final savedPartnerWithdrawalId = await svc.payPartner(
+      partnerId: reportPartnerId, amount: 200, paymentMethodId: 1, cashboxId: 1,
+    );
+    final cancelledPartnerWithdrawalId = await svc.payPartner(
+      partnerId: reportPartnerId, amount: 75, paymentMethodId: 1, cashboxId: 1,
+    );
+    await svc.cancelPayment(cancelledPartnerWithdrawalId, 1, 'إلغاء سحب شريك ضمن اختبار التقرير');
+    expect((await db.query('SELECT status FROM payments WHERE id=?', args: [savedPartnerWithdrawalId])).single['status'], 'posted');
+    expect((await db.query('SELECT status FROM payments WHERE id=?', args: [cancelledPartnerWithdrawalId])).single['status'], 'cancelled');
     final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
     final paymentCountBefore = (await db.query('SELECT COUNT(*) n FROM payments')).single['n'];
     final journalCountBefore = (await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'];
@@ -283,7 +298,11 @@ void main() {
       expect(report.revenue, 6000);
       expect(report.collections, 3200);
       expect(report.expenses, 750);
-      expect(report.net, 2450);
+      expect(report.net, 2450); // partner withdrawals must not reduce station net a second time
+      expect(report.partnerWithdrawals, 200);
+      final partnerReportRow = report.partners.singleWhere((r) => r['id'] == reportPartnerId);
+      expect(partnerReportRow['withdrawals'], 200); // cancelled 75 is excluded
+      expect(partnerReportRow['closing_balance'], 800); // opening 1000 less posted withdrawal 200
       expect(report.receivable, greaterThanOrEqualTo(8800));
       expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
       expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
@@ -348,6 +367,25 @@ void main() {
         );
       });
       await db.delete('expenses', 'id=?', [expenseId]);
+      await db.transaction((tx) async {
+        final accountRows = await tx.query('accounts', columns: ['id'], where: 'code=?', whereArgs: ['2200.P$reportPartnerId']);
+        final partnerAccountId = accountRows.isEmpty ? -1 : (accountRows.single['id'] as num).toInt();
+        final partnerEntries = await tx.rawQuery(
+          'SELECT DISTINCT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.partner_id=? OR jl.account_id=?',
+          [reportPartnerId, partnerAccountId],
+        );
+        for (final entry in partnerEntries) {
+          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
+          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
+        }
+        await tx.delete('partner_transactions', where: 'partner_id=?', whereArgs: [reportPartnerId]);
+        await tx.delete('payments', where: 'partner_id=?', whereArgs: [reportPartnerId]);
+        if (partnerAccountId > 0) {
+          await tx.delete('accounts', where: 'id=?', whereArgs: [partnerAccountId]);
+        }
+        await tx.delete('partners', where: 'id=?', whereArgs: [reportPartnerId]);
+        await tx.update('cashboxes', {'current_balance': cashboxBalanceBeforeExpenses}, where: 'id=?', whereArgs: [1]);
+      });
       await db.delete('irrigations', 'beneficiary_id=?', [beneficiaryId]);
       await db.delete('beneficiaries', 'id=?', [beneficiaryId]);
     }
