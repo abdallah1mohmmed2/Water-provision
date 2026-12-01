@@ -1625,9 +1625,11 @@ class StationRepository {
           correctedDebt;
       final type=switch(ref){'payment'=>'payment','worker_payment'=>'payment','worker'=>'accrual','partner'=>'share_accrual','worker_opening'||'partner_opening'=> priorDebt ? 'previous_receivable' : 'opening_balance',_=>ref};
       final memo = '${row['memo'] ?? ''}'.trim();
-      final description = type == 'previous_receivable'
+      final baseDescription = type == 'previous_receivable'
           ? '${correctedDebt ? 'تصحيح مديونية سابقة' : 'إضافة مديونية سابقة'}${memo.isEmpty ? '' : ' - $memo'}'
-          : row['memo'] ?? row['description'];
+          : '${row['memo'] ?? row['description'] ?? ''}';
+      final methodName = '${row['payment_method_name'] ?? ''}'.trim();
+      final description = methodName.isEmpty ? baseDescription : '$baseDescription — طريقة الدفع: $methodName';
       out.add({...row,'type':type,'amount':signed.abs(),'signed_amount':signed,'description':description,'notes':memo,'balance':running,'lah':signed>0?signed:0,'alayh':signed<0?-signed:0});
     }
     return out.reversed.toList();
@@ -2349,8 +2351,12 @@ class StationRepository {
       final lah = partyPerspective ? credit : debit;
       final alayh = partyPerspective ? debit : credit;
       running += lah - alayh;
+      final methodName = '${row['payment_method_name'] ?? ''}'.trim();
+      final baseDescription = '${row['description'] ?? ''}';
       return <String, Object?>{
         ...row,
+        if (methodName.isNotEmpty)
+          'description': '$baseDescription — طريقة الدفع: $methodName',
         'lah': lah,
         'alayh': alayh,
         'balance': running,
