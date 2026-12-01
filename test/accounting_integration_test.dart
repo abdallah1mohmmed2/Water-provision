@@ -996,6 +996,12 @@ void main() {
       'shares_count': 3,
       'active': 1,
     });
+    // Legacy posted expenses with station_id NULL are attributed by their station-owned cashbox.
+    final legacyExpenseId = await db.insert('expenses', {
+      'category': 'maintenance', 'title': 'مصروف شهري قديم بلا محطة',
+      'amount': 375, 'date': now.toIso8601String(), 'status': 'posted',
+      'cashbox_id': 1, 'payment_method_id': 1, 'expense_system_type': 'shared',
+    });
     final irrigationId = await svc.recordIrrigation(
       stationId: 1,
       pumpId: 1,
@@ -3783,7 +3789,7 @@ void main() {
     final before = await repo.report('monthly_financial', from: monthStart, to: reportEnd);
     final baseline = before.firstWhere(
       (row) => row['month'] == '${now.year}-${now.month.toString().padLeft(2, '0')}',
-      orElse: () => <String, Object?>{'income': 0, 'collections': 0, 'uncollected_difference': 0, 'beneficiary_receivable': 0},
+      orElse: () => <String, Object?>{'income': 0, 'expenses': 0, 'collections': 0, 'uncollected_difference': 0, 'beneficiary_receivable': 0},
     );
     final irrigationId = await svc.recordIrrigation(
       stationId: 1, pumpId: testPumpId, beneficiaryId: beneficiary,
@@ -3799,6 +3805,8 @@ void main() {
     final after = await repo.report('monthly_financial', from: monthStart, to: reportEnd);
     final row = after.singleWhere((x) => x['month'] == '${now.year}-${now.month.toString().padLeft(2, '0')}');
     expect((row['income'] as num) - (baseline['income'] as num), 6000);
+    expect((row['expenses'] as num) - (baseline['expenses'] as num), 375,
+      reason: 'المصروف القديم بلا station_id يجب احتسابه عبر صندوق المحطة');
     expect((row['collections'] as num) - (baseline['collections'] as num), 3000);
     expect((row['uncollected_difference'] as num) - (baseline['uncollected_difference'] as num), 3000);
     expect((row['beneficiary_receivable'] as num) - (baseline['beneficiary_receivable'] as num), 3000);
