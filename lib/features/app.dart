@@ -6305,7 +6305,7 @@ int? parseClock(String raw) {
             IrrigationTimeVoiceService.announce(
               isStart ? start : end,
               isStart: isStart,
-              enabled: AppPrefs.current.sound,
+              enabled: AppPrefs.current.sound && AppPrefs.current.irrigationTimeVoice,
             );
             if (isStart) {
               // Keep the quick form open and continue immediately to its existing end picker.
@@ -6770,7 +6770,7 @@ int? parseClock(String raw) {
       // adjustments affect the charge, not the real irrigation duration.
       unawaited(ErpAlertAudioService.announceDuration(
         runtimeMinutes,
-        enabled: AppPrefs.current.sound && AppPrefs.current.irrigationDurationVoice,
+        enabled: AppPrefs.current.sound,
       ));
       final irrigationReceipt = partyType == 'beneficiary' ? (int.tryParse(paid.text) ?? 0) : 0;
       if (irrigationReceipt > 0) {
@@ -17681,7 +17681,7 @@ class _SettingsState extends State<SettingsPage> {
             title: 'قنوات الإشعارات وقوالبها',
             children: [
               boolTile('sound_notifications', 'التنبيهات الصوتية'),
-              boolTile('irrigation_duration_voice', 'إعلان مدة السقاية صوتيًا', defaultValue: true),
+              boolTile('irrigation_time_voice', 'إعلان وقت السقاية (من إلى)', defaultValue: true),
               boolTile('popup_notifications', 'النوافذ المنبثقة'),
               FilledButton.tonalIcon(
                 onPressed: () async {
