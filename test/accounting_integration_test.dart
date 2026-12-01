@@ -309,6 +309,7 @@ void main() {
           await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
         }
         await tx.delete('expenses', where: 'id=?', whereArgs: [savedExpenseId]);
+        await tx.delete('expenses', where: 'id=?', whereArgs: [expenseId]);
         await tx.delete('expenses', where: 'id=?', whereArgs: [cancelledExpenseId]);
         await tx.update(
           'cashboxes',
