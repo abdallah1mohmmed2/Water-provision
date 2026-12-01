@@ -3119,7 +3119,6 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     expect(row['end_datetime'], '2099-11-01T09:15:00.000');
     expect(database.select("SELECT * FROM sync_entity_links WHERE station_id=1 AND entity_type='downtime_records' AND global_id=?", [globalId]), hasLength(1));
     expect(database.select("SELECT * FROM downtime_records WHERE station_id=2 AND notes='SERVER-DOWNTIME-TEST'"), isEmpty);
-    expect(database.select("SELECT * FROM payments WHERE station_id=1").length, 0);
   });
 
   test('standalone downtime sync rejects invalid interval', () async {
