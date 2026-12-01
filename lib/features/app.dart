@@ -14836,33 +14836,76 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                                     ? cards.skip(4).take(4).toList()
                                     : cards.skip(8).toList())
                             : cards;
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (isHybridType3) ...[
-                              SegmentedButton<int>(
-                                segments: const [
-                                  ButtonSegment(value: 0, label: Text('الشمس'), icon: Icon(Icons.sunny)),
-                                  ButtonSegment(value: 1, label: Text('الديزل'), icon: Icon(Icons.local_gas_station)),
-                                  ButtonSegment(value: 2, label: Text('الإجمالي'), icon: Icon(Icons.analytics_outlined)),
-                                ],
-                                selected: {_hybridSummaryTab},
-                                onSelectionChanged: (values) => setState(() => _hybridSummaryTab = values.first),
+                        return Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: _reportSurface,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: _reportLine),
+                            boxShadow: [
+                              BoxShadow(
+                                color: _reportOliveDark.withValues(alpha: .08),
+                                blurRadius: 18,
+                                offset: const Offset(0, 5),
                               ),
-                              const SizedBox(height: 10),
                             ],
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (var i = 0; i < selectedCards.length; i++)
-                                  SizedBox(
-                                    width: compact ? constraints.maxWidth : (constraints.maxWidth - 16) / 3,
-                                    child: selectedCards[i],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(9),
+                                    decoration: BoxDecoration(
+                                      color: _reportOliveDark.withValues(alpha: .09),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Icon(Icons.analytics_rounded, color: _reportOliveDark),
                                   ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'ملخص التقرير',
+                                      style: TextStyle(
+                                        color: _reportInk,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${selectedCards.length} بطاقة',
+                                    style: TextStyle(color: _reportInk.withValues(alpha: .55), fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                              if (isHybridType3) ...[
+                                const SizedBox(height: 12),
+                                SegmentedButton<int>(
+                                  segments: const [
+                                    ButtonSegment(value: 0, label: Text('الشمس'), icon: Icon(Icons.sunny)),
+                                    ButtonSegment(value: 1, label: Text('الديزل'), icon: Icon(Icons.local_gas_station)),
+                                    ButtonSegment(value: 2, label: Text('الإجمالي'), icon: Icon(Icons.analytics_outlined)),
+                                  ],
+                                  selected: {_hybridSummaryTab},
+                                  onSelectionChanged: (values) => setState(() => _hybridSummaryTab = values.first),
+                                ),
                               ],
-                            ),
-                          ],
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (var i = 0; i < selectedCards.length; i++)
+                                    SizedBox(
+                                      width: compact ? constraints.maxWidth : (constraints.maxWidth - 44) / 3,
+                                      child: selectedCards[i],
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
                         );
                       }),
                       const SizedBox(height: 8),
