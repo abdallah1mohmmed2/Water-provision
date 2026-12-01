@@ -64,9 +64,9 @@ class AppDatabase {
 
   Future<void> _upgrade(Database d, int oldV, int newV) async {
     await _createHelpers(d);
-    await _ensureSyncSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
+    await _ensureSyncSchema(d);
     // Backfill configurable solar operating hours for existing installations.
     final solarDefaults = {'solar_operating_sunrise': '05:00', 'solar_operating_sunset': '18:30'};
     final solarNow = AppClock.now().toIso8601String();
