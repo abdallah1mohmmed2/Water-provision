@@ -1250,12 +1250,13 @@ class StationRepository {
     );
   }
   
-  Future<List<Map<String, Object?>>> expenseDetails({DateTime? from, DateTime? to, String? category, String? status}) async {
+  Future<List<Map<String, Object?>>> expenseDetails({DateTime? from, DateTime? to, String? category, String? status, String? expenseSystemType}) async {
     final args=<Object?>[];var w='1=1';
     if(from!=null){w+=' AND e.date>=?';args.add(from.toIso8601String());}
     if(to!=null){w+=' AND e.date<?';args.add(to.add(const Duration(days:1)).toIso8601String());}
     if(category!=null){w+=' AND e.category=?';args.add(category);}
     if(status!=null){w+=' AND e.status=?';args.add(status);}
+    if(expenseSystemType!=null && expenseSystemType!='all'){w+=' AND e.expense_system_type=?';args.add(expenseSystemType);}
     return db.rawQuery('SELECT e.*,pm.name method_name,c.name cashbox_name FROM expenses e LEFT JOIN payment_methods pm ON pm.id=e.payment_method_id LEFT JOIN cashboxes c ON c.id=e.cashbox_id WHERE $w ORDER BY e.date DESC,e.id DESC',args);
   }
   
@@ -2896,6 +2897,7 @@ class StationRepository {
     int? paymentMethodId,
     String? category,
     String? status,
+    String? expenseSystemType,
   }) async {
     final args = <Object?>[];
     final currentSettings = await settings();
@@ -3267,6 +3269,10 @@ class StationRepository {
           if (category != null) {
             w += ' AND category=?';
             a.add(category);
+          }
+          if (expenseSystemType != null && expenseSystemType != 'all') {
+            w += ' AND expense_system_type=?';
+            a.add(expenseSystemType);
           }
           return db.rawQuery(
             'SELECT category,COUNT(*) count,COALESCE(SUM(amount),0) total FROM expenses WHERE $w GROUP BY category ORDER BY total DESC',
