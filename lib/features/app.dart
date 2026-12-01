@@ -14362,6 +14362,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     final minutes = _n(value).clamp(0, 100000000);
     return '${minutes ~/ 60} ساعة و ${minutes % 60} دقيقة';
   }
+  String _duration(Object? value) => _hoursMinutes(value);
   String _money(Object? value) => NumberFormat('#,##0').format(_n(value));
 
   Future<void> _load() async {
