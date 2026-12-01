@@ -564,7 +564,7 @@ class StationRepository {
     };
     final events = await db.rawQuery(
       "SELECT i.id,i.date,i.start_datetime,i.end_datetime,i.system_type,i.minutes,i.cloud_minutes,i.chargeable_minutes,i.total_amount,i.paid_amount,'s' type,i.total_amount debit,0 credit,0 lah,i.total_amount alayh,'سقاية' description,'posted' status,i.notes notes FROM irrigations i WHERE i.beneficiary_id=? AND i.status!='cancelled' "
-      "UNION ALL SELECT p.id,p.date,p.date,p.date,'payment',0,0,0,0,-p.amount,'p',0,p.amount,p.amount,0,'قبض','posted',p.notes FROM payments p WHERE p.beneficiary_id=? AND p.status='posted' "
+      "UNION ALL SELECT p.id,p.date,p.date,p.date,'payment',0,0,0,0,-p.amount,'p',0,p.amount,p.amount,0,'قبض - '||COALESCE((SELECT pm.name FROM payment_methods pm WHERE pm.id=p.payment_method_id),'غير محددة'),'posted',p.notes FROM payments p WHERE p.beneficiary_id=? AND p.status='posted' "
       "UNION ALL SELECT d.id,d.date,d.date,d.date,'diesel_advance',0,0,0,0,0,'a',d.amount,0,0,d.amount,'سلفة ديزل','posted',d.notes FROM diesel_movements d WHERE d.beneficiary_id=? AND d.kind='advance' AND d.irrigation_id IS NULL "
       "UNION ALL SELECT md.id,md.date,md.date,md.date,'manual_debt',0,0,0,0,0,'manual_debt',md.amount,0,0,md.amount,'إضافة مديونية',md.status,md.notes FROM beneficiary_manual_debts md WHERE md.beneficiary_id=? "
       "UNION ALL SELECT -md.id,md.cancelled_at,md.cancelled_at,md.cancelled_at,'manual_debt_reversal',0,0,0,0,0,'manual_debt_reversal',0,md.amount,md.amount,0,'إلغاء مديونية','cancelled',md.cancel_reason FROM beneficiary_manual_debts md WHERE md.beneficiary_id=? AND md.status='cancelled' AND md.cancelled_at IS NOT NULL "
@@ -1609,9 +1609,11 @@ class StationRepository {
         : "a.code=? AND jl.$partyColumn=?";
     final args = partyColumn == null ? [accountCode, legacyAccountCode, id] : [accountCode, id];
     final rows = await db.rawQuery('''
-      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes
+      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name
       FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id
       LEFT JOIN payments p ON p.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
+      LEFT JOIN expenses exp ON exp.id=je.reference_id AND je.reference_type IN ('expense','petty_expense')
+      LEFT JOIN payment_methods pm ON pm.id=COALESCE(p.payment_method_id,exp.payment_method_id)
       WHERE $partyFilter AND je.status='posted' ORDER BY je.date ASC,je.id ASC,jl.id ASC''', args);
     var running=0; final out=<Map<String,Object?>>[];
     for (final row in rows) {
@@ -2301,11 +2303,14 @@ class StationRepository {
       SELECT je.id journal_id,je.date,je.description,je.reference_type,je.reference_id,
              a.code account_code,a.name account_name,a.type account_type,
              jl.debit,jl.credit,jl.memo,jl.beneficiary_id,jl.worker_id,jl.partner_id,
-             COALESCE(b.name,w.name,p.name) party_name
+             COALESCE(b.name,w.name,p.name) party_name,pm.name payment_method_name
       FROM journal_entries je
       JOIN journal_lines jl ON jl.journal_entry_id=je.id
       JOIN accounts a ON a.id=jl.account_id
       ${movementJoin ?? ''}
+      LEFT JOIN payments pay ON pay.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
+      LEFT JOIN expenses exp ON exp.id=je.reference_id AND je.reference_type IN ('expense','petty_expense')
+      LEFT JOIN payment_methods pm ON pm.id=COALESCE(pay.payment_method_id,exp.payment_method_id)
       LEFT JOIN beneficiaries b ON b.id=jl.beneficiary_id
       LEFT JOIN workers w ON w.id=jl.worker_id
       LEFT JOIN partners p ON p.id=jl.partner_id
@@ -3280,7 +3285,7 @@ class StationRepository {
             a.add(paymentMethodId);
           }
           return db.rawQuery(
-            'SELECT p.*,COALESCE(b.name,COALESCE(w.name,pt.name)) party_name,pm.name method_name,c.name cashbox_name FROM payments p LEFT JOIN beneficiaries b ON b.id=p.beneficiary_id LEFT JOIN workers w ON w.id=p.worker_id LEFT JOIN partners pt ON pt.id=p.partner_id JOIN payment_methods pm ON pm.id=p.payment_method_id JOIN cashboxes c ON c.id=p.cashbox_id WHERE $w ORDER BY p.date DESC',
+            'SELECT p.*,COALESCE(b.name,COALESCE(w.name,pt.name)) party_name,pm.name method_name,c.name cashbox_name FROM payments p LEFT JOIN beneficiaries b ON b.id=p.beneficiary_id LEFT JOIN workers w ON w.id=p.worker_id LEFT JOIN partners pt ON pt.id=p.partner_id LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id LEFT JOIN cashboxes c ON c.id=p.cashbox_id WHERE $w ORDER BY p.date DESC',
             a,
           );
         }
