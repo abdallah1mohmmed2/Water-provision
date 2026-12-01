@@ -12,6 +12,10 @@ List<Map<String, Object?>> partnerStatementPdfFinancialMovements(
     'opening_balance',
     'carried_balance',
     'current_balance',
+    'payment_reversal',
+    'irrigation_reversal',
+    'share_adjustment_reversal',
+    'manual_debt_reversal',
   };
   return rows
       .where((row) => !excludedTypes.contains(row['type']))
