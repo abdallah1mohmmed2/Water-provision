@@ -441,6 +441,7 @@ class ReportService {
     int? paymentMethodId,
     String? category,
     String? status,
+    String? expenseSystemType,
     List<Map<String, Object?>>? sourceRows,
     String? hybridSource,
     String? reportTitleOverride,
@@ -470,6 +471,7 @@ class ReportService {
       paymentMethodId: paymentMethodId,
       category: category,
       status: status,
+      expenseSystemType: expenseSystemType,
     ));
     if (key == 'invoices') {
       return await invoicesPdf(rows: rows, from: from, to: to);
@@ -1889,6 +1891,7 @@ class ReportService {
     int? paymentMethodId,
     String? category,
     String? status,
+    String? expenseSystemType,
     List<Map<String, Object?>>? sourceRows,
     String? hybridSource,
     String? reportTitleOverride,
@@ -1928,6 +1931,7 @@ class ReportService {
       paymentMethodId: paymentMethodId,
       category: category,
       status: status,
+      expenseSystemType: expenseSystemType,
       sourceRows: sourceRows,
       hybridSource: hybridSource,
       reportTitleOverride: reportTitleOverride,
