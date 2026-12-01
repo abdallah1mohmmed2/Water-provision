@@ -443,7 +443,7 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound));
+      unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound && AppPrefs.current.welcomeVoice));
       unawaited(_checkOilReminder());
     }
   }
@@ -455,7 +455,7 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
       await AppPrefs.apply(await StationRepository().settings());
     } catch (_) {}
     if (!mounted) return;
-    unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound));
+    unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound && AppPrefs.current.welcomeVoice));
     unawaited(_checkOilReminder());
     _oilReminderTimer ??= Timer.periodic(
       const Duration(minutes: 15),
@@ -464,7 +464,7 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
   }
 
   Future<void> _checkOilReminder() async {
-    if (!AppPrefs.current.sound || _oilReminderCheckInProgress) return;
+    if (!AppPrefs.current.sound || !AppPrefs.current.oilChangeVoice || _oilReminderCheckInProgress) return;
     _oilReminderCheckInProgress = true;
     try {
       final repository = StationRepository();
@@ -475,7 +475,7 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
       final oil = await DieselOilService(repository.db).load(stationId);
       if (oil.state != 'warning' && oil.state != 'due') return;
       if (!await ErpAlertAudioService.oilReminderDue(stationId: stationId)) return;
-      if (await ErpAlertAudioService.oilChangeAlert(enabled: AppPrefs.current.sound)) {
+      if (await ErpAlertAudioService.oilChangeAlert(enabled: AppPrefs.current.sound && AppPrefs.current.oilChangeVoice)) {
         await ErpAlertAudioService.markOilReminder(stationId: stationId);
       }
     } catch (_) {
@@ -5361,7 +5361,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     setState(() => partyDieselBalance = balance);
     if (balance > 0) {
       unawaited(ErpAlertAudioService.announceDieselRemaining(
-        balance, enabled: AppPrefs.current.sound,
+        balance, enabled: AppPrefs.current.sound && AppPrefs.current.dieselAlertVoice,
       ));
     }
   }
@@ -6184,7 +6184,7 @@ int? parseClock(String raw) {
       });
       if (minutes <= 0) {
         msg('وقت النهاية يجب أن يكون بعد وقت البداية');
-        unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
+        unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
       }
     } else {
       setState(() => timeStep = 0);
@@ -6542,7 +6542,7 @@ int? parseClock(String raw) {
                   }
                   if (!end.isAfter(start)) {
                     msg('وقت النهاية يجب أن يكون بعد وقت البداية');
-                    unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
+                    unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
                     return;
                   }
                   setState(() => timeStep = 2);
@@ -6646,7 +6646,7 @@ int? parseClock(String raw) {
     }
     if (runtimeMinutes <= 0 || minutes <= 0) {
       msg('وقت النهاية يجب أن يكون بعد وقت البداية، والخصم لا يجوز أن يلغي المدة');
-      unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
+      unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
       return;
     }
     if (type == 'equivalent_hybrid' && hybridSource == null) {
@@ -6770,11 +6770,11 @@ int? parseClock(String raw) {
       // adjustments affect the charge, not the real irrigation duration.
       unawaited(ErpAlertAudioService.announceDuration(
         runtimeMinutes,
-        enabled: AppPrefs.current.sound,
+        enabled: AppPrefs.current.sound && AppPrefs.current.irrigationDurationVoice,
       ));
       final irrigationReceipt = partyType == 'beneficiary' ? (int.tryParse(paid.text) ?? 0) : 0;
       if (irrigationReceipt > 0) {
-        unawaited(ErpAlertAudioService.announceReceipt(irrigationReceipt, enabled: AppPrefs.current.sound));
+        unawaited(ErpAlertAudioService.announceReceipt(irrigationReceipt, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
       }
       msg('تم حفظ السقاية والقيد المحاسبي بنجاح');
       await _refreshAfterSave();
@@ -6901,9 +6901,9 @@ int? parseClock(String raw) {
       if (errorText.contains('تعارض') || errorText.contains('يتعارض') ||
           errorText.contains('متداخل') || errorText.contains('تداخل') ||
           errorText.toLowerCase().contains('overlap')) {
-        unawaited(ErpAlertAudioService.conflictOwner(enabled: AppPrefs.current.sound));
+        unawaited(ErpAlertAudioService.conflictOwner(enabled: AppPrefs.current.sound && AppPrefs.current.conflictOwnerVoice));
       } else if (errorText.contains('وقت النهاية') || errorText.contains('منتصف الليل')) {
-        unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
+        unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
       }
       msg(errorText);
     } finally {
@@ -9630,9 +9630,9 @@ class _PaymentsState extends State<PaymentsPage> {
         if (!mounted) return;
         if (existing == null) {
           if (target == 'beneficiary') {
-            unawaited(ErpAlertAudioService.announceReceipt(a, enabled: AppPrefs.current.sound));
+            unawaited(ErpAlertAudioService.announceReceipt(a, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
           } else {
-            unawaited(ErpAlertAudioService.announceDisbursement(a, enabled: AppPrefs.current.sound));
+            unawaited(ErpAlertAudioService.announceDisbursement(a, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
           }
         }
         if (existing != null) {
@@ -10715,7 +10715,7 @@ class _ExpensesState extends State<ExpensesPage> {
           notes: note.text,
           expenseSystemType: hybridSystem ? expenseSystemType : 'shared',
         );
-        unawaited(ErpAlertAudioService.announceExpense(int.parse(amount.text), enabled: AppPrefs.current.sound));
+        unawaited(ErpAlertAudioService.announceExpense(int.parse(amount.text), enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
         await load();
       } catch (e) {
         msg(friendlyError(e));
@@ -10968,7 +10968,7 @@ class _WorkersState extends State<WorkersPage> {
                         ? (int.tryParse(salary.text.trim()) ?? 0) > 0
                         : (double.tryParse(rate.text.trim()) ?? 0) > 0;
                 if (!methodOk) {
-                  unawaited(ErpAlertAudioService.workerSalaryRequired(enabled: AppPrefs.current.sound));
+                  unawaited(ErpAlertAudioService.workerSalaryRequired(enabled: AppPrefs.current.sound && AppPrefs.current.workerSalaryVoice));
                   return;
                 }
                 Navigator.pop(c, n.text.trim().isNotEmpty && openingOk);
@@ -11693,7 +11693,7 @@ class _PartnersState extends State<PartnersPage> {
                     ? ownershipValue > 0 && ownershipValue <= 100
                     : ownershipValue > 0;
                 if (!ownershipValid) {
-                  unawaited(ErpAlertAudioService.partnerShareRequired(enabled: AppPrefs.current.sound));
+                  unawaited(ErpAlertAudioService.partnerShareRequired(enabled: AppPrefs.current.sound && AppPrefs.current.partnerShareVoice));
                   return;
                 }
                 Navigator.pop(
@@ -14584,7 +14584,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('وقت النهاية يجب أن يكون بعد وقت البداية')),
       );
-      unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound));
+      unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
       return;
     }
 
@@ -17682,6 +17682,16 @@ class _SettingsState extends State<SettingsPage> {
             children: [
               boolTile('sound_notifications', 'التنبيهات الصوتية'),
               boolTile('irrigation_time_voice', 'إعلان وقت السقاية (من إلى)', defaultValue: true),
+              const Divider(height: 8),
+              boolTile('welcome_voice', 'إعلان الترحيب عند أول تشغيل', defaultValue: true),
+              boolTile('diesel_alert_voice', 'تنبيه الديزل', defaultValue: true),
+              boolTile('irrigation_duration_voice', 'إعلان مدة السقاية', defaultValue: true),
+              boolTile('conflict_owner_voice', 'تنبيه تعارض اسم السقاية', defaultValue: true),
+              boolTile('end_before_start_voice', 'تنبيه وقت النهاية قبل البداية', defaultValue: true),
+              boolTile('money_voice', 'إعلان القبض والصرف والمصروفات', defaultValue: true),
+              boolTile('worker_salary_voice', 'تنبيه استحقاق راتب العامل', defaultValue: true),
+              boolTile('partner_share_voice', 'تنبيه استحقاق حصة الشريك', defaultValue: true),
+              boolTile('oil_change_voice', 'تنبيه تغيير الزيت', defaultValue: true),
               boolTile('popup_notifications', 'النوافذ المنبثقة'),
               FilledButton.tonalIcon(
                 onPressed: () async {
