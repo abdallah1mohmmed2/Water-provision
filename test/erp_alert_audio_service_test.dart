@@ -184,5 +184,26 @@ void main() {
       expect(received, ['conflict_owner']);
       expect(await ErpAlertAudioService.endBeforeStart(enabled: false), isFalse);
     });
+
+    test('each ERP alert can be independently muted without invoking playback', () async {
+      var playerCalls = 0;
+      ErpAlertAudioService.playerForTesting = (clips) async {
+        playerCalls++;
+        return true;
+      };
+
+      expect(await ErpAlertAudioService.announceDieselRemaining(20, enabled: false), isFalse);
+      expect(await ErpAlertAudioService.announceDuration(60, enabled: false), isFalse);
+      expect(await ErpAlertAudioService.conflictOwner(enabled: false), isFalse);
+      expect(await ErpAlertAudioService.endBeforeStart(enabled: false), isFalse);
+      expect(await ErpAlertAudioService.announceReceipt(100, enabled: false), isFalse);
+      expect(await ErpAlertAudioService.announceDisbursement(100, enabled: false), isFalse);
+      expect(await ErpAlertAudioService.announceExpense(100, enabled: false), isFalse);
+      expect(await ErpAlertAudioService.workerSalaryRequired(enabled: false), isFalse);
+      expect(await ErpAlertAudioService.partnerShareRequired(enabled: false), isFalse);
+      expect(await ErpAlertAudioService.oilChangeAlert(enabled: false), isFalse);
+      expect(await ErpAlertAudioService.welcomeOnce(enabled: false), isFalse);
+      expect(playerCalls, 0);
+    });
   });
 }
