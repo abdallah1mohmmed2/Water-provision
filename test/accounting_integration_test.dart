@@ -1395,6 +1395,26 @@ void main() {
     }
   });
 
+  test('مصروف المستفيد يظهر في كشفه مع طريقة الدفع دون الاعتماد على رصيد الطريقة', () async {
+    final repo = StationRepository(db);
+    final beneficiary = await repo.createBeneficiary(name: 'مستفيد مصروف طريقة دفع');
+    final method = (await db.query('SELECT id,name FROM payment_methods WHERE id=1')).single;
+    await svc.addExpense(
+      category: 'maintenance',
+      title: 'مصروف خاص بالمستفيد',
+      amount: 1,
+      date: DateTime.now(),
+      paymentMethodId: 1,
+      cashboxId: 1,
+      beneficiaryId: beneficiary,
+    );
+    final statement = await repo.beneficiaryStatement(beneficiary);
+    final expense = statement.singleWhere((row) => row['type'] == 'expense');
+    expect(expense['alayh'], 1);
+    expect('${expense['description']}', contains('${method['name']}'));
+    expect('${expense['description']}', contains('طريقة الدفع') == false ? contains('${method['name']}') : contains('${method['name']}'));
+  });
+
   test('مديونية المستفيد السابقة: رصيد موحد، لا نقد ولا إيراد، وتُلغى بعكس القيد', () async {
     final repo = StationRepository(db);
     final b = await repo.createBeneficiary(name: 'مستفيد مديونية سابقة');
