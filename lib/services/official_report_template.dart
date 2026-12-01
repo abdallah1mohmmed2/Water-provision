@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/services.dart';
+import '../data/repositories/repositories.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'report_pdf_preview_service.dart';
@@ -95,8 +97,39 @@ class OfficialReportTemplate {
     final arabicBold = await _loadFont(
       'assets/fonts/NotoNaskhArabic-Bold.ttf',
     );
-    final defaultEmblemBytes = emblemImageBytes ??
+    // Central station identity: all PDF reports consume the same settings,
+    // instead of each report hard-coding its own header/logo.
+    Map<String, String> stationSettings = {};
+    try {
+      stationSettings = await StationRepository().settings();
+    } catch (_) {
+      // Preserve the template's authored fallback headers if settings are unavailable.
+    }
+    final stationName = (stationSettings['station_name'] ?? '').trim();
+    final organizationName = (stationSettings['organization_name'] ?? '').trim();
+    final stationAddress = (stationSettings['address'] ?? '').trim();
+    final stationPhone = (stationSettings['phone'] ?? '').trim();
+    final stationCurrency = (stationSettings['currency'] ?? '').trim();
+    final identityLine = [
+      if (stationAddress.isNotEmpty) stationAddress,
+      if (stationPhone.isNotEmpty) 'هاتف: $stationPhone',
+      if (stationCurrency.isNotEmpty) 'العملة: $stationCurrency',
+    ].join(' • ');
+    Uint8List? customLogoBytes;
+    final logoPath = (stationSettings['station_logo_path'] ?? '').trim();
+    if (logoPath.isNotEmpty) {
+      try {
+        final logoFile = File(logoPath);
+        if (await logoFile.exists()) customLogoBytes = await logoFile.readAsBytes();
+      } catch (_) {
+        // Missing/permission-limited custom logos fall back to the default emblem.
+      }
+    }
+    final defaultEmblemBytes = emblemImageBytes ?? customLogoBytes ??
         base64Decode((await rootBundle.loadString('assets/images/report_logo.png.b64')).trim());
+    final header1 = stationName.isNotEmpty ? stationName : rightHeader1;
+    final header2 = organizationName.isNotEmpty ? organizationName : rightHeader2;
+    final header3 = identityLine.isNotEmpty ? identityLine : rightHeader3;
     final document = pw.Document();
 
     document.addPage(
@@ -124,9 +157,9 @@ class OfficialReportTemplate {
         ),
         build: (context) => [
           _buildOfficialHeader(
-            right1: rightHeader1,
-            right2: rightHeader2,
-            right3: rightHeader3,
+            right1: header1,
+            right2: header2,
+            right3: header3,
             date: date,
             refNumber: refNumber,
             attachments: attachments,
