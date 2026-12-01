@@ -257,6 +257,15 @@ class ReportService {
             .compareTo((b['id'] as num?) ?? 0);
       });
     final settings = await repo.settings();
+    final selectedPump = int.tryParse(settings['selected_pump_id'] ?? '');
+    final pumpRows = selectedPump == null ? <Map<String,Object?>>[] :
+        await repo.db.rawQuery('SELECT station_id FROM pumps WHERE id=? AND active=1 LIMIT 1',[selectedPump]);
+    final downtimeStationId = pumpRows.isEmpty ? 1 : ((pumpRows.first['station_id'] as num?)?.toInt() ?? 1);
+    final downtimeWhere = <String>['station_id=?'];
+    final downtimeArgs = <Object?>[downtimeStationId];
+    if (from != null) { downtimeWhere.add('start_datetime>=?'); downtimeArgs.add(from.toIso8601String()); }
+    if (to != null) { downtimeWhere.add('start_datetime<?'); downtimeArgs.add(to.add(const Duration(days:1)).toIso8601String()); }
+    final downtimeRows = await repo.db.rawQuery('SELECT * FROM downtime_records WHERE ${downtimeWhere.join(' AND ')} ORDER BY start_datetime,id',downtimeArgs);
     final now = AppClock.now();
     final money = NumberFormat('#,##0');
     num totalReceived = 0;
@@ -1302,6 +1311,20 @@ class ReportService {
           if (dieselInvoices) DieselQuantity.format((data[i]['diesel_consumption_liters'] as num?) ?? 0),
           display(data[i]['notes']),
         ],
+      for (var i = 0; i < downtimeRows.length; i++)
+        [
+          '${data.length + i + 1}',
+          'طافية',
+          if (settings['system_type'] == 'equivalent_hybrid') '',
+          time(downtimeRows[i]['start_datetime']),
+          time(downtimeRows[i]['end_datetime']),
+          '—',
+          if (showInvoiceCloud) '—',
+          '—',
+          '—',
+          if (dieselInvoices) '—',
+          display(downtimeRows[i]['notes']),
+        ],
     ];
 
     return OfficialReportTemplate.preview(
@@ -1310,7 +1333,7 @@ class ReportService {
       rightHeader3: settings['station_name'] ?? 'محطة ساقية',
       date: dateFormat.format(now),
       refNumber: 'INV-${DateFormat('yyyyMMdd-HHmmss').format(now)}',
-      attachments: 'عدد الفواتير: ${data.length}',
+      attachments: 'عدد الفواتير: ${data.length} • فترات طافية: ${downtimeRows.length}',
       reportTitle: hybridSourceFilter == 'solar' ? 'تقرير فواتير السقايات الشمسية' : hybridSourceFilter == 'diesel' ? 'تقرير فواتير سقايات الديزل' : 'تقرير الفواتير',
       summaryBoxes: [
         StatBoxData(
