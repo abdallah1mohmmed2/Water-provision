@@ -17615,6 +17615,7 @@ class _SettingsState extends State<SettingsPage> {
             title: 'بيانات المحطة',
             children: [
               setTile('station_name', 'اسم المحطة'),
+              setTile('organization_name', 'اسم المؤسسة / الإدارة'),
               _pumpSettingTile(),
               setTile('address', 'العنوان'),
               setTile('phone', 'الهاتف'),
