@@ -3310,7 +3310,8 @@ class StationRepository {
       case 'beneficiary_detailed':
         {
           if (beneficiaryId != null) {
-            return beneficiaryStatement(beneficiaryId, from: from, to: to);
+            final rows = await beneficiaryStatement(beneficiaryId, from: from, to: to);
+            return rows.where((row) => !('${row['type'] ?? ''}'.contains('reversal'))).toList();
           }
           final allBeneficiaries = await db.rawQuery(
             "SELECT id,name FROM beneficiaries WHERE status='active' ORDER BY name",
