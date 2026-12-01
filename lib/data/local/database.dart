@@ -39,10 +39,33 @@ class AppDatabase {
       onUpgrade: (d, oldV, newV) async => _upgrade(d, oldV, newV),
       onOpen: (d) async {
         await d.execute('PRAGMA foreign_keys=ON');
+        // SQLite backups may come from an installation whose user_version is
+        // already current while a newer station-scoped table is absent.
+        // Repair this idempotently on every open before any repository writes.
+        await _ensureStationSettingsSchema(d);
         await GlobalIdentity.ensure(d);
       },
     );
     return _db!;
+  }
+
+  Future<void> _ensureStationSettingsSchema(Database d) async {
+    final existing = await d.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='station_settings'",
+    );
+    if (existing.isNotEmpty) return;
+
+    await d.execute(
+      'CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))',
+    );
+    await d.execute(
+      'CREATE INDEX IF NOT EXISTS idx_station_settings_station ON station_settings(station_id)',
+    );
+    // Keep legacy global settings intact and migrate them to the historical
+    // default station exactly as the original v23 migration did.
+    await d.execute(
+      'INSERT OR IGNORE INTO station_settings(station_id,key,value,updated_at) SELECT 1,key,value,updated_at FROM settings WHERE EXISTS (SELECT 1 FROM stations WHERE id=1)',
+    );
   }
 
   Future<void> _create(Database d) async {
