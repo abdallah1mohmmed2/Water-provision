@@ -1737,6 +1737,9 @@ class AccountingService {
       await _assertCashboxCanSpend(tx, cashboxId, amount);
     }
     final id = await tx.insert('payments', {
+      // Always stamp the owning station. The global financial report and all
+      // station-scoped payment queries rely on this value.
+      'station_id': station,
       'beneficiary_id': beneficiaryId,
       'partner_id': partnerId,
       'worker_id': workerId,
