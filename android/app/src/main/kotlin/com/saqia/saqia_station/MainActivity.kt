@@ -483,7 +483,7 @@ class MainActivity : FlutterFragmentActivity() {
 
             // ERP events remain FIFO, but are held until every queued irrigation-time
             // announcement has completed. They must not stop or restart irrigation audio.
-            val eventSpeed = if (clips.firstOrNull() in setOf("receipt_prefix", "expense_prefix", "total_duration_prefix")) 1.10f else 1.0f
+            val eventSpeed = if (clips.firstOrNull() in setOf("receipt_prefix", "expense_prefix", "total_duration_prefix")) 1.35f else 1.0f
             erpAlertAudioQueue.addAll(clips.map { ErpAlertAudioItem(it, eventSpeed) })
             erpAlertAudioQueue.add(ErpAlertAudioItem("__event_pause__"))
             erpAlertAudioCompletionQueue.add(result)
