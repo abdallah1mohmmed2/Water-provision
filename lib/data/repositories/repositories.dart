@@ -3608,7 +3608,7 @@ class StationRepository {
           final selectedWorkers = <Map<String, Object?>>[];
           if (workerId != null && workerId > 0) {
             selectedWorkers.addAll(await db.rawQuery(
-              "SELECT w.id,w.name,w.opening_balance,${BalanceSql.workerPersonal('w')} balance FROM workers w WHERE w.id=? LIMIT 1",
+              "SELECT w.id,w.name,w.opening_balance,w.pay_type,${BalanceSql.workerPersonal('w')} balance FROM workers w WHERE w.id=? LIMIT 1",
               [workerId],
             ));
           } else {
@@ -3768,7 +3768,7 @@ class StationRepository {
               'date': finalDate,
               'worker_id': id,
               'worker_name': name,
-              'description': 'إجمالي دخل العامل (بالساعة أو بالنسبة)',
+              'description': 'إجمالي دخل العامل ${worker['pay_type'] == 'hourly' ? 'بالساعة' : worker['pay_type'] == 'percentage' ? 'بالنسبة' : 'بالراتب الثابت'}',
               'type': 'worker_income_total',
               'lah': income > 0 ? income : 0,
               'alayh': income < 0 ? -income : 0,
