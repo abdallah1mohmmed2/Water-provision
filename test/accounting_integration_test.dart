@@ -1412,7 +1412,7 @@ void main() {
     final expense = statement.singleWhere((row) => row['type'] == 'expense');
     expect(expense['alayh'], 1);
     expect('${expense['description']}', contains('${method['name']}'));
-    expect('${expense['description']}', contains('طريقة الدفع') == false ? contains('${method['name']}') : contains('${method['name']}'));
+    expect('${expense['description']}', contains('طريقة الدفع: ${method['name']}'));
   });
 
   test('مديونية المستفيد السابقة: رصيد موحد، لا نقد ولا إيراد، وتُلغى بعكس القيد', () async {
