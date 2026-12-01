@@ -14358,9 +14358,6 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     return (minutes - _n(row['cloud_minutes'])).clamp(0, 100000000).toInt();
   }
 
-  String _duration(Object? value) =>
-      _n(value).clamp(0, 100000000).toString();
-
   String _hoursMinutes(Object? value) {
     final minutes = _n(value).clamp(0, 100000000);
     return '${minutes ~/ 60} ساعة و ${minutes % 60} دقيقة';
