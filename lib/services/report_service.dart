@@ -600,7 +600,8 @@ class ReportService {
                   // never a cumulative balance. The running balance stays in its
                   // separate "balance" column.
                   if ((header == 'lah' || header == 'alayh') &&
-                      (key == 'worker_transactions' || key == 'partner_accounts') &&
+                      (key == 'worker_transactions' || key == 'partner_accounts' ||
+                       key == 'beneficiary_statement' || key == 'beneficiary_detailed') &&
                       row['signed_amount'] is num) {
                     final signed = row['signed_amount'] as num;
                     final movement = header == 'lah'
