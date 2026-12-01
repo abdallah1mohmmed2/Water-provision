@@ -2576,14 +2576,21 @@ void _applyPartyDieselReceipt({
     }
     final planned = <Map<String,Object?>>[];
     if (directTotal > profit) {
-      var excess = directTotal - profit;
+      final excess = directTotal - profit;
+      final reductions = ProfitDistributionCalculations.proportionalReductions(
+        target:excess,
+        rows:[
+          for (final row in directRows)
+            {
+              'id':(row['id'] as num).toInt(),
+              'amount':((row['amount'] as num).round() -
+                  (row['adjusted'] as num).round()).clamp(0,(row['amount'] as num).round()),
+            },
+        ],
+      );
       for (final row in directRows) {
-        if (excess <= 0) break;
-        final amount = (row['amount'] as num).round();
-        final adjusted = (row['adjusted'] as num).round();
-        final available = (amount-adjusted).clamp(0,amount).toInt();
-        if (available <= 0) continue;
-        final correction = min(excess,available);
+        final correction = reductions[(row['id'] as num).toInt()] ?? 0;
+        if (correction <= 0) continue;
         planned.add({
           'type':'share_adjustment',
           'reference_type':'partner_profit_adjustment',
@@ -2591,7 +2598,6 @@ void _applyPartyDieselReceipt({
           'original_id':(row['id'] as num).toInt(),
           'amount':correction,
         });
-        excess -= correction;
       }
       directTotal = profit;
     }
