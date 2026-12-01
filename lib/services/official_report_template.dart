@@ -130,6 +130,26 @@ class OfficialReportTemplate {
     final header1 = stationName.isNotEmpty ? stationName : rightHeader1;
     final header2 = organizationName.isNotEmpty ? organizationName : rightHeader2;
     final header3 = identityLine.isNotEmpty ? identityLine : rightHeader3;
+    // Replace the legacy hard-coded currency label in PDF content with the
+    // station's configured currency. Apply this to all report families centrally.
+    final currencyLabel = stationCurrency.isNotEmpty ? stationCurrency : 'ريال';
+    String localizeCurrency(String value) =>
+        stationCurrency.isEmpty ? value : value.replaceAll('ريال', currencyLabel);
+    final localizedBoxes = summaryBoxes.map((box) => StatBoxData(
+      number: box.number,
+      title: localizeCurrency(box.title),
+      value: localizeCurrency(box.value),
+      isBlueTint: box.isBlueTint,
+      isLarge: box.isLarge,
+    )).toList();
+    final localizedColumns = columns.map(localizeCurrency).toList();
+    final localizedRows = rows.map((row) => row.map(localizeCurrency).toList()).toList();
+    final localizedFooter = footerTotalRow?.map(localizeCurrency).toList();
+    final localizedSections = additionalSections.map((section) => OfficialReportTableSection(
+      title: localizeCurrency(section.title),
+      columns: section.columns.map(localizeCurrency).toList(),
+      rows: section.rows.map((row) => row.map(localizeCurrency).toList()).toList(),
+    )).toList();
     final document = pw.Document();
 
     document.addPage(
@@ -169,7 +189,7 @@ class OfficialReportTemplate {
           pw.SizedBox(height: 14),
           pw.Center(
             child: pw.Text(
-              reportTitle,
+              localizeCurrency(reportTitle),
               textAlign: pw.TextAlign.center,
               style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                 font: arabicBold,
@@ -179,19 +199,19 @@ class OfficialReportTemplate {
             ),
           ),
           pw.SizedBox(height: 14),
-          if (summaryBoxes.isNotEmpty) ...[
-            _buildStatsGrid(summaryBoxes, arabicFont, arabicBold),
+          if (localizedBoxes.isNotEmpty) ...[
+            _buildStatsGrid(localizedBoxes, arabicFont, arabicBold),
             pw.SizedBox(height: 18),
           ],          if (!cardsOnly) _buildOfficialTable(
-              columns: columns,
-              rows: normalizedRows,
-              footerRow: normalizedFooter,
+              columns: localizedColumns,
+              rows: localizedRows.map((row) => _fitRow(row, localizedColumns.length)).toList(),
+              footerRow: localizedFooter,
               font: arabicFont,
               boldFont: arabicBold,
               cellFontSize: cellFontSize,
               cellVerticalPadding: cellVerticalPadding,
             ),
-if (!cardsOnly) ...additionalSections.expand((section) => [
+if (!cardsOnly) ...localizedSections.expand((section) => [
             pw.SizedBox(height: 12),
             pw.Text(section.title, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicBold, fontSize: 14)),
             pw.SizedBox(height: 6),
