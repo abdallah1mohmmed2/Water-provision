@@ -2310,9 +2310,9 @@ class StationRepository {
       JOIN journal_lines jl ON jl.journal_entry_id=je.id
       JOIN accounts a ON a.id=jl.account_id
       ${movementJoin ?? ''}
-      LEFT JOIN payments pay ON pay.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
-      LEFT JOIN expenses exp ON exp.id=je.reference_id AND je.reference_type IN ('expense','petty_expense')
-      LEFT JOIN payment_methods pm ON pm.id=COALESCE(pay.payment_method_id,exp.payment_method_id)
+      LEFT JOIN payments payment_detail ON payment_detail.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
+      LEFT JOIN expenses expense_detail ON expense_detail.id=je.reference_id AND je.reference_type IN ('expense','petty_expense')
+      LEFT JOIN payment_methods pm ON pm.id=COALESCE(payment_detail.payment_method_id,expense_detail.payment_method_id)
       LEFT JOIN beneficiaries b ON b.id=jl.beneficiary_id
       LEFT JOIN workers w ON w.id=jl.worker_id
       LEFT JOIN partners p ON p.id=jl.partner_id
