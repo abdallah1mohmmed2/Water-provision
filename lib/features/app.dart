@@ -16000,6 +16000,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
           balanceText,
         ]);
       }
+      final pdfFinancialRows = partnerStatementPdfFinancialMovements(rows);
       String amountText(Object? value) => NumberFormat('#,##0').format((value as num?)?.round() ?? 0);
       final now = AppClock.now();
       final periodLabel = 'الفترة: ${from == null ? 'البداية' : DateFormat('yyyy/MM/dd').format(from!)} إلى ${to == null ? 'حتى اليوم' : DateFormat('yyyy/MM/dd').format(to!)}';
@@ -16026,8 +16027,8 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
         footerTotalRow: [
           'إجمالي الحركات / الرصيد النهائي',
           '',
-          amountText(rows.where((row) => row['type'] != 'partner_profit_total' && row['type'] != 'partner_irrigation_info').fold<int>(0, (sum, row) => sum + _n(row['lah']))),
-          amountText(rows.where((row) => row['type'] != 'partner_profit_total' && row['type'] != 'partner_irrigation_info').fold<int>(0, (sum, row) => sum + _n(row['alayh']))),
+          amountText(pdfFinancialRows.fold<int>(0, (sum, row) => sum + _n(row['lah']))),
+          amountText(pdfFinancialRows.fold<int>(0, (sum, row) => sum + _n(row['alayh']))),
           closingRow == null
               ? '—'
               : PartyStatementBalanceDisplay.format(
@@ -16053,7 +16054,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
       final args=<Object?>[station,selectedId];var f='';if(start!=null){f+=' AND date(i.date)>=date(?)';args.add(start.toIso8601String());}if(end!=null){f+=' AND date(i.date)<date(?)';args.add(end.toIso8601String());}
       final ir=await widget.r.db.rawQuery('''SELECT CASE WHEN i.system_type='equivalent_hybrid' THEN COALESCE(i.hybrid_source,'') ELSE i.system_type END source_type,COUNT(*) operations,COALESCE(SUM(i.chargeable_minutes),SUM(i.minutes)) minutes,COALESCE(SUM(i.total_amount),0) amount FROM irrigations i WHERE i.station_id=? AND i.partner_id=? AND i.party_type='partner' AND COALESCE(i.status,'')!='cancelled' $f GROUP BY CASE WHEN i.system_type='equivalent_hybrid' THEN COALESCE(i.hybrid_source,'') ELSE i.system_type END''',args);
       int agg(String source,String field)=>ir.where((x)=>'${x['source_type']}'==source).fold<int>(0,(s,x)=>s+_n(x[field]));
-      final fin=hybridPartnerPdfMovementRows(rows);
+      final fin=partnerStatementPdfFinancialMovements(rows).reversed.toList();
       final lh=fin.fold<int>(0,(s,x)=>s+_n(x['lah']));final ah=fin.fold<int>(0,(s,x)=>s+_n(x['alayh']));
       final table=<List<String>>[];for(final x in fin){table.add([_date(x['date']),'${x['description']??_type(x['type'])}',_n(x['lah'])==0?'—':money(_n(x['lah'])),_n(x['alayh'])==0?'—':money(_n(x['alayh'])),PartyStatementBalanceDisplay.format(x,money:(v)=>NumberFormat('#,##0').format(v))]);}
       final close=rows.where((x)=>x['type']=='partner_profit_total').firstOrNull;final now=AppClock.now();String fmt(int v)=>NumberFormat('#,##0').format(v);
