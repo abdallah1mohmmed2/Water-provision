@@ -15975,9 +15975,9 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
           ? '${p['ownership_percentage'] ?? 0}%'
           : '${p['shares_count'] ?? 0} حصة';
 
-      final profitTotalRow = rows.where((x) => x['type'] == 'partner_profit_total').firstOrNull;
-      final orderedRows = rows.where((x) => x['type'] != 'partner_profit_total').toList().reversed.toList();
-      if (profitTotalRow != null) orderedRows.add(profitTotalRow);
+      final profitTotalRow = partnerStatementPdfProfitSummary(rows);
+      // Keep the profit summary out of the transaction list; it is rendered
+      // in its own section after the real financial movements.
       // The PDF footer must also ignore informational rows with no balance.
       final closingRow = profitTotalRow ??
           orderedRows.where(PartyStatementBalanceDisplay.hasBalance).lastOrNull;
@@ -16036,6 +16036,23 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
                   money: (value) => NumberFormat('#,##0').format(value),
                 ),
         ],
+        additionalSections: profitTotalRow == null
+            ? const []
+            : [
+                OfficialReportTableSection(
+                  title: 'ملخص أرباح الشريك (مستقل عن إجمالي الحركات)',
+                  columns: const ['البيان', 'له', 'عليه', 'الرصيد الختامي'],
+                  rows: [[
+                    'إجمالي أرباح الشريك',
+                    amountText(profitTotalRow['lah']),
+                    amountText(profitTotalRow['alayh']),
+                    PartyStatementBalanceDisplay.format(
+                      profitTotalRow,
+                      money: (value) => NumberFormat('#,##0').format(value),
+                    ),
+                  ]],
+                ),
+              ],
         minTableRows: 8,
       );
     } catch (e) {
@@ -16057,7 +16074,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
       final fin=partnerStatementPdfFinancialMovements(rows).reversed.toList();
       final lh=fin.fold<int>(0,(s,x)=>s+_n(x['lah']));final ah=fin.fold<int>(0,(s,x)=>s+_n(x['alayh']));
       final table=<List<String>>[];for(final x in fin){table.add([_date(x['date']),'${x['description']??_type(x['type'])}',_n(x['lah'])==0?'—':money(_n(x['lah'])),_n(x['alayh'])==0?'—':money(_n(x['alayh'])),PartyStatementBalanceDisplay.format(x,money:(v)=>NumberFormat('#,##0').format(v))]);}
-      final close=rows.where((x)=>x['type']=='partner_profit_total').firstOrNull;final now=AppClock.now();String fmt(int v)=>NumberFormat('#,##0').format(v);
+      final close=partnerStatementPdfProfitSummary(rows);final now=AppClock.now();String fmt(int v)=>NumberFormat('#,##0').format(v);
       await OfficialReportTemplate.preview(rightHeader1:cfg['station_name']??'منظومة السقيا',rightHeader2:cfg['organization_name']??'الإدارة المالية',rightHeader3:'النوع الثالث — شمسي وديزل',date:DateFormat('yyyy/MM/dd').format(now),refNumber:'HP-${DateFormat('yyMMdd-HHmm').format(now)}',attachments:'الفترة: ${from==null?'من البداية':DateFormat('yyyy/MM/dd').format(from!)} إلى ${to==null?'حتى اليوم':DateFormat('yyyy/MM/dd').format(to!)}',reportTitle:'كشف حساب الشريك — ${p['name']??''}',summaryBoxes:[
         StatBoxData(number:'1',title:'سقايات شمسي',value:'${agg('solar','operations')} • ${(agg('solar','minutes')/60).toStringAsFixed(2)} ساعة',isBlueTint:true),
         StatBoxData(number:'2',title:'قيمة شمسي',value:'${fmt(agg('solar','amount'))} ريال'),
@@ -16066,7 +16083,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
         StatBoxData(number:'5',title:'له بالحركات',value:'${fmt(lh)} ريال'),StatBoxData(number:'6',title:'عليه بالحركات',value:'${fmt(ah)} ريال',isBlueTint:true),
         StatBoxData(number:'7',title:'رصيد نهاية الفترة',value:PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round())),isLarge:true),
         StatBoxData(number:'8',title:'الرصيد الحالي',value:PartyStatementBalanceDisplay.format({'balance':_n(summary['balance'])},money:(v)=>fmt(v.round()))),
-      ],columns:const ['التاريخ','البيان','له','عليه','الرصيد'],rows:table,footerTotalRow:['الإجمالي','','${fmt(lh)}','${fmt(ah)}',PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round()))],pageFormat:PdfPageFormat.a4.landscape,minTableRows:6);
+      ],columns:const ['التاريخ','البيان','له','عليه','الرصيد'],rows:table,footerTotalRow:['إجمالي الحركات','','${fmt(lh)}','${fmt(ah)}',PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round()))],additionalSections:close==null?const []:[OfficialReportTableSection(title:'ملخص أرباح الشريك (مستقل عن إجمالي الحركات)',columns:const ['البيان','له','عليه','الرصيد الختامي'],rows:[['إجمالي أرباح الشريك',fmt(_n(close['lah'])),fmt(_n(close['alayh'])),PartyStatementBalanceDisplay.format(close,money:(v)=>fmt(v.round()))]])],pageFormat:PdfPageFormat.a4.landscape,minTableRows:6);
     }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}
   }
   Map<String,Object?>? get partner=>selectedId==null?null:partners.cast<Map<String,Object?>>().firstWhere((x)=>x['id']==selectedId,orElse:()=>{});
