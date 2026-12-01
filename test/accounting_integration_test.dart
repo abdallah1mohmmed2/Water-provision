@@ -224,6 +224,26 @@ void main() {
       'amount': 300, 'date': reportDay.toIso8601String(), 'status': 'posted',
       'expense_system_type': 'shared',
     });
+    // Verify the actual expense-save path writes station_id and that cancelled
+    // station expenses are excluded from the global report total.
+    final cashboxBalanceBeforeExpenses = await cashboxBalance(1);
+    final savedExpenseId = await svc.addExpense(
+      category: 'maintenance', title: 'مصروف محطة محفوظ فعليًا',
+      amount: 450, date: reportDay, paymentMethodId: 1, cashboxId: 1,
+    );
+    final cancelledExpenseId = await svc.addExpense(
+      category: 'maintenance', title: 'مصروف محطة ملغى للاختبار',
+      amount: 125, date: reportDay, paymentMethodId: 1, cashboxId: 1,
+    );
+    await svc.cancelExpense(cancelledExpenseId, 1, 'إلغاء مصروف ضمن اختبار التقرير');
+    final savedExpense = (await db.query(
+      'SELECT station_id,status FROM expenses WHERE id=?', args: [savedExpenseId],
+    )).single;
+    expect(savedExpense['station_id'], stationId);
+    expect(savedExpense['status'], 'posted');
+    expect((await db.query(
+      'SELECT status FROM expenses WHERE id=?', args: [cancelledExpenseId],
+    )).single['status'], 'cancelled');
     // Legacy receipt fixture: old saves did not stamp station_id.
     final paymentId = await db.insert('payments', {
       'beneficiary_id': beneficiaryId, 'amount': 2500,
@@ -262,8 +282,8 @@ void main() {
       expect(report.previousDebtCollected, 3200); // capped by debt before period
       expect(report.revenue, 6000);
       expect(report.collections, 3200);
-      expect(report.expenses, 300);
-      expect(report.net, 2900);
+      expect(report.expenses, 750);
+      expect(report.net, 2450);
       expect(report.receivable, greaterThanOrEqualTo(8800));
       expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
       expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
@@ -271,6 +291,32 @@ void main() {
       expect((await db.query('SELECT COUNT(*) n FROM expenses')).single['n'], expenseCountBefore);
       expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
     } finally {
+      await db.transaction((tx) async {
+        final expenseEntries = await tx.query(
+          'journal_entries',
+          columns: ['id'],
+          where: "reference_type='expense' AND reference_id IN (?,?)",
+          whereArgs: [savedExpenseId, cancelledExpenseId],
+        );
+        final allExpenseEntries = <Map<String, Object?>>[...expenseEntries];
+        allExpenseEntries.addAll(await tx.query(
+          'journal_entries',
+          where: "reference_type='reversal' AND reference_id IN (SELECT id FROM journal_entries WHERE reference_type='expense' AND reference_id IN (?,?))",
+          whereArgs: [savedExpenseId, cancelledExpenseId],
+        ));
+        for (final entry in allExpenseEntries) {
+          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
+          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
+        }
+        await tx.delete('expenses', where: 'id=?', whereArgs: [savedExpenseId]);
+        await tx.delete('expenses', where: 'id=?', whereArgs: [cancelledExpenseId]);
+        await tx.update(
+          'cashboxes',
+          {'current_balance': cashboxBalanceBeforeExpenses},
+          where: 'id=?',
+          whereArgs: [1],
+        );
+      });
       await db.delete('payments', 'id=?', [paymentId]);
       await db.transaction((tx) async {
         final entries = await tx.query(
