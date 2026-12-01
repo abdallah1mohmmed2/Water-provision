@@ -116,17 +116,20 @@ void main() {
     }
   }
 
-  testWidgets('party card exposes cash movement history action', (tester) async {
-    var opened = 0;
-    await tester.pumpWidget(MaterialApp(home: Scaffold(body: PartyQuickActions(
-      repository: StationRepository(), partyType: 'beneficiary', partyId: 12, name: 'مستفيد',
-      onNewIrrigation: () {}, onPayments: () { opened++; },
-    ))));
-    expect(find.text('قبض وصرف'), findsOneWidget);
-    await tester.tap(find.text('قبض وصرف'));
-    expect(opened, 1);
-    expect(tester.takeException(), isNull);
-  });
+  for (final partyType in ['beneficiary', 'partner', 'worker']) {
+    testWidgets('$partyType card hides the top cash movement button only', (tester) async {
+      var opened = 0;
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: PartyQuickActions(
+        repository: StationRepository(), partyType: partyType, partyId: 12, name: 'الشخص',
+        onNewIrrigation: () {}, onPayments: () { opened++; },
+      ))));
+      expect(find.text('قبض وصرف'), findsNothing);
+      expect(find.text('سقاية جديدة'), findsOneWidget);
+      expect(find.text('PDF'), findsOneWidget);
+      expect(opened, 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('party action buttons wrap at 320 pixels and new irrigation invokes once', (tester) async {
     tester.view.physicalSize = const Size(320, 700);
