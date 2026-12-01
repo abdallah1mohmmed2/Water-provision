@@ -17,3 +17,17 @@ List<Map<String, Object?>> partnerStatementPdfFinancialMovements(
       .where((row) => !excludedTypes.contains(row['type']))
       .toList();
 }
+
+/// Returns the partner profit summary as a separate statement item.
+///
+/// Its profit amount and the closing balance have different meanings:
+/// profit is the net of recorded profit accruals/adjustments, while balance
+/// also reflects payments and other partner account movements.
+Map<String, Object?>? partnerStatementPdfProfitSummary(
+  Iterable<Map<String, Object?>> rows,
+) {
+  for (final row in rows) {
+    if (row['type'] == 'partner_profit_total') return row;
+  }
+  return null;
+}
