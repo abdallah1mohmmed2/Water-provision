@@ -14643,7 +14643,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         rightHeader3: 'نظام إدارة السقاية',
         date: DateFormat('yyyy/MM/dd').format(now),
         refNumber: 'SP-${DateFormat('yyMMdd-HHmm').format(now)}',
-        attachments: 'الفترة: ${DateFormat('yyyy/MM/dd').format(from)} إلى ${DateFormat('yyyy/MM/dd').format(to)}',
+        attachments: periodLabel,
         reportTitle: 'تقرير مالي وإحصائي للشركاء',
         summaryBoxes: [
           StatBoxData(number: '1', title: 'إجمالي الإيرادات للفترة', value: amountText(summary['revenue'])),
