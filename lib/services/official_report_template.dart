@@ -84,9 +84,6 @@ class OfficialReportTemplate {
     while (normalizedRows.length < minTableRows) {
       normalizedRows.add(List<String>.filled(columns.length, ''));
     }
-    final normalizedFooter = footerTotalRow == null
-        ? null
-        : _fitRow(footerTotalRow, columns.length);
     final density = preferredRowsPerPage.clamp(1, 40).toInt();
     final cellFontSize = density >= 26 ? 7.5 : density >= 16 ? 8.2 : 9.0;
     final cellVerticalPadding = density >= 26 ? 2.5 : density >= 16 ? 3.5 : 5.0;
