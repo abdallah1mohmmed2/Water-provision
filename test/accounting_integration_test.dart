@@ -226,7 +226,7 @@ void main() {
     });
     // Older station expense rows can have no station_id; safely scope them
     // through their cashbox's station ownership.
-    final legacyExpenseId = await db.insert('expenses', {
+    await db.insert('expenses', {
       'category': 'maintenance', 'title': 'مصروف قديم بلا station_id',
       'amount': 200, 'date': reportDay.toIso8601String(), 'status': 'posted',
       'cashbox_id': 1, 'payment_method_id': 1, 'expense_system_type': 'shared',
