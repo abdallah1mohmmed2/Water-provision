@@ -143,7 +143,6 @@ class OfficialReportTemplate {
       isLarge: box.isLarge,
     )).toList();
     final localizedColumns = columns.map(localizeCurrency).toList();
-    final localizedRows = rows.map((row) => row.map(localizeCurrency).toList()).toList();
     final localizedFooter = footerTotalRow?.map(localizeCurrency).toList();
     final localizedSections = additionalSections.map((section) => OfficialReportTableSection(
       title: localizeCurrency(section.title),
@@ -182,7 +181,7 @@ class OfficialReportTemplate {
             right3: header3,
             date: date,
             refNumber: refNumber,
-            attachments: attachments,
+            attachments: localizeCurrency(attachments),
             emblemBytes: defaultEmblemBytes,
             boldFont: arabicBold,
           ),
@@ -219,7 +218,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
           ]),
           if (!cardsOnly) pw.SizedBox(height: 35),
           if (!cardsOnly)
-            _buildOfficialSignatures(arabicBold, thirdLabel: thirdSignatureLabel),
+            _buildOfficialSignatures(arabicBold, thirdLabel: localizeCurrency(thirdSignatureLabel)),
         ],
       ),
     );
