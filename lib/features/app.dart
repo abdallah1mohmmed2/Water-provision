@@ -14275,7 +14275,7 @@ class _ExpensesDetailedReportState extends State<ExpensesDetailedReportPage>{
   } else {
     to=d;
   }});await _load();}}
-  Future<void> _print()async{try{await ReportService(widget.r).printPdf('expenses',from:from,to:to,category:category,status:status,expenseSystemType:expenseSystemType);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}}
+  Future<void> _print()async{try{final reportTitle=expenseSystemType=='diesel'?'تقرير مصروفات تشغيل الديزل':expenseSystemType=='solar'?'تقرير مصروفات المنظومة الشمسية':'تقرير مصروفات التشغيل مجتمعة';await ReportService(widget.r).printPdf('expenses',from:from,to:to,category:category,status:status,expenseSystemType:expenseSystemType,reportTitleOverride:reportTitle,fileNameOverride:reportTitle);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}}
   int _n(Object? v)=>(v as num?)?.round()??0;
   String _date(Object? v){final d=DateTime.tryParse('$v');return d==null?'—':'${d.day}/${d.month}/${d.year}';}
   String _time(Object? v){final d=DateTime.tryParse('$v');return d==null?'':'${d.hour.toString().padLeft(2,'0')}:${d.minute.toString().padLeft(2,'0')}';}
