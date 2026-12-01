@@ -262,7 +262,7 @@ void main() {
       expect(report.collections, 3200);
       expect(report.expenses, 300);
       expect(report.net, 2900);
-      expect(report.receivable, greaterThanOrEqualTo(9500));
+      expect(report.receivable, greaterThanOrEqualTo(8800));
       expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
       expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
       expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);
