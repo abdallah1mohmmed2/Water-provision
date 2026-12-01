@@ -3095,4 +3095,49 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     expect(database.select('SELECT source_affiliation FROM workers WHERE station_id=1').single['source_affiliation'], 'diesel');
   });
 
+  test('standalone downtime sync is station-scoped and has no accounting links', () async {
+    const globalId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    final now = DateTime.now().toUtc().toIso8601String();
+    final result = await postEvents(stationOneToken, [{
+      'event_id':'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      'entity_type':'downtime_records',
+      'entity_key':'downtime_records:$globalId',
+      'operation':'create',
+      'base_version':0,
+      'payload':{
+        '_global_id':globalId,
+        'start_datetime':'2099-11-01T08:00:00.000',
+        'end_datetime':'2099-11-01T09:15:00.000',
+        'notes':'SERVER-DOWNTIME-TEST',
+        'created_at':now,
+      },
+    }]);
+    expect((result['results'] as List).single['status'], 'accepted');
+    final row = database.select("SELECT * FROM downtime_records WHERE notes='SERVER-DOWNTIME-TEST'").single;
+    expect(row['station_id'], 1);
+    expect(row['start_datetime'], '2099-11-01T08:00:00.000');
+    expect(row['end_datetime'], '2099-11-01T09:15:00.000');
+    expect(database.select("SELECT * FROM sync_entity_links WHERE station_id=1 AND entity_type='downtime_records' AND global_id=?", [globalId]), hasLength(1));
+    expect(database.select("SELECT * FROM downtime_records WHERE station_id=2 AND notes='SERVER-DOWNTIME-TEST'"), isEmpty);
+    expect(database.select("SELECT * FROM payments WHERE station_id=1").length, 0);
+  });
+
+  test('standalone downtime sync rejects invalid interval', () async {
+    const globalId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    final result = await postEvents(stationOneToken, [{
+      'event_id':'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      'entity_type':'downtime_records',
+      'entity_key':'downtime_records:$globalId',
+      'operation':'create',
+      'base_version':0,
+      'payload':{
+        '_global_id':globalId,
+        'start_datetime':'2099-11-01T09:00:00.000',
+        'end_datetime':'2099-11-01T08:00:00.000',
+      },
+    }]);
+    expect((result['results'] as List).single['status'], 'rejected');
+    expect(database.select("SELECT * FROM downtime_records WHERE station_id=1 AND start_datetime='2099-11-01T09:00:00.000'"), isEmpty);
+  });
+
 }
