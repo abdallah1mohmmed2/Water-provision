@@ -596,6 +596,18 @@ class ReportService {
                       !PartyStatementBalanceDisplay.hasBalance(row)) {
                     return _shapeArabic('—');
                   }
+                  // Statement "له/عليه" columns must show this movement only,
+                  // never a cumulative balance. The running balance stays in its
+                  // separate "balance" column.
+                  if ((header == 'lah' || header == 'alayh') &&
+                      (key == 'worker_transactions' || key == 'partner_accounts') &&
+                      row['signed_amount'] is num) {
+                    final signed = row['signed_amount'] as num;
+                    final movement = header == 'lah'
+                        ? (signed > 0 ? signed : 0)
+                        : (signed < 0 ? -signed : 0);
+                    return _shapeArabic(_format(movement));
+                  }
                   return _shapeArabic(_formatValue(header, row[header], key));
                 })
                 .toList(growable: false);
