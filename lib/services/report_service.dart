@@ -410,7 +410,7 @@ class ReportService {
       ],
       columns: const ['التاريخ', 'البيان', 'المسلّم (لتر)', 'المستهلك (لتر)', 'الرصيد له/عليه'],
       rows: [
-        for (final entry in statement.entries)
+        for (final entry in statement.entries.where((entry) => !entry.reversal))
           [
             DateFormat('yyyy/MM/dd').format(entry.date),
             movementLabel(entry),
