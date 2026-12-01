@@ -3073,7 +3073,9 @@ class StationRepository {
               scoped_expenses AS (
                 SELECT e.* FROM expenses e CROSS JOIN station_context s
                 WHERE e.status='posted' AND e.partner_id IS NULL AND e.worker_id IS NULL
-                  AND e.station_id=s.station_id$scopedExpenseWhere
+                  AND (e.station_id=s.station_id OR (e.station_id IS NULL AND EXISTS (
+                    SELECT 1 FROM cashboxes cb WHERE cb.id=e.cashbox_id AND cb.station_id=s.station_id
+                  )))$scopedExpenseWhere
               ),
               scoped_payments AS (
                 SELECT p.* FROM payments p JOIN beneficiaries b ON b.id=p.beneficiary_id
