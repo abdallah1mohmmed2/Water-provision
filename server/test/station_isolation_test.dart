@@ -36,6 +36,7 @@ void main() {
         station_id INTEGER NOT NULL,
         name TEXT NOT NULL,
         phone TEXT,
+        is_needy INTEGER NOT NULL DEFAULT 0,
         status TEXT NOT NULL DEFAULT 'active'
       )
     ''');
@@ -180,6 +181,20 @@ void main() {
           body: body == null ? null : jsonEncode(body),
         ),
       );
+
+  test('needy beneficiaries report is implemented and station-isolated', () async {
+    database.execute("INSERT INTO beneficiaries(id,station_id,name,phone,is_needy,status) VALUES(12,7,'محتاج محطة أ','700',1,'active'),(22,8,'محتاج محطة ب','800',1,'active'),(13,7,'غير محتاج','701',0,'active'),(14,7,'محتاج غير نشط','702',1,'inactive')");
+    final token = await login();
+    final response = await request('GET', '/api/v1/reports/needy', token);
+    expect(response.statusCode, 200);
+    final body = jsonDecode(await response.readAsString()) as Map;
+    expect(body['report'], 'needy');
+    final rows = (body['rows'] as List).cast<Map>();
+    expect(rows.map((row) => row['name']), contains('محتاج محطة أ'));
+    expect(rows.map((row) => row['name']), isNot(contains('محتاج محطة ب')));
+    expect(rows.map((row) => row['name']), isNot(contains('غير محتاج')));
+    expect(rows.map((row) => row['name']), isNot(contains('محتاج غير نشط')));
+  });
 
   test('settings are isolated by station and never expose legacy global values', () async {
     final token = await login();
