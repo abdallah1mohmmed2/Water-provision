@@ -15976,6 +15976,11 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
           : '${p['shares_count'] ?? 0} حصة';
 
       final profitTotalRow = partnerStatementPdfProfitSummary(rows);
+      final orderedRows = rows
+          .where((row) => row['type'] != 'partner_profit_total')
+          .toList()
+          .reversed
+          .toList();
       // Keep the profit summary out of the transaction list; it is rendered
       // in its own section after the real financial movements.
       // The PDF footer must also ignore informational rows with no balance.
