@@ -386,8 +386,30 @@ void main() {
         await tx.delete('partners', where: 'id=?', whereArgs: [reportPartnerId]);
         await tx.update('cashboxes', {'current_balance': cashboxBalanceBeforeExpenses}, where: 'id=?', whereArgs: [1]);
       });
-      await db.delete('irrigations', 'beneficiary_id=?', [beneficiaryId]);
-      await db.delete('beneficiaries', 'id=?', [beneficiaryId]);
+      await db.transaction((tx) async {
+        // Remove every dependent row created for this temporary beneficiary
+        // before deleting the parent; foreign keys are enabled in this suite.
+        await tx.delete('beneficiary_manual_debts', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('beneficiary_sessions', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('beneficiary_auth_codes', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('notifications', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('diesel_movements', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('payments', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('expenses', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('irrigations', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('irrigation_sessions', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('queue_entries', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('booking_requests', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        final beneficiaryEntries = await tx.rawQuery(
+          'SELECT DISTINCT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.beneficiary_id=?',
+          [beneficiaryId],
+        );
+        for (final entry in beneficiaryEntries) {
+          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
+          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
+        }
+        await tx.delete('beneficiaries', where: 'id=?', whereArgs: [beneficiaryId]);
+      });
     }
   });
 
