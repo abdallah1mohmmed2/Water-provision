@@ -12,6 +12,49 @@ class ProfitDistributionCalculations {
   /// يوزع المتبقي دون تجاوز المبلغ المتاح حتى عند خلط النسب والأسهم.
   /// النسب تُحتسب أولاً من المتبقي؛ وحملة الأسهم يقتسمون الرصيد بعد النسب.
   /// إذا تجاوز مجموع نسب الملكية 100% تُرفض البيانات بدل ترحيل توزيع غير صحيح.
+  /// Proportionally distributes a required reduction across accrued rows,
+  /// independent of chronology. Largest-remainder rounding is deterministic.
+  static Map<int, int> proportionalReductions({
+    required int target,
+    required List<Map<String, Object?>> rows,
+  }) {
+    final availableRows = rows
+        .map((row) => (id: (row['id'] as num).toInt(),
+            amount: ((row['amount'] as num?) ?? 0).toInt().clamp(0, 1 << 62).toInt()))
+        .where((row) => row.amount > 0)
+        .toList();
+    final total = availableRows.fold<int>(0, (sum, row) => sum + row.amount);
+    if (target < 0 || target > total) {
+      throw ArgumentError('مبلغ التسوية خارج نطاق الاستحقاقات المتاحة');
+    }
+    if (target == 0 || total == 0) return {for (final row in availableRows) row.id: 0};
+    final result = <int, int>{};
+    final fractions = <({int id, double remainder})>[];
+    var allocated = 0;
+    for (final row in availableRows) {
+      final exact = target * row.amount / total;
+      final base = exact.floor();
+      result[row.id] = base;
+      allocated += base;
+      fractions.add((id: row.id, remainder: exact - base));
+    }
+    fractions.sort((a, b) {
+      final order = b.remainder.compareTo(a.remainder);
+      return order != 0 ? order : a.id.compareTo(b.id);
+    });
+    var remaining = target - allocated;
+    for (final item in fractions) {
+      if (remaining == 0) break;
+      final row = availableRows.firstWhere((row) => row.id == item.id);
+      if ((result[item.id] ?? 0) < row.amount) {
+        result[item.id] = (result[item.id] ?? 0) + 1;
+        remaining--;
+      }
+    }
+    if (remaining != 0) throw StateError('تعذر توزيع فرق التقريب في التسوية');
+    return result;
+  }
+
   static Map<int, int> partnerDistributionAmounts({
     required int distributable,
     required List<Map<String, Object?>> partners,
