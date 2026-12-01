@@ -112,7 +112,7 @@ jobs:
         run: |
           set -euo pipefail
           APK="build/app/outputs/flutter-apk/app-release.apk"
-          APK_CERT="$(apksigner verify --print-certs "$APK" | grep 'Signer #1 certificate SHA-256 digest' | awk -F': ' '{print $2}' | tr -d ':')"
+          APK_CERT="$(apksigner verify --print-certs "$APK" | grep 'Signer #1 certificate SHA-256 digest' | awk -F': ' '{print $2}' | tr -d ':' | tr '[:upper:]' '[:lower:]')"
           KEY_CERT="$(keytool -list -v -keystore android/app/release-keystore.jks -storepass "$STORE_PASSWORD" -alias "$KEY_ALIAS" | grep 'SHA256:' | head -n1 | awk -F': ' '{print $2}' | tr -d ':')"
           test -n "$APK_CERT" && test -n "$KEY_CERT"
           if [ "$APK_CERT" != "$KEY_CERT" ]; then
