@@ -2230,7 +2230,7 @@ class StationRepository {
       'LEFT JOIN beneficiaries b ON b.id=jl.beneficiary_id '
       'LEFT JOIN workers w ON w.id=jl.worker_id '
       'LEFT JOIN partners p ON p.id=jl.partner_id '
-      'WHERE $w AND je.status=\'posted\' ORDER BY je.date,je.id,jl.id',
+      'WHERE $w AND je.status=\'posted\' AND COALESCE(je.reference_type,\'\')!=\'reversal\' ORDER BY je.date,je.id,jl.id',
       args,
     );
   }
