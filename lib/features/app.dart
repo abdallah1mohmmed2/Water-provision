@@ -14298,6 +14298,7 @@ class InvoicesReportPage extends StatefulWidget {
 
 class _InvoicesReportPageState extends State<InvoicesReportPage> {
   List<Map<String, Object?>> rows = [];
+  List<Map<String, Object?>> downtimeRows = [];
   DateTime? from, to;
   String search = '';
   String hybridSourceFilter = 'all';
@@ -14360,9 +14361,19 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     try {
       final settings = await widget.r.settings();
       final result = await widget.r.report('invoices', from: from, to: to, systemType: 'all');
+      final stationId = await widget.r.accounting.currentStationId();
+      final downtimeClauses = <String>['station_id=?'];
+      final downtimeArgs = <Object?>[stationId];
+      if (from != null) { downtimeClauses.add('start_datetime>=?'); downtimeArgs.add(from!.toIso8601String()); }
+      if (to != null) { downtimeClauses.add('start_datetime<?'); downtimeArgs.add(to!.add(const Duration(days:1)).toIso8601String()); }
+      final downtimeResult = await widget.r.db.rawQuery(
+        'SELECT * FROM downtime_records WHERE ${downtimeClauses.join(' AND ')} ORDER BY start_datetime,id',
+        downtimeArgs,
+      );
       if (mounted) {
         setState(() {
           rows = result;
+          downtimeRows = downtimeResult;
           _reportSystemType = settings['system_type'] ?? 'diesel';
           partialHour = settings['partial_hour'] != 'false';
           useSpecialMinuteRateReports =
@@ -14922,6 +14933,30 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                             ),
                           ),
                         ),
+                      if (downtimeRows.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(18), border: Border.all(color: _reportLine)),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Row(children: [
+                              Icon(Icons.pause_circle_outline_rounded, color: _reportOliveDark),
+                              const SizedBox(width: 8),
+                              Text('فترات الطفّي', style: TextStyle(color: _reportInk, fontSize: 17, fontWeight: FontWeight.w900)),
+                              const Spacer(),
+                              Text('${downtimeRows.length} سجل', style: TextStyle(color: _reportInk.withValues(alpha: .6))),
+                            ]),
+                            const SizedBox(height: 8),
+                            for (final downtime in downtimeRows)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.pause_circle_filled),
+                                title: const Text('طافية', style: TextStyle(fontWeight: FontWeight.w800)),
+                                subtitle: Text('${DateFormat('yyyy/MM/dd').format(DateTime.parse('${downtime['start_datetime']}'))} • من ${_time(downtime['start_datetime'])} إلى ${DateFormat('yyyy/MM/dd').format(DateTime.parse('${downtime['end_datetime']}'))} • ${_time(downtime['end_datetime'])}${(downtime['notes']??'').toString().trim().isEmpty?'':'\n${downtime['notes']}'}'),
+                              ),
+                          ]),
+                        ),
+                      ],
                       const SizedBox(height: 14),
                       Wrap(spacing: 10, runSpacing: 10, children: [
                         ReportPdfLongPress(
