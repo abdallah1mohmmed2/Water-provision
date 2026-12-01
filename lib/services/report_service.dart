@@ -257,15 +257,6 @@ class ReportService {
             .compareTo((b['id'] as num?) ?? 0);
       });
     final settings = await repo.settings();
-    final selectedPump = int.tryParse(settings['selected_pump_id'] ?? '');
-    final pumpRows = selectedPump == null ? <Map<String,Object?>>[] :
-        await repo.db.rawQuery('SELECT station_id FROM pumps WHERE id=? AND active=1 LIMIT 1',[selectedPump]);
-    final downtimeStationId = pumpRows.isEmpty ? 1 : ((pumpRows.first['station_id'] as num?)?.toInt() ?? 1);
-    final downtimeWhere = <String>['station_id=?'];
-    final downtimeArgs = <Object?>[downtimeStationId];
-    if (from != null) { downtimeWhere.add('start_datetime>=?'); downtimeArgs.add(from.toIso8601String()); }
-    if (to != null) { downtimeWhere.add('start_datetime<?'); downtimeArgs.add(to.add(const Duration(days:1)).toIso8601String()); }
-    final downtimeRows = await repo.db.rawQuery('SELECT * FROM downtime_records WHERE ${downtimeWhere.join(' AND ')} ORDER BY start_datetime,id',downtimeArgs);
     final now = AppClock.now();
     final money = NumberFormat('#,##0');
     num totalReceived = 0;
@@ -1188,6 +1179,16 @@ class ReportService {
           : (currentName.isNotEmpty ? currentName : (resolved ?? 'غير محدد'));
     }
     final settings = await repo.settings();
+    final selectedPump = int.tryParse(settings['selected_pump_id'] ?? '');
+    final pumpRows = selectedPump == null ? <Map<String,Object?>>[] :
+        await repo.db.rawQuery('SELECT station_id FROM pumps WHERE id=? AND active=1 LIMIT 1',[selectedPump]);
+    final downtimeStationId = pumpRows.isEmpty ? 1 : ((pumpRows.first['station_id'] as num?)?.toInt() ?? 1);
+    final downtimeWhere = <String>['station_id=?'];
+    final downtimeArgs = <Object?>[downtimeStationId];
+    if (from != null) { downtimeWhere.add('start_datetime>=?'); downtimeArgs.add(from.toIso8601String()); }
+    if (to != null) { downtimeWhere.add('start_datetime<?'); downtimeArgs.add(to.add(const Duration(days:1)).toIso8601String()); }
+    final downtimeRows = await repo.db.rawQuery('SELECT * FROM downtime_records WHERE ${downtimeWhere.join(' AND ')} ORDER BY start_datetime,id',downtimeArgs);
+
     final now = AppClock.now();
 
     int n(Object? value) =>
