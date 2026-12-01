@@ -183,6 +183,8 @@ void main() {
       expect(await ErpAlertAudioService.conflictOwner(enabled: true), isTrue);
       expect(received, ['conflict_owner']);
       expect(await ErpAlertAudioService.endBeforeStart(enabled: false), isFalse);
+      expect(await ErpAlertAudioService.announceDuration(65, enabled: false), isFalse);
+      expect(received, ['conflict_owner']); // A muted duration announcement never reaches the player.
     });
   });
 }
