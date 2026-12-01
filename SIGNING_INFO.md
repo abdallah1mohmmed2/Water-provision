@@ -1,23 +1,21 @@
 # معلومات توقيع Android
 
-توقيع APK إصدار Release ثابت بين عمليات البناء، ويستخدم ملف المفتاح المشترك الموجود في:
-`android/signing/debug.keystore`
+## مصدر مفتاح Release الحالي
 
-## إعداد Gradle
+توقيع APK Release يستخدم المفتاح الأصلي المحفوظ في GitHub Repository Secrets، وليس مفتاح debug محلي/موجود بالمستودع.
 
-تم ربط Release صراحةً بإعداد `sharedUpdate` في `android/app/build.gradle.kts` بدلاً من الاعتماد على مفتاح Debug الذي يولّده كل جهاز/بيئة بناء تلقائيًا.
+Secrets المستخدمة (القيم لا تُقرأ أو تُعرض):
 
-## بيانات التوقيع
+- `KEYSTORE_BASE64`: ملف keystore مشفر Base64.
+- `STORE_PASSWORD`: كلمة مرور keystore.
+- `KEY_ALIAS`: alias للمفتاح.
+- `KEY_PASSWORD`: كلمة مرور المفتاح.
 
-- الملف: `android/signing/debug.keystore`
-- Alias: `androiddebugkey`
-- كلمة مخزن المفاتيح: `android`
-- كلمة المفتاح: `android`
-- نوع الإدخال: `PrivateKeyEntry`
-- الخوارزمية: `SHA256withRSA`
-- SHA-1: `DB:52:42:08:43:A1:90:5F:14:BA:06:45:94:72:8E:B8:0D:55:80:F0`
-- SHA-256: `66:75:7F:99:E2:67:59:82:93:A9:67:63:99:91:12:FB:E9:91:00:F7:DF:20:6D:2A:B3:36:7B:2E:DA:14:5F:EC`
+## آلية البناء
 
-## ملاحظة أمنية مهمة
+1. Workflow يفك `KEYSTORE_BASE64` داخل runner إلى `android/app/release-keystore.jks` (ملف مؤقت لا يُضاف للمستودع).
+2. Gradle يربط Release حصريًا بإعداد `githubRelease` ويقرأ كلمات المرور وAlias من متغيرات البيئة.
+3. إذا غاب أي secret أو ملف keystore، يفشل بناء Release بوضوح؛ لا يوجد fallback إلى debug signing.
+4. بعد البناء، CI يتحقق أن شهادة APK تطابق شهادة keystore، ويطبع SHA-256 للشهادة العامة فقط.
 
-هذا مفتاح Debug مشترك، وليس مفتاح Release احترافيًا. ولأن المفتاح موجود في المستودع، لا ينبغي اعتباره سرًا محميًا. في مرحلة نشر رسمي لاحقة يجب إنشاء مفتاح Release جديد، حفظه في GitHub Secrets أو تخزين آمن خارج المستودع، والتخطيط لتغيير التوقيع قبل اعتماد نشر Play Store. لا تغيّر المفتاح الحالي الآن حتى لا تفقد إمكانية التحديث فوق النسخة المثبتة الحالية.
+**لا ترسل أو تضع قيم الأسرار في الكود أو المحادثة.**
