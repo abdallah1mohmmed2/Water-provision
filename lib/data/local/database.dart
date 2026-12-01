@@ -31,7 +31,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     _db = await openDatabase(
       path,
-      version: 41,
+      version: 42,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -52,6 +52,8 @@ class AppDatabase {
       if (s.isNotEmpty) await d.execute(s);
     }
     await _createHelpers(d);
+    await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await d.execute('CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_station_settings_station ON station_settings(station_id)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_journal_station_date ON journal_entries(station_id,date)');
@@ -63,6 +65,8 @@ class AppDatabase {
   Future<void> _upgrade(Database d, int oldV, int newV) async {
     await _createHelpers(d);
     await _ensureSyncSchema(d);
+    await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     // Backfill configurable solar operating hours for existing installations.
     final solarDefaults = {'solar_operating_sunrise': '05:00', 'solar_operating_sunset': '18:30'};
     final solarNow = AppClock.now().toIso8601String();
@@ -739,7 +743,7 @@ class AppDatabase {
       'queue_entries', 'booking_requests', 'irrigation_sessions',
       'beneficiary_manual_debts', 'general_accounts',
       'general_account_transactions', 'accountant_reconciliation_months',
-      'period_closures', 'cash_reconciliations',
+      'period_closures', 'cash_reconciliations', 'downtime_records',
     ];
     for (final table in syncTables) {
       final tableInfo = await d.rawQuery('PRAGMA table_info($table)');
