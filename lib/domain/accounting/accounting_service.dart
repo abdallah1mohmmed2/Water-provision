@@ -2059,6 +2059,8 @@ class AccountingService {
         ? await _partnerAccountIdTx(tx, partnerId)
         : workerId != null
         ? await _workerAccountIdTx(tx, workerId)
+        : beneficiaryId != null
+        ? await _accountIdTx(tx, '1200')
         : await _accountIdTx(tx, _expenseAccount(category));
     await _entry(
       tx,
@@ -2069,6 +2071,7 @@ class AccountingService {
         {
           'account_id': debitAccount,
           if (partnerId != null) 'partner_id': partnerId,
+          if (beneficiaryId != null) 'beneficiary_id': beneficiaryId,
           'debit': amount,
           'credit': 0,
         },
