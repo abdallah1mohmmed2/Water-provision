@@ -996,12 +996,6 @@ void main() {
       'shares_count': 3,
       'active': 1,
     });
-    // Legacy posted expenses with station_id NULL are attributed by their station-owned cashbox.
-    final legacyExpenseId = await db.insert('expenses', {
-      'category': 'maintenance', 'title': 'مصروف شهري قديم بلا محطة',
-      'amount': 375, 'date': now.toIso8601String(), 'status': 'posted',
-      'cashbox_id': 1, 'payment_method_id': 1, 'expense_system_type': 'shared',
-    });
     final irrigationId = await svc.recordIrrigation(
       stationId: 1,
       pumpId: 1,
@@ -3791,6 +3785,12 @@ void main() {
       (row) => row['month'] == '${now.year}-${now.month.toString().padLeft(2, '0')}',
       orElse: () => <String, Object?>{'income': 0, 'expenses': 0, 'collections': 0, 'uncollected_difference': 0, 'beneficiary_receivable': 0},
     );
+    // Legacy posted expenses with station_id NULL are attributed by their station-owned cashbox.
+    await db.insert('expenses', {
+      'category': 'maintenance', 'title': 'مصروف شهري قديم بلا محطة',
+      'amount': 375, 'date': now.toIso8601String(), 'status': 'posted',
+      'cashbox_id': 1, 'payment_method_id': 1, 'expense_system_type': 'shared',
+    });
     final irrigationId = await svc.recordIrrigation(
       stationId: 1, pumpId: testPumpId, beneficiaryId: beneficiary,
       start: now.subtract(const Duration(hours: 2)),
