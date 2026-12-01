@@ -5080,6 +5080,7 @@ void _applyPartyDieselReceipt({
       'system_comparison',
       'journal',
       'ledger',
+      'needy',
     };
     const known = {
       'cash_flow', 'time_comparison', 'monthly_financial', 'income',
@@ -5131,6 +5132,11 @@ void _applyPartyDieselReceipt({
       case 'ledger':
         return _rows(db.select(
           'SELECT jl.* FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id WHERE je.station_id=? ORDER BY jl.id DESC',
+          [station],
+        ));
+      case 'needy':
+        return _rows(db.select(
+          "SELECT id,name,phone FROM beneficiaries WHERE is_needy=1 AND status='active' AND station_id=? ORDER BY name",
           [station],
         ));
       default:
