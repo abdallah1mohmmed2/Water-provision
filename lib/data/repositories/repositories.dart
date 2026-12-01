@@ -1437,14 +1437,19 @@ class StationRepository {
           if (currentDebt != null) 'previous_debt_notes': currentDebt['notes'],
         };
         final note = '${row['payment_notes'] ?? row['transaction_notes'] ?? row['notes'] ?? row['memo'] ?? ''}'.trim();
+        final methodName = '${row['payment_method_name'] ?? ''}'.trim();
         final isPayment = row['type'] == 'payment' || row['type'] == 'worker_payment';
         if (!isPayment) return detail;
-        if (note.isNotEmpty) {
+        final paymentDescription = [
+          if (note.isNotEmpty) note,
+          if (methodName.isNotEmpty) 'طريقة الدفع: $methodName',
+        ].join(' — ');
+        if (paymentDescription.isNotEmpty) {
           return {
             ...detail,
-            'type': 'payment_note',
+            'type': note.isNotEmpty ? 'payment_note' : 'payment',
             'notes': note,
-            'description': 'صرف - $note',
+            'description': 'صرف - $paymentDescription',
           };
         }
         return {...detail, 'type': 'payment', 'description': 'صرف'};
@@ -1544,7 +1549,12 @@ class StationRepository {
         };
         if (row['type'] != 'payment') return detail;
         final note = '${row['payment_notes'] ?? row['memo'] ?? row['notes'] ?? ''}'.trim();
-        return {...detail, 'description': note.isEmpty ? 'صرف' : 'صرف - $note'};
+        final methodName = '${row['payment_method_name'] ?? ''}'.trim();
+        final details = [
+          if (note.isNotEmpty) note,
+          if (methodName.isNotEmpty) 'طريقة الدفع: $methodName',
+        ].join(' — ');
+        return {...detail, 'description': details.isEmpty ? 'صرف' : 'صرف - $details'};
       }).toList();
     }
 
