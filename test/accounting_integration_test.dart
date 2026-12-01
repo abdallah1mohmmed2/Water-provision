@@ -224,6 +224,23 @@ void main() {
       'amount': 300, 'date': reportDay.toIso8601String(), 'status': 'posted',
       'expense_system_type': 'shared',
     });
+    // Older station expense rows can have no station_id; safely scope them
+    // through their cashbox's station ownership.
+    final legacyExpenseId = await db.insert('expenses', {
+      'category': 'maintenance', 'title': 'مصروف قديم بلا station_id',
+      'amount': 200, 'date': reportDay.toIso8601String(), 'status': 'posted',
+      'cashbox_id': 1, 'payment_method_id': 1, 'expense_system_type': 'shared',
+    });
+    final reportRepo = StationRepository(db);
+    final reportWorkerId = await reportRepo.createWorker(
+      name: 'عامل مستحقات التقرير العام', payType: 'hourly', hourlyRate: 1000,
+    );
+    await svc.createWorkerAccrual(
+      workerId: reportWorkerId, amount: 900, date: priorDay, memo: 'استحقاق خارج الفترة',
+    );
+    await svc.createWorkerAccrual(
+      workerId: reportWorkerId, amount: 1800, date: reportDay, memo: 'استحقاق داخل الفترة',
+    );
     // Verify the actual expense-save path writes station_id and that cancelled
     // station expenses are excluded from the global report total.
     final cashboxBalanceBeforeExpenses = await cashboxBalance(1);
@@ -270,7 +287,6 @@ void main() {
       'SELECT status FROM payments WHERE id=?', args: [cancelledReceiptId],
     )).single['status'], 'cancelled');
     // Exercise partner withdrawals through the real payment path. A cancelled withdrawal must not appear.
-    final reportRepo = StationRepository(db);
     final reportPartnerId = await reportRepo.createPartner(
       name: 'شريك اختبار سحبيات التقرير', mode: 'shares', shares: 1, opening: 1000,
     );
@@ -296,8 +312,9 @@ void main() {
       expect(report.previousDebtCollected, 3200); // capped by debt before period
       expect(report.revenue, 6000);
       expect(report.collections, 3200);
-      expect(report.expenses, 750);
-      expect(report.net, 2450); // partner withdrawals must not reduce station net a second time
+      expect(report.expenses, 950); // includes the legacy NULL-station expense safely scoped by cashbox
+      expect(report.workerEntitlements, 1800); // excludes the worker accrual before the selected period
+      expect(report.net, 2250); // partner withdrawals must not reduce station net a second time
       expect(report.partnerWithdrawals, greaterThanOrEqualTo(200));
       final partnerReportRow = report.partners.singleWhere((r) => r['id'] == reportPartnerId);
       expect(partnerReportRow['withdrawals'], 200); // cancelled 75 is excluded
@@ -328,6 +345,7 @@ void main() {
         }
         await tx.delete('expenses', where: 'id=?', whereArgs: [savedExpenseId]);
         await tx.delete('expenses', where: 'id=?', whereArgs: [expenseId]);
+        await tx.delete('expenses', where: 'id=?', whereArgs: [legacyExpenseId]);
         await tx.delete('expenses', where: 'id=?', whereArgs: [cancelledExpenseId]);
         await tx.update(
           'cashboxes',
@@ -364,6 +382,22 @@ void main() {
           where: 'id=?',
           whereArgs: [1],
         );
+      });
+      await db.transaction((tx) async {
+        final workerEntries = await tx.rawQuery(
+          'SELECT DISTINCT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.worker_id=?',
+          [reportWorkerId],
+        );
+        for (final entry in workerEntries) {
+          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
+          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
+        }
+        await tx.delete('worker_transactions', where: 'worker_id=?', whereArgs: [reportWorkerId]);
+        final workerAccount = await tx.query('accounts', columns: ['id'], where: 'code=?', whereArgs: ['2100.W$reportWorkerId']);
+        if (workerAccount.isNotEmpty) {
+          await tx.delete('accounts', where: 'id=?', whereArgs: [workerAccount.single['id']]);
+        }
+        await tx.delete('workers', where: 'id=?', whereArgs: [reportWorkerId]);
       });
       await db.delete('expenses', 'id=?', [expenseId]);
       await db.transaction((tx) async {
