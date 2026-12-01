@@ -53,7 +53,7 @@ class AppDatabase {
     final existing = await d.rawQuery(
       "SELECT name FROM sqlite_master WHERE type='table' AND name='station_settings'",
     );
-    if (existing.isNotEmpty) return;
+    final wasMissing = existing.isEmpty;
 
     await d.execute(
       'CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))',
@@ -61,12 +61,18 @@ class AppDatabase {
     await d.execute(
       'CREATE INDEX IF NOT EXISTS idx_station_settings_station ON station_settings(station_id)',
     );
-    // Keep legacy global settings intact and migrate them to the historical
-    // default station exactly as the original v23 migration did.
-    await d.execute(
-      'INSERT OR IGNORE INTO station_settings(station_id,key,value,updated_at) SELECT 1,key,value,updated_at FROM settings WHERE EXISTS (SELECT 1 FROM stations WHERE id=1)',
-    );
+    // Copy legacy values only when recovering a missing table. Never replace
+    // station-specific values or overwrite the legacy settings table.
+    if (wasMissing) {
+      await d.execute(
+        'INSERT OR IGNORE INTO station_settings(station_id,key,value,updated_at) SELECT 1,key,value,updated_at FROM settings WHERE EXISTS (SELECT 1 FROM stations WHERE id=1)',
+      );
+    }
   }
+
+  @visibleForTesting
+  static Future<void> repairStationSettingsSchemaForTest(Database database) =>
+      instance._ensureStationSettingsSchema(database);
 
   Future<void> _create(Database d) async {
     final sql = await rootBundle.loadString('assets/db/001_initial.sql');
@@ -87,6 +93,9 @@ class AppDatabase {
 
   Future<void> _upgrade(Database d, int oldV, int newV) async {
     await _createHelpers(d);
+    // Repair backups whose user_version is newer than v23 but whose schema
+    // is incomplete. This MUST run before v40 writes station_settings.
+    await _ensureStationSettingsSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await _ensureSyncSchema(d);
