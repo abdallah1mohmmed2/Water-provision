@@ -291,7 +291,7 @@ class AccountingCalculations {
   }) {
     final availableRows = rows
         .map((row) => (id: (row['id'] as num).toInt(),
-            amount: ((row['amount'] as num?) ?? 0).toInt().clamp(0, 1 << 62)))
+            amount: ((row['amount'] as num?) ?? 0).toInt().clamp(0, 1 << 62).toInt()))
         .where((row) => row.amount > 0)
         .toList();
     final total = availableRows.fold<int>(0, (sum, row) => sum + row.amount);
