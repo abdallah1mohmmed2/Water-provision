@@ -274,7 +274,6 @@ void main() {
     final reportPartnerId = await reportRepo.createPartner(
       name: 'شريك اختبار سحبيات التقرير', mode: 'shares', shares: 1, opening: 1000,
     );
-    final cashboxBalanceBeforePartnerWithdrawals = await cashboxBalance(1);
     final savedPartnerWithdrawalId = await svc.payPartner(
       partnerId: reportPartnerId, amount: 200, paymentMethodId: 1, cashboxId: 1,
     );
