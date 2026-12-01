@@ -5145,6 +5145,9 @@ class NewIrrigationPage extends StatefulWidget {
 }
 
 class _NewIrrigationState extends State<NewIrrigationPage> {
+  // فتح النموذج من بطاقة شخص يعني تثبيت الطرف وإخفاء أدوات البحث فقط.
+  bool get _hasLockedPartySelection =>
+      widget.initialPartyType != null && widget.initialPartyId != null;
   List<Map<String, Object?>> beneficiaries = [],
       workers = [],
       partners = [],
@@ -6385,6 +6388,7 @@ int? parseClock(String raw) {
                       label: Text('تاريخ السقاية: ${DateFormat('yyyy/MM/dd', 'ar').format(selectedDate)}'),
                     ),
                     const SizedBox(height: 8),
+                    if (!_hasLockedPartySelection)
                     TextField(
                       controller: searchController,
                       focusNode: quickFormSearchFocusNode,
@@ -6400,7 +6404,7 @@ int? parseClock(String raw) {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    if (matches.isNotEmpty)
+                    if (!_hasLockedPartySelection && matches.isNotEmpty)
                       Container(
                         constraints: const BoxConstraints(maxHeight: 150),
                         margin: const EdgeInsets.only(top: 6),
@@ -6460,7 +6464,8 @@ int? parseClock(String raw) {
                           );
                           final label = partyType == 'beneficiary'
                               ? 'مستفيد' : partyType == 'worker' ? 'عامل' : 'شريك';
-                          return 'المحدد: ${selected['name'] ?? 'غير معروف'} • $label';
+                          final prefix = _hasLockedPartySelection ? 'الشخص' : 'المحدد';
+                          return '$prefix: ${selected['name'] ?? 'غير معروف'} • $label';
                         }()),
                       ),
                     const SizedBox(height: 12),
@@ -6553,14 +6558,16 @@ int? parseClock(String raw) {
                     minuteDiscount = 0;
                     startTimeController.text = _hm12(start);
                     endTimeController.text = _hm12(end);
-                    bid = null;
-                    workerId = null;
+                    if (!_hasLockedPartySelection) {
+                      bid = null;
+                      workerId = null;
+                      partnerId = null;
+                      partyType = 'beneficiary';
+                    }
                     operatorWorkerId = null;
-                    partnerId = null;
                     queueId = null;
                     bookingId = null;
                     sessionId = null;
-                    partyType = 'beneficiary';
                     search = '';
                     searchController.clear();
                     paid.text = '0';
