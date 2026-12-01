@@ -40,7 +40,8 @@ class MainActivity : FlutterFragmentActivity() {
     // Invalidates asynchronous MediaPlayer callbacks after stop/interruption/fallback.
     private var irrigationAudioGeneration = 0
 
-    private val erpAlertAudioQueue = mutableListOf<String>()
+    private data class ErpAlertAudioItem(val clip: String, val speed: Float = 1.0f)
+    private val erpAlertAudioQueue = mutableListOf<ErpAlertAudioItem>()
     // A MethodChannel result is completed only after the entire queued alert has
     // finished (including the event gap), so one-time welcome markers are not
     // persisted merely because an alert was accepted into the queue.
@@ -50,7 +51,7 @@ class MainActivity : FlutterFragmentActivity() {
     private var erpAlertAudioTts: android.speech.tts.TextToSpeech? = null
     private var erpAlertAudioTtsReady = false
     private var erpAlertAudioTtsPending: (() -> Unit)? = null
-    private var erpAlertAudioTtsCurrentClip: String? = null
+    private var erpAlertAudioTtsCurrentClip: ErpAlertAudioItem? = null
     private var erpAlertAudioToken = 0
     private var erpAlertAudioTtsSpeaking = false
     private data class IrrigationTimeAnnouncement(
@@ -482,8 +483,9 @@ class MainActivity : FlutterFragmentActivity() {
 
             // ERP events remain FIFO, but are held until every queued irrigation-time
             // announcement has completed. They must not stop or restart irrigation audio.
-            erpAlertAudioQueue.addAll(clips)
-            erpAlertAudioQueue.add("__event_pause__")
+            val eventSpeed = if (clips.firstOrNull() in setOf("receipt_prefix", "expense_prefix", "total_duration_prefix")) 1.10f else 1.0f
+            erpAlertAudioQueue.addAll(clips.map { ErpAlertAudioItem(it, eventSpeed) })
+            erpAlertAudioQueue.add(ErpAlertAudioItem("__event_pause__"))
             erpAlertAudioCompletionQueue.add(result)
             pumpErpAlertsWhenIrrigationIdle()
         } catch (_: Exception) {
@@ -509,7 +511,8 @@ class MainActivity : FlutterFragmentActivity() {
             return
         }
         val token = erpAlertAudioToken
-        val clip = erpAlertAudioQueue.removeAt(0)
+        val item = erpAlertAudioQueue.removeAt(0)
+        val clip = item.clip
         if (clip == "__event_pause__") {
             val pause = Runnable {
                 if (token == erpAlertAudioToken) {
@@ -525,7 +528,7 @@ class MainActivity : FlutterFragmentActivity() {
             return
         }
         if (clip.startsWith("tts:")) {
-            speakErpAlertNumber(clip.substringAfter("tts:"), token) {
+            speakErpAlertNumber(clip.substringAfter("tts:"), token, item.speed) {
                 if (token == erpAlertAudioToken) playNextErpAlertClip()
             }
             return
@@ -549,7 +552,12 @@ class MainActivity : FlutterFragmentActivity() {
                     prepared.release()
                     return@setOnPreparedListener
                 }
-                try { prepared.start() } catch (_: Exception) {
+                try {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && item.speed != 1.0f) {
+                        prepared.playbackParams = prepared.playbackParams.setSpeed(item.speed)
+                    }
+                    prepared.start()
+                } catch (_: Exception) {
                     prepared.release()
                     if (erpAlertAudioPlayer === prepared) {
                         erpAlertAudioPlayer = null
@@ -594,9 +602,9 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
-    private fun speakErpAlertNumber(text: String, token: Int, onDone: () -> Unit) {
+    private fun speakErpAlertNumber(text: String, token: Int, speed: Float, onDone: () -> Unit) {
         erpAlertAudioTtsPending = onDone
-        erpAlertAudioTtsCurrentClip = "tts:$text"
+        erpAlertAudioTtsCurrentClip = ErpAlertAudioItem("tts:$text", speed)
         erpAlertAudioTtsSpeaking = true
         if (erpAlertAudioTts == null) {
             erpAlertAudioTts = android.speech.tts.TextToSpeech(this) { status ->
@@ -618,7 +626,7 @@ class MainActivity : FlutterFragmentActivity() {
                 // readiness for the queued ERP resume, but never start the stale segment.
                 if (token != erpAlertAudioToken) return@TextToSpeech
                 installErpAlertTtsListener(token)
-                if (erpAlertAudioTtsReady) speakErpAlertTts(text, token)
+                if (erpAlertAudioTtsReady) speakErpAlertTts(text, token, speed)
                 else {
                     erpAlertAudioTtsSpeaking = false
                     erpAlertAudioTtsCurrentClip = null
@@ -629,7 +637,7 @@ class MainActivity : FlutterFragmentActivity() {
             }
         } else if (erpAlertAudioTtsReady) {
             installErpAlertTtsListener(token)
-            speakErpAlertTts(text, token)
+            speakErpAlertTts(text, token, speed)
         } else {
             erpAlertAudioTtsSpeaking = false
             erpAlertAudioTtsCurrentClip = null
@@ -660,8 +668,9 @@ class MainActivity : FlutterFragmentActivity() {
         )
     }
 
-    private fun speakErpAlertTts(text: String, token: Int) {
+    private fun speakErpAlertTts(text: String, token: Int, speed: Float = 1.0f) {
         val engine = erpAlertAudioTts ?: return
+        engine.setSpeechRate(speed)
         val status = engine.speak(
             text,
             android.speech.tts.TextToSpeech.QUEUE_FLUSH,
