@@ -224,11 +224,13 @@ void main() {
       'amount': 300, 'date': reportDay.toIso8601String(), 'status': 'posted',
       'expense_system_type': 'shared',
     });
+    // Legacy receipt fixture: old saves did not stamp station_id.
     final paymentId = await db.insert('payments', {
-      'station_id': stationId, 'beneficiary_id': beneficiaryId, 'amount': 2500,
+      'beneficiary_id': beneficiaryId, 'amount': 2500,
       'date': reportDay.toIso8601String(), 'payment_method_id': 1, 'cashbox_id': 1,
       'status': 'posted',
     });
+    expect((await db.query('SELECT station_id FROM payments WHERE id=?', args: [paymentId])).single['station_id'], isNull);
     // Exercise the real receipt-save path twice. The second receipt is cancelled
     // and must no longer contribute to the report total.
     final cashboxBalanceBeforeReceipts = await cashboxBalance(1);
