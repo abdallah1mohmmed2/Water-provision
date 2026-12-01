@@ -46,3 +46,6 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Release keystore material is created only inside CI/local build setup; never commit it.
+/android/app/release-keystore.jks
