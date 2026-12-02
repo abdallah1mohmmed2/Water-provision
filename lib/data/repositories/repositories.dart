@@ -1623,8 +1623,9 @@ class StationRepository {
         : "a.code=? AND jl.$partyColumn=?";
     final args = partyColumn == null ? [accountCode, legacyAccountCode, id] : [accountCode, id];
     final rows = await db.rawQuery('''
-      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name
+      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name,pt.reference_type partner_tx_reference_type,pt.ownership_snapshot partner_ownership_snapshot,pt.notes partner_transaction_notes
       FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id
+      LEFT JOIN partner_transactions pt ON je.reference_type='partner' AND pt.id=je.reference_id
       LEFT JOIN payments p ON p.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
       LEFT JOIN expenses exp ON exp.id=je.reference_id AND je.reference_type IN ('expense','petty_expense')
       LEFT JOIN payment_methods pm ON pm.id=COALESCE(p.payment_method_id,exp.payment_method_id)
@@ -1637,14 +1638,16 @@ class StationRepository {
       final correctedDebt = originalDescription.startsWith('مديونية مصححة على ');
       final priorDebt = originalDescription.startsWith('مديونية سابقة على ') ||
           correctedDebt;
+      final standaloneShare = ref == 'partner' && row['partner_tx_reference_type'] == 'standalone_share';
       final type=switch(ref){'payment'=>'payment','worker_payment'=>'payment','worker'=>'accrual','partner'=>'share_accrual','worker_opening'||'partner_opening'=> priorDebt ? 'previous_receivable' : 'opening_balance',_=>ref};
       final memo = '${row['memo'] ?? ''}'.trim();
+      final partnerNote = '${row['partner_transaction_notes'] ?? ''}'.trim();
       final baseDescription = type == 'previous_receivable'
           ? '${correctedDebt ? 'تصحيح مديونية سابقة' : 'إضافة مديونية سابقة'}${memo.isEmpty ? '' : ' - $memo'}'
           : '${row['memo'] ?? row['description'] ?? ''}';
       final methodName = '${row['payment_method_name'] ?? ''}'.trim();
       final description = methodName.isEmpty ? baseDescription : '$baseDescription — طريقة الدفع: $methodName';
-      out.add({...row,'type':type,'amount':signed.abs(),'signed_amount':signed,'description':description,'notes':memo,'balance':running,'lah':signed>0?signed:0,'alayh':signed<0?-signed:0});
+      out.add({...row,'type':type,'standalone_share':standaloneShare,'partner_ownership_snapshot':row['partner_ownership_snapshot'],'amount':signed.abs(),'signed_amount':signed,'description':standaloneShare && partnerNote.isNotEmpty ? partnerNote : description,'notes':standaloneShare ? partnerNote : memo,'balance':running,'lah':signed>0?signed:0,'alayh':signed<0?-signed:0});
     }
     return out.reversed.toList();
   }
@@ -3902,7 +3905,7 @@ class StationRepository {
             final totalProfit = partnerStatementNetProfit(periodTransactions);
 
             rows.addAll(periodTransactions.where((row) =>
-              row['type'] != 'share_accrual' &&
+              (row['type'] != 'share_accrual' || row['standalone_share'] == true || row['reference_type'] == 'standalone_share') &&
               row['type'] != 'irrigation_profit'
             ).map((row) => {
               ...row,
