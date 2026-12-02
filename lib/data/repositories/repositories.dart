@@ -10,6 +10,7 @@ import 'package:sqflite/sqflite.dart';
 import '../local/database.dart';
 import '../local/queue_rotation.dart';
 import '../../domain/accounting/accounting_service.dart';
+import '../../domain/maintenance/diesel_oil_service.dart';
 import '../../domain/accounting/balance_sql.dart';
 import '../../domain/accounting/calculations.dart';
 import '../../services/sync_coordinator.dart';
@@ -3402,9 +3403,29 @@ class StationRepository {
           );
         }
       case 'oil_status':
-        return db.rawQuery(
-          "SELECT category,SUM(amount) total FROM expenses WHERE status='posted' AND category IN ('oil','grease') GROUP BY category",
-        );
+        {
+          // This is a maintenance-status report, not a total of unrelated
+          // oil/grease expense categories. Read the station's active oil cycle.
+          final stationId = await accounting.currentStationId();
+          final status = await DieselOilService(db).load(stationId);
+          final latest = status.history.where((row) => row['status'] == 'posted');
+          final lastChange = latest.isEmpty ? null : latest.first['date'];
+          return <Map<String, Object?>>[
+            {
+              'state': switch (status.state) {
+                'unset' => 'غير مضبوط',
+                'due' => 'حان موعد تغيير الزيت',
+                'warning' => 'اقترب موعد تغيير الزيت',
+                _ => 'الزيت ضمن المدة',
+              },
+              'used_minutes': status.usedMinutes,
+              'remaining_minutes': status.remaining,
+              'interval_minutes': status.interval,
+              'last_change': lastChange,
+              'cycle': status.cycle,
+            },
+          ];
+        }
       case 'all_party_debts':
         {
           // Beneficiary debt keeps its existing display-only minute-rate rule.
