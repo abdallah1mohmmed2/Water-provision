@@ -2929,7 +2929,9 @@ class AccountingService {
       // Remove direct irrigation entitlements from segmented allocations while
       // preserving each partner's post-registration eligibility window.
       final allocationTotal = segmentAllocations.values.fold<int>(0, (sum, value) => sum + value);
-      final reductionTarget = directTotal.clamp(0, allocationTotal).toInt();
+      final remainingProfitForAllocations = (profit - directTotal).clamp(0, profit).toInt();
+      final reductionTarget = (allocationTotal - remainingProfitForAllocations)
+          .clamp(0, allocationTotal).toInt();
       final allocationReductions = AccountingCalculations.proportionalReductions(
         target: reductionTarget,
         rows: [
