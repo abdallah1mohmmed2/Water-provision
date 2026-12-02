@@ -3217,6 +3217,82 @@ void main() {
     );
   });
 
+  test('مطابقة أرباح الشريكين المتساويين عند تجاوز الاستحقاقات المباشرة صافي الربح', () async {
+    final stationId = await svc.currentStationId();
+    final settings = await svc.settings();
+    final pumpId = int.tryParse(settings['selected_pump_id'] ?? '') ?? 1;
+    final repo = StationRepository(db);
+    final partnerA = await repo.createPartner(
+      name: 'شريك مطابقة مباشر أ', mode: 'shares', shares: 1,
+    );
+    final partnerB = await repo.createPartner(
+      name: 'شريك مطابقة مباشر ب', mode: 'shares', shares: 1,
+    );
+    final date = DateTime(2052, 5, 12);
+    Future<int> seedIrrigation(int partnerId) => db.insert('irrigations', {
+      'station_id': stationId, 'pump_id': pumpId, 'partner_id': partnerId,
+      'party_type': 'partner', 'date': date.toIso8601String(),
+      'start_datetime': date.toIso8601String(),
+      'end_datetime': date.add(const Duration(hours: 1)).toIso8601String(),
+      'minutes': 60, 'system_type': 'solar',
+      'water_hourly_rate_snapshot': 0, 'diesel_liters_per_hour_snapshot': 0,
+      'diesel_price_snapshot': 0, 'solar_hourly_rate_snapshot': 0,
+      'third_type_hourly_rate_snapshot': 0, 'cloud_minutes': 0,
+      'chargeable_minutes': 60, 'water_amount': 9000,
+      'work_price_enabled_snapshot': 0, 'work_minute_rate_snapshot': 0,
+      'work_base_water_amount_snapshot': 0, 'work_difference_snapshot': 0,
+      'diesel_amount': 0, 'total_amount': 9000, 'paid_amount': 0,
+      'status': 'posted', 'created_at': date.toIso8601String(),
+      'updated_at': date.toIso8601String(),
+    });
+    Future<void> seedDirectShare(int partnerId, int irrigationId) =>
+        db.insert('partner_transactions', {
+          'partner_id': partnerId, 'date': date.toIso8601String(),
+          'type': 'share_accrual', 'amount': 9000,
+          'ownership_snapshot': 1, 'reference_type': 'irrigation_profit',
+          'reference_id': irrigationId, 'notes': 'استحقاق اختبار المطابقة',
+          'station_id': stationId,
+        }).then((_) {});
+    final irrigationA = await seedIrrigation(partnerA);
+    final irrigationB = await seedIrrigation(partnerB);
+    await seedDirectShare(partnerA, irrigationA);
+    await seedDirectShare(partnerB, irrigationB);
+
+    final accounts = await db.query(
+      "SELECT code,id FROM accounts WHERE code IN ('1000','4000')",
+    );
+    final accountIds = {for (final row in accounts) '${row['code']}': row['id']};
+    final entry = await db.insert('journal_entries', {
+      'station_id': stationId, 'date': date.toIso8601String(),
+      'reference_type': 'test_equal_direct_partner_profit',
+      'description': 'إيراد اختبار مطابقة استحقاقات الشركاء',
+      'status': 'posted', 'created_at': date.toIso8601String(),
+    });
+    await db.insert('journal_lines', {
+      'journal_entry_id': entry, 'account_id': accountIds['1000'],
+      'debit': 1000, 'credit': 0,
+    });
+    await db.insert('journal_lines', {
+      'journal_entry_id': entry, 'account_id': accountIds['4000'],
+      'debit': 0, 'credit': 1000,
+    });
+
+    final report = await repo.report(
+      'partner_profit_distribution', from: date, to: date,
+    );
+    final byId = {
+      for (final row in report) (row['id'] as num).toInt(): row,
+    };
+    expect(byId[partnerA]?['direct_amount'], 500);
+    expect(byId[partnerB]?['direct_amount'], 500);
+    expect(byId[partnerA]?['direct_amount'], byId[partnerB]?['direct_amount']);
+    expect(
+      (byId[partnerA]?['direct_amount'] as num).toInt() +
+          (byId[partnerB]?['direct_amount'] as num).toInt(),
+      lessThanOrEqualTo(1000),
+    );
+  });
+
   test('تقريب نسب الشركاء لا يوزع أكثر من مبلغ السقاية', () {
     final allocations = AccountingCalculations.partnerDistributionAmounts(
       distributable: 2,
