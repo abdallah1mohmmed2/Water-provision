@@ -4057,10 +4057,6 @@ class StationRepository {
           final effectiveTo = to ?? AppClock.now();
           final summary = await partnerProfitSummary(from: effectiveFrom, to: effectiveTo);
           final stationId = await accounting.currentStationId();
-          final ps = await db.rawQuery(
-            "SELECT * FROM partners WHERE station_id=? AND active=1 ORDER BY id",
-            [stationId],
-          );
           final allPartners = await db.rawQuery(
             "SELECT * FROM partners WHERE station_id=? ORDER BY id",
             [stationId],
