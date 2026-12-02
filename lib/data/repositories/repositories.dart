@@ -3916,6 +3916,20 @@ class StationRepository {
               ? null
               : DateTime(to.year, to.month, to.day).add(const Duration(days: 1));
 
+          // Resolve the same per-partner net earnings used by the details card
+          // once for this report period, then reuse them in each PDF summary row.
+          final partnerProfitRows = await report(
+            'partner_profit_distribution',
+            from: from,
+            to: to,
+          );
+          final netProfitByPartner = <int, int>{
+            for (final profitRow in partnerProfitRows)
+              if (profitRow['id'] is num)
+                (profitRow['id'] as num).toInt():
+                    (profitRow['net_amount'] as num?)?.round() ?? 0,
+          };
+
           for (final partner in selectedPartners) {
             final id = (partner['id'] as num).toInt();
             final name = '${partner['name'] ?? 'غير محدد'}';
@@ -3999,19 +4013,8 @@ class StationRepository {
             // الاستحقاقات المباشرة والتوزيعات، مطروحًا منها تسويات فائض الحصة.
             // في الأستاذ تظهر التسوية باسم reference_type، وفي مسار السجلات
             // القديمة قد تظهر باسم share_adjustment؛ يجب احتساب الحالتين مرة واحدة.
-            // Match the partner details card: the PDF's total-profit row must
-            // use the same net_amount source (after the partner's own expenses),
-            // for the same selected period, rather than gross ledger accruals.
-            final partnerProfitRows = await report(
-              'partner_profit_distribution',
-              from: from,
-              to: to,
-            );
-            final partnerProfitRow = partnerProfitRows.where(
-              (profitRow) => (profitRow['id'] as num?)?.toInt() == id,
-            ).firstOrNull;
-            final totalProfit =
-                (partnerProfitRow?['net_amount'] as num?)?.round() ?? 0;
+            // Use the same net_amount as the partner details card.
+            final totalProfit = netProfitByPartner[id] ?? 0;
 
             rows.addAll(periodTransactions.where((row) =>
               (row['type'] != 'share_accrual' || row['standalone_share'] == true || row['reference_type'] == 'standalone_share') &&
