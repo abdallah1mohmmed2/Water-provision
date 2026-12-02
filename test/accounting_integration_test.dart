@@ -1894,6 +1894,10 @@ void main() {
       final summaryA = await repo.partnerProfitSummary(from: from, to: to);
       expect(summaryA['revenue'], 20000);
       expect(summaryA['workers'], 300);
+      final previewA = await repo.report('partner_profit_distribution', from: from, to: to);
+      final previewById = {for (final row in previewA) (row['id'] as num).toInt(): row};
+      expect(previewById[partnerA]?['share_amount'], 14850);
+      expect(previewById[partnerC]?['share_amount'], 4850);
       expect(await svc.distributePartnerProfits(from: from, to: to), 2);
 
       await db.update('settings', {'value': '$pumpB'}, 'key=?', ['selected_pump_id']);
