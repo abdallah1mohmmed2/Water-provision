@@ -60,32 +60,10 @@ int partnerStatementNetProfit(Iterable<Map<String, Object?>> rows) {
   });
 }
 
-/// Returns a display-ready net profit summary, recalculating from profit
-/// movements when those movements are present. The summary row is only a
-/// fallback for older reports that do not include detailed profit entries.
+/// Uses the report's precomputed net-profit summary for PDF display.
+/// The report layer applies ledger reversals before hiding reversal rows from
+/// the statement, so recomputing from the visible PDF rows would double count
+/// earnings whose reversal lines are intentionally omitted.
 Map<String, Object?>? partnerStatementPdfNetProfitSummary(
   Iterable<Map<String, Object?>> rows,
-) {
-  final source = rows.toList();
-  const profitTypes = {
-    'share_accrual',
-    'irrigation_profit',
-    'partner_profit_adjustment',
-    'share_adjustment',
-  };
-  final hasProfitMovements = source.any((row) {
-    if (profitTypes.contains(row['type'])) return true;
-    if (row['type'] != 'irrigation_reversal') return false;
-    final notes = '${row['notes'] ?? row['description'] ?? ''}'.trim();
-    return notes.startsWith('عكس نصيب الشريك');
-  });
-  if (!hasProfitMovements) return partnerStatementPdfProfitSummary(source);
-
-  final net = partnerStatementNetProfit(source);
-  return {
-    'type': 'partner_profit_total',
-    'lah': net > 0 ? net : 0,
-    'alayh': net < 0 ? net.abs() : 0,
-    'signed_amount': net,
-  };
-}
+) => partnerStatementPdfProfitSummary(rows);
