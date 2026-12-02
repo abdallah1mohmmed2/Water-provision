@@ -14,7 +14,6 @@ import '../../domain/maintenance/diesel_oil_service.dart';
 import '../../domain/accounting/balance_sql.dart';
 import '../../domain/accounting/calculations.dart';
 import '../../services/sync_coordinator.dart';
-import '../../services/partner_statement_pdf_rows.dart';
 
 class StationRepository {
   final AppDatabase db;
@@ -4171,14 +4170,15 @@ class StationRepository {
                 .clamp(0, original)
                 .toInt();
             final partnerId = (row['partner_id'] as num).toInt();
-            // Keep gross entitlement intact. A posted share adjustment reduces
-            // the partner's net amount, not the gross earnings displayed by the
-            // report or the irrigation statement.
+            // A posted adjustment reduces the partner's recognized
+            // entitlement. Apply it once to gross/direct totals; net then
+            // subtracts only personal expenses below.
+            final recognized = original - adjusted;
             directByPartner[partnerId] =
-                (directByPartner[partnerId] ?? 0) + original;
+                (directByPartner[partnerId] ?? 0) + recognized;
             adjustmentsByPartner[partnerId] =
                 (adjustmentsByPartner[partnerId] ?? 0) + adjusted;
-            directTotal += original;
+            directTotal += recognized;
           }
           // إذا رُحّل توزيع هذه الفترة، فمصدر الحقيقة هو سجل الترحيل نفسه:
           // amount هو المبلغ الفعلي وownership_snapshot هو أساس الملكية وقت الترحيل.
@@ -4267,10 +4267,8 @@ class StationRepository {
               'gross_amount': gross,
               'partner_expenses': personalExpenses,
               'share_adjustments': adjustmentsByPartner[id] ?? 0,
-              'net_amount':
-                  gross - personalExpenses - (adjustmentsByPartner[id] ?? 0),
-              'amount':
-                  gross - personalExpenses - (adjustmentsByPartner[id] ?? 0),
+              'net_amount': gross - personalExpenses,
+              'amount': gross - personalExpenses,
               'period_revenue': summary['revenue'],
               'period_expenses': summary['expenses'],
               'period_workers': summary['workers'],
