@@ -3100,6 +3100,24 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
             'partner',
             widget.id,
           );
+          // Partner detail must show the same net share as the existing
+          // distributable-profit report, not the gross personal accrual ledger.
+          // That report already deducts station expenses and worker costs
+          // (including fixed-salary accruals) before allocating partner shares.
+          final profitPeriodFrom = filterFrom ?? DateTime(2020, 1, 1);
+          final profitPeriodTo = filterTo ?? AppClock.now();
+          final partnerProfitRows = await widget.r.report(
+            'partner_profit_distribution',
+            from: profitPeriodFrom,
+            to: profitPeriodTo,
+          );
+          final partnerProfitRow = partnerProfitRows
+              .where((row) => (row['id'] as num?)?.toInt() == widget.id)
+              .firstOrNull;
+          financial = {
+            ...financial,
+            'earnings': (partnerProfitRow?['net_amount'] as num?)?.round() ?? 0,
+          };
           irrigations = await widget.r.partyIrrigations('partner', widget.id);
           break;
         case 'cashbox':
