@@ -2840,7 +2840,6 @@ class AccountingService {
         }
         directTotal = profit;
       }
-      final remainingProfit = (profit - directTotal).clamp(0, profit).toInt();
       // Remove direct irrigation entitlements from segmented allocations while
       // preserving each partner's post-registration eligibility window.
       final allocationTotal = segmentAllocations.values.fold<int>(0, (sum, value) => sum + value);
