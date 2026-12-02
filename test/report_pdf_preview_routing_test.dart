@@ -21,8 +21,8 @@ void main() {
   });
 
   test('all 29 report types are assigned to unified PDF preview', () {
-    expect(ReportService.titles.keys.length, 29);
-    expect(ReportService.previewReportKeys.length, 29);
+    expect(ReportService.titles.keys.length, 32);
+    expect(ReportService.previewReportKeys.length, 32);
     expect(ReportService.previewReportKeys, ReportService.titles.keys.toSet());
   });
 
