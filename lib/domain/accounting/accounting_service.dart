@@ -2692,37 +2692,84 @@ class AccountingService {
     return database.transaction((tx) async {
       final stationId = await _selectedStationIdTx(tx);
       await _assertPeriodRangeOpen(tx, start, endExclusive, stationId: stationId);
-      final args = [stationId, start.toIso8601String(), endExclusive.toIso8601String()];
-      final rev = await tx.rawQuery(
-        "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
-        args,
+      // Calculate each time segment against partners registered by that
+      // segment. The immutable create audit event provides the registration
+      // timestamp; legacy partners without one remain eligible from period start.
+      final ps = await tx.query(
+        'partners', where: 'station_id=? AND active=1', whereArgs: [stationId],
       );
-      final general = await tx.rawQuery(
-        "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
-        args,
+      final partnerCreationRows = await tx.rawQuery(
+        """SELECT p.id,
+          COALESCE((SELECT MIN(al.created_at) FROM audit_logs al
+            WHERE al.table_name='partners' AND al.record_id=p.id
+              AND al.operation='create'),?) partner_created_at
+          FROM partners p WHERE p.station_id=?""",
+        [start.toIso8601String(), stationId],
       );
-      final worker = await tx.rawQuery(
-        "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
-        args,
-      );
-      // The work-price surplus is real beneficiary income but NOT part of
-      // the general-hourly basis that partners are entitled to distribute.
-      // Only active irrigation snapshots in this period are excluded, so
-      // reversed/cancelled historical invoices never create another deduction.
-      final differenceRows = await tx.rawQuery(
-        "SELECT COALESCE(SUM(work_difference_snapshot),0) n "
-        "FROM irrigations WHERE station_id=? AND status!='cancelled' "
-        "AND start_datetime>=? AND start_datetime<?",
-        args,
-      );
-      final operatingDifference = (differenceRows.first['n'] as num).round();
-      final hourlyBaseRevenue =
-          (rev.first['n'] as num).round() - operatingDifference;
-      final profit = AccountingCalculations.distributableProfit(
-        totalRevenue: hourlyBaseRevenue,
-        generalExpenses: (general.first['n'] as num).round(),
-        workerEntitlements: (worker.first['n'] as num).round(),
-      );
+      final createdAtByPartner = <int, DateTime>{
+        for (final row in partnerCreationRows)
+          (row['id'] as num).toInt():
+            (DateTime.tryParse(row['partner_created_at']?.toString() ?? '') ?? start),
+      };
+      final boundaries = <DateTime>{start};
+      for (final created in createdAtByPartner.values) {
+        if (created.isAfter(start) && created.isBefore(endExclusive)) {
+          boundaries.add(created);
+        }
+      }
+      final orderedBoundaries = boundaries.toList()..sort();
+      var profit = 0;
+      final segmentAllocations = <int, int>{};
+      Future<int> totalFor(String sql, List<Object?> args) async {
+        final result = await tx.rawQuery(sql, args);
+        return (result.first['n'] as num?)?.round() ?? 0;
+      }
+      for (var index = 0; index < orderedBoundaries.length; index++) {
+        final segmentStart = orderedBoundaries[index];
+        final segmentEnd = index + 1 < orderedBoundaries.length
+            ? orderedBoundaries[index + 1] : endExclusive;
+        if (!segmentEnd.isAfter(segmentStart)) continue;
+        final segmentArgs = [
+          stationId, segmentStart.toIso8601String(),
+          segmentEnd.toIso8601String(),
+        ];
+        final revenue = await totalFor(
+          "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          segmentArgs,
+        );
+        final expenses = await totalFor(
+          "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          segmentArgs,
+        );
+        final wages = await totalFor(
+          "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          segmentArgs,
+        );
+        final workDifference = await totalFor(
+          "SELECT COALESCE(SUM(work_difference_snapshot),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
+          segmentArgs,
+        );
+        final segmentProfit = AccountingCalculations.distributableProfit(
+          totalRevenue: revenue - workDifference,
+          generalExpenses: expenses,
+          workerEntitlements: wages,
+        );
+        profit += segmentProfit;
+        if (segmentProfit <= 0) continue;
+        final eligible = ps.where((partner) {
+          final id = (partner['id'] as num).toInt();
+          final registered = createdAtByPartner[id] ?? start;
+          return !registered.isAfter(segmentStart);
+        }).toList();
+        final segmentShares = AccountingCalculations.partnerDistributionAmounts(
+          distributable: segmentProfit,
+          partners: eligible,
+        );
+        for (final entry in segmentShares.entries) {
+          segmentAllocations[entry.key] =
+              (segmentAllocations[entry.key] ?? 0) + entry.value;
+        }
+      }
       final distributionRef = start.millisecondsSinceEpoch;
       final already = await tx.rawQuery(
         "SELECT pt.id FROM partner_transactions pt JOIN partners p ON p.id=pt.partner_id WHERE p.station_id=? AND pt.reference_type='profit_distribution' AND pt.reference_id=? LIMIT 1",
@@ -2794,11 +2841,22 @@ class AccountingService {
         directTotal = profit;
       }
       final remainingProfit = (profit - directTotal).clamp(0, profit).toInt();
-      final ps = await tx.query('partners', where: 'station_id=? AND active=1', whereArgs: [stationId]);
-      final allocations = AccountingCalculations.partnerDistributionAmounts(
-        distributable: remainingProfit,
-        partners: ps,
+      // Remove direct irrigation entitlements from segmented allocations while
+      // preserving each partner's post-registration eligibility window.
+      final allocationTotal = segmentAllocations.values.fold<int>(0, (sum, value) => sum + value);
+      final reductionTarget = directTotal.clamp(0, allocationTotal).toInt();
+      final allocationReductions = AccountingCalculations.proportionalReductions(
+        target: reductionTarget,
+        rows: [
+          for (final entry in segmentAllocations.entries)
+            {'id': entry.key, 'amount': entry.value},
+        ],
       );
+      final allocations = <int, int>{
+        for (final entry in segmentAllocations.entries)
+          entry.key: (entry.value - (allocationReductions[entry.key] ?? 0))
+              .clamp(0, entry.value).toInt(),
+      };
       final distributionDate = endExclusive.subtract(const Duration(microseconds: 1));
       var count = 0;
       for (final p in ps) {
