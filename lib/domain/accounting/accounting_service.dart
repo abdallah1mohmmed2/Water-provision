@@ -2856,6 +2856,32 @@ class AccountingService {
               (segmentAllocations[entry.key] ?? 0) + entry.value;
         }
       }
+      // Use the same whole-period profit basis as the financial summary for
+      // the final cap. Segment allocations still preserve partner registration
+      // dates, but they must never make the distributable total differ from
+      // the authoritative period summary (notably work-price differences).
+      final periodRevenue = await totalFor(
+        "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+        args,
+      );
+      final periodExpenses = await totalFor(
+        "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+        args,
+      );
+      final periodWages = await totalFor(
+        "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+        args,
+      );
+      final periodWorkDifference = await totalFor(
+        "SELECT COALESCE(SUM(work_difference_snapshot),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
+        args,
+      );
+      profit = AccountingCalculations.distributableProfit(
+        totalRevenue: periodRevenue - periodWorkDifference,
+        generalExpenses: periodExpenses,
+        workerEntitlements: periodWages,
+      );
+
       final distributionRef = start.millisecondsSinceEpoch;
       final already = await tx.rawQuery(
         "SELECT pt.id FROM partner_transactions pt JOIN partners p ON p.id=pt.partner_id WHERE p.station_id=? AND pt.reference_type='profit_distribution' AND pt.reference_id=? LIMIT 1",
