@@ -3550,11 +3550,19 @@ void main() {
       dieselPrice: 0,
       solarRate: 0,
       thirdRate: 0,
-      cloudMinutes: 0,
+      // نصف مدة السقاية غيم؛ أجر العامل يجب أن يعتمد على 30 دقيقة صافية فقط.
+      cloudMinutes: 30,
       paidAmount: 0,
     );
+    final irrigationRow = await db.query(
+      'SELECT minutes,cloud_minutes,chargeable_minutes FROM irrigations WHERE id=?',
+      args: [irrigation],
+    );
+    expect(irrigationRow.single['minutes'], 60);
+    expect(irrigationRow.single['cloud_minutes'], 30);
+    expect(irrigationRow.single['chargeable_minutes'], 30);
     final before = await repo.partyFinancialSummary('worker', worker);
-    expect(before['earnings'], 500);
+    expect(before['earnings'], 250);
     await svc.cancelIrrigation(irrigation, 1, 'اختبار إلغاء استحقاق العامل');
     final after = await repo.partyFinancialSummary('worker', worker);
     expect(after['earnings'], 0);
