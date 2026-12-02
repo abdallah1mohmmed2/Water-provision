@@ -216,11 +216,13 @@ class ReportService {
          FROM payments p
          LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id
          LEFT JOIN cashboxes c ON c.id=p.cashbox_id
-         WHERE p.station_id=? AND p.$partyColumn=? AND p.status='posted'
+         WHERE (p.station_id=? OR (p.station_id IS NULL AND EXISTS(
+                  SELECT 1 FROM $table party WHERE party.id=p.$partyColumn AND party.station_id=?)))
+           AND p.$partyColumn=? AND p.status='posted'
            AND (? IS NULL OR date(p.date)>=date(?))
            AND (? IS NULL OR date(p.date)<=date(?))
          ORDER BY p.date,p.id""",
-      [station, partyId, dateFrom, dateFrom, dateTo, dateTo],
+      [station, station, partyId, dateFrom, dateFrom, dateTo, dateTo],
     );
     final expenses = await repo.db.rawQuery(
       """SELECT e.id,e.date,e.amount,e.title,e.category,e.notes,
@@ -228,11 +230,13 @@ class ReportService {
          FROM expenses e
          LEFT JOIN payment_methods pm ON pm.id=e.payment_method_id
          LEFT JOIN cashboxes c ON c.id=e.cashbox_id
-         WHERE e.station_id=? AND e.$partyColumn=? AND e.status='posted'
+         WHERE (e.station_id=? OR (e.station_id IS NULL AND EXISTS(
+                  SELECT 1 FROM $table party WHERE party.id=e.$partyColumn AND party.station_id=?)))
+           AND e.$partyColumn=? AND e.status='posted'
            AND (? IS NULL OR date(e.date)>=date(?))
            AND (? IS NULL OR date(e.date)<=date(?))
          ORDER BY e.date,e.id""",
-      [station, partyId, dateFrom, dateFrom, dateTo, dateTo],
+      [station, station, partyId, dateFrom, dateFrom, dateTo, dateTo],
     );
     final movements = <Map<String, Object?>>[
       for (final row in payments)
