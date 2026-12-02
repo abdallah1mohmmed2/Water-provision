@@ -13269,8 +13269,14 @@ class _ReportsState extends State<ReportsPage> {
     if (const ['expenses_diesel','expenses_solar','expenses_combined'].contains(k)) {
       if (!mounted) return;
       final source = k == 'expenses_diesel' ? 'diesel' : k == 'expenses_solar' ? 'solar' : 'all';
+      // Expense reports default to the complete stored history. The generic
+      // reports dashboard may carry an automatic current-period range, which
+      // can hide older expense records and make every summary card appear 0.
+      // Preserve a date range only when the user explicitly selected it.
       Navigator.push(context, MaterialPageRoute(builder: (_) => ExpensesDetailedReportPage(
-        widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to,
+        widget.r, autoSelectPeriod: false,
+        initialFrom: _dateFilterEdited ? from : null,
+        initialTo: _dateFilterEdited ? to : null,
         initialCategory: category, initialStatus: status,
         initialExpenseSystemType: source, allowSourceSwitch: currentType == 'equivalent_hybrid',
       )));
