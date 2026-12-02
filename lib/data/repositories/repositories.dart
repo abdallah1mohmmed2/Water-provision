@@ -4141,13 +4141,29 @@ class StationRepository {
             snapshotByPartner[id] ??= row['ownership_snapshot'];
           }
 
-          final remainingProfit = (profit - directTotal).clamp(0, profit).toInt();
           final allocations = hasPostedDistribution
               ? <int, int>{}
-              : AccountingCalculations.partnerDistributionAmounts(
-                  distributable: remainingProfit,
-                  partners: ps,
+              : await accounting.previewPartnerProfitAllocations(
+                  from: effectiveFrom,
+                  to: effectiveTo,
                 );
+          if (!hasPostedDistribution) {
+            final allocationTotal = allocations.values.fold<int>(
+              0, (sum, amount) => sum + amount,
+            );
+            final reductions = AccountingCalculations.proportionalReductions(
+              target: directTotal.clamp(0, allocationTotal).toInt(),
+              rows: [
+                for (final entry in allocations.entries)
+                  {'id': entry.key, 'amount': entry.value},
+              ],
+            );
+            for (final entry in allocations.entries.toList()) {
+              allocations[entry.key] =
+                  (entry.value - (reductions[entry.key] ?? 0))
+                      .clamp(0, entry.value).toInt();
+            }
+          }
           final reportPartners = allPartners.where((p) {
             final id = (p['id'] as num).toInt();
             return (p['active'] as num?)?.toInt() == 1 ||
