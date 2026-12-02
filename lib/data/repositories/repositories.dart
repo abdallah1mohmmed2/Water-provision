@@ -3283,8 +3283,13 @@ class StationRepository {
             w += ' AND category=?';
             a.add(category);
           }
-          if (expenseSystemType != null && expenseSystemType != 'all') {
-            w += ' AND expense_system_type=?';
+          if (expenseSystemType != null &&
+              expenseSystemType != 'all' &&
+              currentSystemType == 'equivalent_hybrid') {
+            // Hybrid source reports must also include legacy/unassigned shared
+            // station expenses; regular diesel/solar stations have one source
+            // and their records commonly carry the shared compatibility value.
+            w += " AND (expense_system_type=? OR expense_system_type='shared' OR expense_system_type IS NULL)";
             a.add(expenseSystemType);
           }
           return db.rawQuery(
