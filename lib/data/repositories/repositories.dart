@@ -3922,12 +3922,6 @@ class StationRepository {
             from: from,
             to: to,
           );
-          final netProfitByPartner = <int, int>{
-            for (final profitRow in partnerProfitRows)
-              if (profitRow['id'] is num)
-                (profitRow['id'] as num).toInt():
-                    (profitRow['net_amount'] as num?)?.round() ?? 0,
-          };
 
           for (final partner in selectedPartners) {
             final id = (partner['id'] as num).toInt();
