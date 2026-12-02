@@ -73,4 +73,24 @@ void main() {
       14500,
     );
   });
+  test('nets cancelled partner irrigation profit shares in PDF summary', () {
+    final rows = <Map<String, Object?>>[
+      {'type': 'share_accrual', 'signed_amount': 360773},
+      {'type': 'share_accrual', 'signed_amount': 19273},
+      {
+        'type': 'irrigation_reversal',
+        'signed_amount': -73957,
+        'notes': 'عكس نصيب الشريك من سقاية ملغاة',
+      },
+      // A reversal of a partner's irrigation charge is not a profit reversal.
+      {
+        'type': 'irrigation_reversal',
+        'signed_amount': 15000,
+        'notes': 'عكس سقاية الشريك',
+      },
+    ];
+
+    expect(partnerStatementNetProfit(rows), 306089);
+  });
+
 }
