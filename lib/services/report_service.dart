@@ -251,7 +251,7 @@ class ReportService {
       for (final row in payments)
         <String, Object?>{
           'id': row['id'], 'date': row['date'], 'amount': row['amount'],
-          'movement': row['movement'], 'title': 'سند قبض/صرف',
+          'movement': partyType == 'beneficiary' ? 'قبض من المستفيد' : 'صرف للشخص', 'title': 'سند قبض/صرف',
           'notes': row['notes'], 'reference': row['reference_number'],
           'method': row['method_name'], 'cashbox': row['cashbox_name'],
           'currency': '',
@@ -259,7 +259,7 @@ class ReportService {
       for (final row in expenses)
         <String, Object?>{
           'id': row['id'], 'date': row['date'], 'amount': row['amount'],
-          'movement': 'مصروف نقدي', 'title': row['title'],
+          'movement': 'مصروف مرتبط بالشخص', 'title': row['title'],
           'notes': row['notes'], 'reference': null,
           'method': row['method_name'], 'cashbox': row['cashbox_name'],
           'currency': '',
@@ -278,9 +278,9 @@ class ReportService {
     for (final row in movements) {
       final amount = (row['amount'] as num?) ?? 0;
       switch (row['movement']) {
-        case 'قبض من الشخص': totalReceived += amount;
-        case 'دفع للشخص': totalPaid += amount;
-        case 'مصروف نقدي': totalExpenses += amount;
+        case 'قبض من المستفيد': totalReceived += amount;
+        case 'صرف للشخص': totalPaid += amount;
+        case 'مصروف مرتبط بالشخص': totalExpenses += amount;
       }
     }
     final title = 'تقرير الحركات النقدية — ${labels[partyType]} $personName';
@@ -293,11 +293,17 @@ class ReportService {
       attachments: 'الفترة: ${dateFrom ?? 'من البداية'} إلى ${dateTo ?? 'الآن'}',
       fileName: _pdfFileName(title),
       reportTitle: title,
-      summaryBoxes: [
-        StatBoxData(number: '1', title: 'المبالغ المستلمة', value: money.format(totalReceived)),
-        StatBoxData(number: '2', title: 'المدفوعات', value: money.format(totalPaid)),
-        StatBoxData(number: '3', title: 'المصروفات', value: money.format(totalExpenses)),
-      ],
+      summaryBoxes: partyType == 'beneficiary'
+          ? [
+              StatBoxData(number: '1', title: 'المقبوض من المستفيد', value: money.format(totalReceived)),
+              StatBoxData(number: '2', title: 'المدفوعات', value: money.format(totalPaid)),
+              StatBoxData(number: '3', title: 'المصروفات المرتبطة', value: money.format(totalExpenses)),
+            ]
+          : [
+              StatBoxData(number: '1', title: 'المبالغ المصروفة للشخص', value: money.format(totalPaid)),
+              StatBoxData(number: '2', title: 'المصروفات المرتبطة بالشخص', value: money.format(totalExpenses)),
+              StatBoxData(number: '3', title: 'إجمالي الصرف والحركات', value: money.format(totalPaid + totalExpenses), isLarge: true),
+            ],
       columns: const ['التاريخ', 'نوع الحركة', 'المبلغ', 'البيان والتفاصيل'],
       rows: [
         for (final row in movements)
@@ -317,7 +323,12 @@ class ReportService {
           ],
       ],
       footerTotalRow: [
-        'الإجمالي', '', money.format(totalReceived + totalPaid + totalExpenses), '',
+        partyType == 'beneficiary' ? 'إجمالي الحركات' : 'إجمالي الصرف',
+        '',
+        money.format(partyType == 'beneficiary'
+            ? totalReceived + totalPaid + totalExpenses
+            : totalPaid + totalExpenses),
+        '',
       ],
       minTableRows: 1,
       thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
