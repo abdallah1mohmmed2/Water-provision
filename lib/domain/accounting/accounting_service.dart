@@ -3205,6 +3205,8 @@ class AccountingService {
     required int amount,
     required DateTime date,
     double? percentage,
+    double? ownershipSnapshot,
+    String? notes,
     int? userId,
   }) async => database.transaction((tx) async {
     if (amount <= 0) {
@@ -3230,7 +3232,8 @@ class AccountingService {
       'type': 'share_accrual',
       'reference_type': 'standalone_share',
       'amount': amount,
-      'ownership_snapshot': percentage,
+      'ownership_snapshot': ownershipSnapshot ?? percentage,
+      'notes': notes?.trim().isEmpty == true ? null : notes?.trim(),
       'created_by': userId,
     });
     // حصة الشريك من الأرباح توزيع على الملكية (حقوق ملكية 3200) وليست مصروف عمال 5000.
