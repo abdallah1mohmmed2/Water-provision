@@ -15632,7 +15632,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
           spacing: 8,
           runSpacing: 8,
           children: [
-            _kpi('إجمالي الإيرادات بعد خصم الغيم',_money(_n(irrigationAudit['irrigation_total'])),Icons.trending_up_rounded,_reportGreen),
+            _kpi('إجمالي الإيرادات بعد خصم الغيم',_money(_n(irrigationAudit['irrigation_net_total'])),Icons.trending_up_rounded,_reportGreen),
             _kpi('المصروفات العامة',_money(expenses),Icons.receipt_long_rounded,_reportOrange),
             _kpi('مصروف أجور الفترة',_money(workers),Icons.engineering_rounded,_reportOliveDark),
             _kpi('إجمالي مستحقات العمال',_money(workerDue),Icons.badge_rounded,_reportOliveDark),
