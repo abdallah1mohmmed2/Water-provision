@@ -1853,9 +1853,9 @@ void main() {
 
       final accountRows = await db.query("SELECT code,id FROM accounts WHERE code IN ('1000','4000')");
       final accounts = {for (final row in accountRows) '${row['code']}': row['id']};
-      Future<void> addRevenue(int stationId, int amount) async {
+      Future<void> addRevenue(int stationId, int amount, DateTime date) async {
         final entryId = await db.insert('journal_entries', {
-          'station_id': stationId, 'date': DateTime(2030, 12, 31, 12).toIso8601String(),
+          'station_id': stationId, 'date': date.toIso8601String(),
           'reference_type': 'test_station_profit', 'description': 'إيراد اختبار محطتين',
           'status': 'posted', 'created_at': DateTime.now().toIso8601String(),
         });
@@ -1868,19 +1868,33 @@ void main() {
           'debit': 0, 'credit': amount,
         });
       }
-      await addRevenue(stationA, 10000);
-      await addRevenue(stationB, 20000);
+      await addRevenue(stationA, 10000, DateTime(2030, 6, 30, 12));
+      await addRevenue(stationA, 10000, DateTime(2030, 12, 31, 12));
+      await addRevenue(stationB, 20000, DateTime(2030, 12, 31, 12));
+
+      // Partner C is registered after the June income. The audit timestamp
+      // is set to July so only December's irrigation-period income can accrue.
+      await db.update('settings', {'value': '$pumpA'}, 'key=?', ['selected_pump_id']);
+      final partnerC = await repo.createPartner(
+        name: 'شريك دخل بعد الإيراد', mode: 'shares', shares: 1,
+      );
+      await db.update(
+        'audit_logs',
+        {'created_at': DateTime(2030, 7, 1).toIso8601String()},
+        "table_name='partners' AND record_id=? AND operation='create'",
+        [partnerC],
+      );
 
       final from = DateTime(2030, 1, 1), to = DateTime(2030, 12, 31);
-      await db.update('settings', {'value': '$pumpA'}, 'key=?', ['selected_pump_id']);
       expect(await svc.accrueMonthlySalaries(month: DateTime(2030, 12, 1)), 1);
       final partnersA = await repo.partners();
       expect(partnersA.any((row) => row['id'] == partnerA), isTrue);
+      expect(partnersA.any((row) => row['id'] == partnerC), isTrue);
       expect(partnersA.any((row) => row['id'] == partnerB), isFalse);
       final summaryA = await repo.partnerProfitSummary(from: from, to: to);
-      expect(summaryA['revenue'], 10000);
+      expect(summaryA['revenue'], 20000);
       expect(summaryA['workers'], 300);
-      expect(await svc.distributePartnerProfits(from: from, to: to), 1);
+      expect(await svc.distributePartnerProfits(from: from, to: to), 2);
 
       await db.update('settings', {'value': '$pumpB'}, 'key=?', ['selected_pump_id']);
       expect(await svc.accrueMonthlySalaries(month: DateTime(2030, 12, 1)), 1);
@@ -1890,17 +1904,22 @@ void main() {
       final summaryB = await repo.partnerProfitSummary(from: from, to: to);
       expect(summaryB['revenue'], 20000);
       expect(summaryB['workers'], 500);
-      // كلا التوزيعين لهما مرجع الفترة نفسه، لكنهما مستقلان لأن المحطة مختلفة.
+      // Same period key, isolated by station; station A also proves partner
+      // C cannot claim the June revenue predating the registration audit.
       expect(await svc.distributePartnerProfits(from: from, to: to), 1);
 
-      for (final pair in [(stationA, partnerA), (stationB, partnerB)]) {
-        final (stationId, partnerId) = pair;
+      for (final expectation in [
+        (stationA, partnerA, 14850),
+        (stationA, partnerC, 4850),
+        (stationB, partnerB, 19500),
+      ]) {
+        final (stationId, partnerId, expectedAmount) = expectation;
         final distribution = await db.query(
           "SELECT id,amount FROM partner_transactions WHERE partner_id=? AND reference_type='profit_distribution'",
           args: [partnerId],
         );
         expect(distribution, hasLength(1));
-        expect(distribution.single['amount'], stationId == stationA ? 9700 : 19500);
+        expect(distribution.single['amount'], expectedAmount);
         final journal = await db.query(
           "SELECT station_id,date FROM journal_entries WHERE reference_type='partner' AND reference_id=?",
           args: [distribution.single['id']],
