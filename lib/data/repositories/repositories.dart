@@ -4161,6 +4161,7 @@ class StationRepository {
             [stationId, start, endExclusive],
           );
           final directByPartner = <int, int>{};
+          final adjustmentsByPartner = <int, int>{};
           var directTotal = 0;
           for (final row in directRows) {
             final original = ((row['amount'] as num?)?.round() ?? 0)
@@ -4169,11 +4170,15 @@ class StationRepository {
             final adjusted = ((row['adjusted'] as num?)?.round() ?? 0)
                 .clamp(0, original)
                 .toInt();
-            final available = (original - adjusted).clamp(0, original).toInt();
             final partnerId = (row['partner_id'] as num).toInt();
+            // Keep gross entitlement intact. A posted share adjustment reduces
+            // the partner's net amount, not the gross earnings displayed by the
+            // report or the irrigation statement.
             directByPartner[partnerId] =
-                (directByPartner[partnerId] ?? 0) + available;
-            directTotal += available;
+                (directByPartner[partnerId] ?? 0) + original;
+            adjustmentsByPartner[partnerId] =
+                (adjustmentsByPartner[partnerId] ?? 0) + adjusted;
+            directTotal += original;
           }
           // إذا رُحّل توزيع هذه الفترة، فمصدر الحقيقة هو سجل الترحيل نفسه:
           // amount هو المبلغ الفعلي وownership_snapshot هو أساس الملكية وقت الترحيل.
@@ -4261,8 +4266,11 @@ class StationRepository {
               'share_amount': shareOfRemaining,
               'gross_amount': gross,
               'partner_expenses': personalExpenses,
-              'net_amount': gross - personalExpenses,
-              'amount': gross - personalExpenses,
+              'share_adjustments': adjustmentsByPartner[id] ?? 0,
+              'net_amount':
+                  gross - personalExpenses - (adjustmentsByPartner[id] ?? 0),
+              'amount':
+                  gross - personalExpenses - (adjustmentsByPartner[id] ?? 0),
               'period_revenue': summary['revenue'],
               'period_expenses': summary['expenses'],
               'period_workers': summary['workers'],
