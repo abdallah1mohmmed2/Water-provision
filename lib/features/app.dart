@@ -2347,7 +2347,6 @@ class _DashboardState extends State<DashboardPage> {
       ('تقرير الشركاء العام', 'partner_profit_distribution', Icons.groups_rounded),
       ('تقرير العمال', 'worker_transactions', Icons.engineering_rounded),
       ('تقرير الفواتير', 'invoices', Icons.receipt_long_rounded),
-      ('تقرير المستفيدين', 'beneficiary_statement', Icons.people_alt_rounded),
       ('تقرير المديونيات', 'debts', Icons.account_balance_wallet_rounded),
     ];
     final scheme = Theme.of(context).colorScheme;
@@ -2377,7 +2376,7 @@ class _DashboardState extends State<DashboardPage> {
                 style: TextStyle(color: scheme.onSurface, fontSize: 17, fontWeight: FontWeight.w900),
               ),
             ),
-            Text('6 تقارير', style: TextStyle(color: cyan.withValues(alpha: .8), fontSize: 10)),
+            Text('5 تقارير', style: TextStyle(color: cyan.withValues(alpha: .8), fontSize: 10)),
           ]),
           const SizedBox(height: 8),
           Text(
@@ -14113,18 +14112,40 @@ class _DebtsReportState extends State<DebtsReportPage>{
           ]))),
           IconButton(onPressed:()=>_setDebtMonth(DateTime(month.year,month.month+1,1)),tooltip:'الشهر التالي',icon:const Icon(Icons.chevron_left_rounded)),
         ]),
-        TextField(onChanged:(v)=>setState(()=>search=v),decoration:InputDecoration(labelText:'بحث باسم الحساب أو الهاتف',prefixIcon:Icon(Icons.search_rounded),border:OutlineInputBorder())),SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[ChoiceChip(label:Text('الكل'),selected:view=='all',onSelected:(_)=>setState(()=>view='all')),ChoiceChip(label:Text('عليه'),selected:view=='alayh',selectedColor:_reportOrange.withValues(alpha: .18),onSelected:(_)=>setState(()=>view='alayh')),ChoiceChip(label:Text('له'),selected:view=='lah',selectedColor:_reportGreen.withValues(alpha: .18),onSelected:(_)=>setState(()=>view='lah')),ChoiceChip(label:Text('متوازن'),selected:view=='balanced',onSelected:(_)=>setState(()=>view='balanced'))])])),SizedBox(height:12),Row(children:[_kpi('عدد الحسابات','${visible.length}',Icons.groups_rounded,_reportOliveDark),SizedBox(width:8),_kpi('إجمالي عليه',money(totalAlayh),Icons.arrow_upward_rounded,_reportOrange),SizedBox(width:8),_kpi('إجمالي له',money(totalLah),Icons.arrow_downward_rounded,_reportGreen)]),
-const SizedBox(height:10),
-Row(children:[
-  _kpi(
-    'صافي المتبقي (له / عليه)',
-    totals.netLabel((amount) => money(amount)),
-    Icons.account_balance_rounded,
-    totals.net > 0 ? _reportOrange
-        : totals.net < 0 ? _reportGreen : _reportOliveDark,
+        TextField(onChanged:(v)=>setState(()=>search=v),decoration:InputDecoration(labelText:'بحث باسم الحساب أو الهاتف',prefixIcon:Icon(Icons.search_rounded),border:OutlineInputBorder())),SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[ChoiceChip(label:Text('الكل'),selected:view=='all',onSelected:(_)=>setState(()=>view='all')),ChoiceChip(label:Text('عليه'),selected:view=='alayh',selectedColor:_reportOrange.withValues(alpha: .18),onSelected:(_)=>setState(()=>view='alayh')),ChoiceChip(label:Text('له'),selected:view=='lah',selectedColor:_reportGreen.withValues(alpha: .18),onSelected:(_)=>setState(()=>view='lah')),ChoiceChip(label:Text('متوازن'),selected:view=='balanced',onSelected:(_)=>setState(()=>view='balanced'))])])),SizedBox(height:14),
+Container(
+  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+  decoration: BoxDecoration(
+    color: _reportSurface,
+    borderRadius: BorderRadius.circular(22),
+    border: Border.all(color: _reportLine),
+    boxShadow: [
+      BoxShadow(color: _reportOlive.withValues(alpha: .16), blurRadius: 22, offset: const Offset(0, 8)),
+    ],
   ),
-]),
-SizedBox(height:10),Container(padding:EdgeInsets.all(15),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(19),border:Border.all(color:_reportLine)),child:Row(children:[Icon(Icons.warning_amber_rounded,color:_reportOrange),SizedBox(width:8),Text('حسابات عليها مبالغ',style:TextStyle(fontWeight:FontWeight.w800)),Spacer(),Text('$onCount حساب',style:TextStyle(color:_reportOrange,fontWeight:FontWeight.w900))])),SizedBox(height:18),Row(children:[Icon(Icons.view_list_rounded,color:_reportOliveDark),SizedBox(width:8),Text('كشف الحسابات',style:TextStyle(fontWeight:FontWeight.w900,fontSize:19,color:_reportInk)),Spacer(),Text('${visible.length} نتيجة',style:TextStyle(color:_reportInk.withValues(alpha: .55),fontSize:12))]),SizedBox(height:10),if(visible.isEmpty)Container(padding:EdgeInsets.all(30),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20)),child:Column(children:[Icon(Icons.inbox_rounded,size:42,color:_reportOlive),SizedBox(height:8),Text('لا توجد حسابات مطابقة للفلاتر')]))else ...[for(final x in visible.take(300))_card(x)]])));}
+  child: Row(children: [
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('عدد الحسابات', style: TextStyle(color: _reportInk.withValues(alpha: .58), fontSize: 11)),
+      const SizedBox(height: 5),
+      Text('${visible.length}', style: TextStyle(color: _reportInk, fontSize: 21, fontWeight: FontWeight.w900)),
+    ])),
+    Container(width: 1, height: 42, color: _reportLine),
+    const SizedBox(width: 12),
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('إجمالي له', style: TextStyle(color: _reportGreen, fontSize: 11, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 5),
+      Text(money(totalLah), style: TextStyle(color: _reportGreen, fontSize: 16, fontWeight: FontWeight.w900)),
+    ])),
+    Container(width: 1, height: 42, color: _reportLine),
+    const SizedBox(width: 12),
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('إجمالي عليه', style: TextStyle(color: _reportOrange, fontSize: 11, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 5),
+      Text(money(totalAlayh), style: TextStyle(color: _reportOrange, fontSize: 16, fontWeight: FontWeight.w900)),
+    ])),
+  ]),
+),
+SizedBox(height:18),Row(children:[Icon(Icons.view_list_rounded,color:_reportOliveDark),SizedBox(width:8),Text('كشف الحسابات',style:TextStyle(fontWeight:FontWeight.w900,fontSize:19,color:_reportInk)),Spacer(),Text('${visible.length} نتيجة',style:TextStyle(color:_reportInk.withValues(alpha: .55),fontSize:12))]),SizedBox(height:10),if(visible.isEmpty)Container(padding:EdgeInsets.all(30),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20)),child:Column(children:[Icon(Icons.inbox_rounded,size:42,color:_reportOlive),SizedBox(height:8),Text('لا توجد حسابات مطابقة للفلاتر')]))else ...[for(final x in visible.take(300))_card(x)]])));}
 }
 
 class RevenueCollectionsReportPage extends StatefulWidget {
