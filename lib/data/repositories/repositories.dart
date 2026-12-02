@@ -2882,7 +2882,7 @@ class StationRepository {
           .clamp(0, 100000000)
           .toInt();
       final originalMinutes =
-          ((row['minutes'] as num?)?.toInt() ?? 0).clamp(0, 100000000);
+          ((row['minutes'] as num?)?.toInt() ?? 0).clamp(0, 100000000).toInt();
       final rate = type == 'solar' || (type == 'equivalent_hybrid' && source == 'solar')
           ? ((row['solar_hourly_rate_snapshot'] as num?)?.toInt() ?? 0)
           : type == 'equivalent_hybrid'
