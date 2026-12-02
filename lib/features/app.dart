@@ -16108,7 +16108,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
           ? '${p['ownership_percentage'] ?? 0}%'
           : '${p['shares_count'] ?? 0} حصة';
 
-      final profitTotalRow = partnerStatementPdfProfitSummary(rows);
+      final profitTotalRow = partnerStatementPdfNetProfitSummary(rows);
       final orderedRows = rows
           .where((row) => row['type'] != 'partner_profit_total')
           .toList()
@@ -16208,7 +16208,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
       final fin=partnerStatementPdfFinancialMovements(rows).reversed.toList();
       final lh=fin.fold<int>(0,(s,x)=>s+_n(x['lah']));final ah=fin.fold<int>(0,(s,x)=>s+_n(x['alayh']));
       final table=<List<String>>[];for(final x in fin){table.add([_date(x['date']),'${x['description']??_type(x['type'])}',_n(x['lah'])==0?'—':money(_n(x['lah'])),_n(x['alayh'])==0?'—':money(_n(x['alayh'])),PartyStatementBalanceDisplay.format(x,money:(v)=>NumberFormat('#,##0').format(v))]);}
-      final close=partnerStatementPdfProfitSummary(rows);final now=AppClock.now();String fmt(int v)=>NumberFormat('#,##0').format(v);
+      final close=partnerStatementPdfNetProfitSummary(rows);final now=AppClock.now();String fmt(int v)=>NumberFormat('#,##0').format(v);
       await OfficialReportTemplate.preview(rightHeader1:cfg['station_name']??'منظومة السقيا',rightHeader2:cfg['organization_name']??'الإدارة المالية',rightHeader3:'النوع الثالث — شمسي وديزل',date:DateFormat('yyyy/MM/dd').format(now),refNumber:'HP-${DateFormat('yyMMdd-HHmm').format(now)}',attachments:'الفترة: ${from==null?'من البداية':DateFormat('yyyy/MM/dd').format(from!)} إلى ${to==null?'حتى اليوم':DateFormat('yyyy/MM/dd').format(to!)}',reportTitle:'كشف حساب الشريك — ${p['name']??''}',summaryBoxes:[
         StatBoxData(number:'1',title:'سقايات شمسي',value:'${agg('solar','operations')} • ${(agg('solar','minutes')/60).toStringAsFixed(2)} ساعة',isBlueTint:true),
         StatBoxData(number:'2',title:'قيمة شمسي',value:'${fmt(agg('solar','amount'))} ريال'),
