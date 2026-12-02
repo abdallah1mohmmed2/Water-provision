@@ -2777,6 +2777,7 @@ class AccountingService {
     return database.transaction((tx) async {
       final stationId = await _selectedStationIdTx(tx);
       await _assertPeriodRangeOpen(tx, start, endExclusive, stationId: stationId);
+      final args = [stationId, start.toIso8601String(), endExclusive.toIso8601String()];
       // Calculate each time segment against partners registered by that
       // segment. The immutable create audit event provides the registration
       // timestamp; legacy partners without one remain eligible from period start.
