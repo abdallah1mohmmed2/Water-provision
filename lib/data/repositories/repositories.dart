@@ -14,6 +14,7 @@ import '../../domain/maintenance/diesel_oil_service.dart';
 import '../../domain/accounting/balance_sql.dart';
 import '../../domain/accounting/calculations.dart';
 import '../../services/sync_coordinator.dart';
+import '../../services/partner_statement_pdf_rows.dart';
 
 class StationRepository {
   final AppDatabase db;
@@ -3898,14 +3899,7 @@ class StationRepository {
             // الاستحقاقات المباشرة والتوزيعات، مطروحًا منها تسويات فائض الحصة.
             // في الأستاذ تظهر التسوية باسم reference_type، وفي مسار السجلات
             // القديمة قد تظهر باسم share_adjustment؛ يجب احتساب الحالتين مرة واحدة.
-            final profitRows = periodTransactions.where((row) =>
-              row['type'] == 'share_accrual' ||
-              row['type'] == 'irrigation_profit' ||
-              row['type'] == 'partner_profit_adjustment' ||
-              row['type'] == 'share_adjustment'
-            ).toList();
-            final totalProfit = profitRows.fold<int>(0, (sum, row) =>
-              sum + ((row['signed_amount'] as num?)?.round() ?? 0));
+            final totalProfit = partnerStatementNetProfit(periodTransactions);
 
             rows.addAll(periodTransactions.where((row) =>
               row['type'] != 'share_accrual' &&
