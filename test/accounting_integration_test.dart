@@ -3563,6 +3563,12 @@ void main() {
     expect(irrigationRow.single['chargeable_minutes'], 30);
     final before = await repo.partyFinancialSummary('worker', worker);
     expect(before['earnings'], 250);
+    final statementBefore = await repo.report('worker_transactions', workerId: worker);
+    expect(
+      statementBefore.singleWhere((row) => row['type'] == 'worker_income_total')['signed_amount'],
+      250,
+      reason: 'إجمالي دخل كشف العامل يجب أن يستخدم الدقائق الصافية بعد الغيم',
+    );
     await svc.cancelIrrigation(irrigation, 1, 'اختبار إلغاء استحقاق العامل');
     final after = await repo.partyFinancialSummary('worker', worker);
     expect(after['earnings'], 0);
