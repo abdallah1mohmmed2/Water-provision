@@ -978,7 +978,14 @@ class ReportService {
       return switch ('$value') { 'diesel' => 'ديزل', 'solar' => 'شمسي', 'equivalent_hybrid' => 'النوع الثالث', _ => 'غير محدد' };
     }
     if (key == 'expense_system_type') {
-      return switch ('$value') { 'diesel' => 'ديزل', 'solar' => 'شمسي', 'shared' => 'مشترك / قديم', null || 'null' || '' => 'غير محدد', _ => '$value' };
+      final source = value == null ? '' : '$value';
+      if (source.isEmpty || source == 'null') return 'غير محدد';
+      return switch (source) {
+        'diesel' => 'ديزل',
+        'solar' => 'شمسي',
+        'shared' => 'مشترك / قديم',
+        _ => source,
+      };
     }
     if (key == 'status') return switch ('$value') { 'waiting'=>'منتظر','postponed'=>'مؤجل','running'=>'قيد التشغيل','completed'=>'مكتمل','new'=>'جديد','under_review'=>'قيد المراجعة','scheduled'=>'مجدول','accepted'=>'مقبول','cancelled'=>'ملغى','posted'=>'مرحل', _=> 'غير محدد' };
     if (key == 'movement_type') return '$value' == 'receipt' ? 'قبض' : '$value' == 'payment' ? 'صرف' : 'حركة';
