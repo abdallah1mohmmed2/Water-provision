@@ -3999,7 +3999,19 @@ class StationRepository {
             // الاستحقاقات المباشرة والتوزيعات، مطروحًا منها تسويات فائض الحصة.
             // في الأستاذ تظهر التسوية باسم reference_type، وفي مسار السجلات
             // القديمة قد تظهر باسم share_adjustment؛ يجب احتساب الحالتين مرة واحدة.
-            final totalProfit = partnerStatementNetProfit(periodTransactions);
+            // Match the partner details card: the PDF's total-profit row must
+            // use the same net_amount source (after the partner's own expenses),
+            // for the same selected period, rather than gross ledger accruals.
+            final partnerProfitRows = await report(
+              'partner_profit_distribution',
+              from: from,
+              to: to,
+            );
+            final partnerProfitRow = partnerProfitRows.where(
+              (profitRow) => (profitRow['id'] as num?)?.toInt() == id,
+            ).firstOrNull;
+            final totalProfit =
+                (partnerProfitRow?['net_amount'] as num?)?.round() ?? 0;
 
             rows.addAll(periodTransactions.where((row) =>
               (row['type'] != 'share_accrual' || row['standalone_share'] == true || row['reference_type'] == 'standalone_share') &&
