@@ -35,3 +35,27 @@ Map<String, Object?>? partnerStatementPdfProfitSummary(
   }
   return null;
 }
+
+/// Computes the net partner profit for the statement's profit-summary row.
+///
+/// Profit reversals are included only when they explicitly reverse the
+/// partner's irrigation share. Other irrigation reversals (for example,
+/// reversing an irrigation charge) must not be counted as profit adjustments.
+int partnerStatementNetProfit(Iterable<Map<String, Object?>> rows) {
+  const profitTypes = {
+    'share_accrual',
+    'irrigation_profit',
+    'partner_profit_adjustment',
+    'share_adjustment',
+  };
+  return rows.fold<int>(0, (total, row) {
+    final type = row['type'];
+    final signed = (row['signed_amount'] as num?)?.round() ?? 0;
+    if (profitTypes.contains(type)) return total + signed;
+    if (type == 'irrigation_reversal') {
+      final notes = '${row['notes'] ?? row['description'] ?? ''}'.trim();
+      if (notes.startsWith('عكس نصيب الشريك')) return total + signed;
+    }
+    return total;
+  });
+}
