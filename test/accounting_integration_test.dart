@@ -3559,6 +3559,12 @@ void main() {
     final after = await repo.partyFinancialSummary('worker', worker);
     expect(after['earnings'], 0);
     expect(after['balance'], 0);
+    final statementAfter = await repo.report('worker_transactions', workerId: worker);
+    expect(
+      statementAfter.singleWhere((row) => row['type'] == 'worker_income_total')['signed_amount'],
+      0,
+      reason: 'كشف العامل يجب أن يطرح الاستحقاق الذي عكسه إلغاء السقاية',
+    );
   });
 
   test('دفتر التسوية مستقل ولا يغيّر الأستاذ أو الصندوق', () async {
