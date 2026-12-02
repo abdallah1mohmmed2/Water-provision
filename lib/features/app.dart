@@ -13140,7 +13140,7 @@ class ReportsPage extends StatefulWidget {
   const ReportsPage(this.r, {this.initialReportKey, super.key});
   static const keys = [
     'invoices','irrigations','time_comparison','monthly_financial','global_financial','income',
-    'payment_methods','payment_log','expenses','cashboxes','queue_bookings',
+    'payment_methods','payment_log','expenses_diesel','expenses_solar','expenses_combined','cashboxes','queue_bookings',
     'beneficiary_statement','beneficiary_detailed','beneficiary_stats','needy',
     'diesel_inventory','activity_overview','oil_status','debts','beneficiary_list',
     'revenue_comparison','system_comparison','journal','ledger',
@@ -13234,9 +13234,14 @@ class _ReportsState extends State<ReportsPage> {
       Navigator.push(context, MaterialPageRoute(builder: (_) => InventoryMovementReportPage(widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to)));
       return;
     }
-    if (k == 'expenses') {
+    if (const ['expenses_diesel','expenses_solar','expenses_combined'].contains(k)) {
       if (!mounted) return;
-      Navigator.push(context, MaterialPageRoute(builder: (_) => ExpensesDetailedReportPage(widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to, initialCategory: category, initialStatus: status, initialExpenseSystemType: currentType == 'equivalent_hybrid' ? 'all' : currentType, allowSourceSwitch: currentType == 'equivalent_hybrid')));
+      final source = k == 'expenses_diesel' ? 'diesel' : k == 'expenses_solar' ? 'solar' : 'all';
+      Navigator.push(context, MaterialPageRoute(builder: (_) => ExpensesDetailedReportPage(
+        widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to,
+        initialCategory: category, initialStatus: status,
+        initialExpenseSystemType: source, allowSourceSwitch: currentType == 'equivalent_hybrid',
+      )));
       return;
     }
     if (k == 'invoices') {
@@ -13317,12 +13322,12 @@ class _ReportsState extends State<ReportsPage> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر إنشاء التقرير: $e')));
     }
   }
-  Future<void> printR(String k) async {try{if(k=='invoices'){final invoiceRows=await widget.r.report('invoices',from:from,to:to,systemType:'all');if(!mounted)return;await ReportService(widget.r).printInvoicesPdf(rows:invoiceRows,from:from,to:to);return;}if(k=='global_financial'){if(!mounted)return;final data=await GlobalFinancialReportService(widget.r).load(from:from,to:to);await GlobalFinancialReportService(widget.r).pdf(data);return;}final rows = await _rows(k);if(!mounted)return;await ReportService(widget.r).printPdf(k,from:from,to:to,beneficiaryId:bid,workerId:wid,partnerId:pid,systemType:type,cashboxId:cid,paymentMethodId:mid,category:category,status:status,sourceRows:rows);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}
+  Future<void> printR(String k) async {try{if(const ['expenses_diesel','expenses_solar','expenses_combined'].contains(k)){final source=k=='expenses_diesel'?'diesel':k=='expenses_solar'?'solar':'all';final title=source=='diesel'?'تقرير مصروفات تشغيل الديزل':source=='solar'?'تقرير مصروفات المنظومة الشمسية':'تقرير مصروفات التشغيل مجتمعة';await ReportService(widget.r).printPdf('expenses',from:from,to:to,category:category,status:status,expenseSystemType:source,reportTitleOverride:title,fileNameOverride:title);return;}if(k=='invoices'){final invoiceRows=await widget.r.report('invoices',from:from,to:to,systemType:'all');if(!mounted)return;await ReportService(widget.r).printInvoicesPdf(rows:invoiceRows,from:from,to:to);return;}if(k=='global_financial'){if(!mounted)return;final data=await GlobalFinancialReportService(widget.r).load(from:from,to:to);await GlobalFinancialReportService(widget.r).pdf(data);return;}final rows = await _rows(k);if(!mounted)return;await ReportService(widget.r).printPdf(k,from:from,to:to,beneficiaryId:bid,workerId:wid,partnerId:pid,systemType:type,cashboxId:cid,paymentMethodId:mid,category:category,status:status,sourceRows:rows);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}
   Widget sel<T>(String label,T? v,List<DropdownMenuItem<T>> items,ValueChanged<T?> f)=>SizedBox(width:205,child:DropdownButtonFormField<T>(initialValue:v,items:items,onChanged:f,decoration:InputDecoration(labelText:label,filled:true,fillColor:_reportSurface,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none))));
   IconData _icon(String k)=>switch(k){'invoices'=>Icons.receipt_long_rounded,'irrigations'=>Icons.water_drop_rounded,'payment_log'=>Icons.payments_rounded,'expenses'=>Icons.receipt_long_rounded,'journal'=>Icons.menu_book_rounded,'ledger'=>Icons.account_balance_rounded,'worker_transactions'=>Icons.engineering_rounded,'partner_accounts'=>Icons.groups_rounded,'beneficiary_statement'=>Icons.person_pin_rounded,'monthly_financial'=>Icons.insights_rounded,'cashboxes'=>Icons.account_balance_wallet_rounded,_=>Icons.analytics_rounded};
   String _group(String k)=>switch(k){
     'invoices'||'irrigations'||'time_comparison'||'income'||'monthly_financial'||'global_financial'||'revenue_comparison'||'system_comparison'=>'السقايات والإيرادات',
-    'expenses'||'cashboxes'||'payment_methods'||'payment_log'||'oil_status'||'diesel_inventory'=>'المالية والحركة',
+    'expenses_diesel'||'expenses_solar'||'expenses_combined'||'cashboxes'||'payment_methods'||'payment_log'||'oil_status'||'diesel_inventory'=>'المالية والحركة',
     'beneficiary_statement'||'beneficiary_detailed'||'beneficiary_stats'||'beneficiary_list'||'needy'||'debts'=>'كشوف الحساب',
     'journal'||'ledger'=>'دفتر الأستاذ',
     'worker_transactions'||'partner_accounts'||'partner_profit_distribution'||'queue_bookings'||'activity_overview'=>'التشغيل والمتابعة',
@@ -13337,7 +13342,9 @@ class _ReportsState extends State<ReportsPage> {
     'income'=>'مصادر الدخل حسب نوع المنظومة',
     'payment_methods'=>'إجمالي الاستخدام لكل طريقة دفع',
     'payment_log'=>'سجل عمليات القبض والصرف مع الطرف وطريقة الدفع والصندوق والتاريخ، وفلاتر الفترة وطريقة الدفع والصندوق',
-    'expenses'=>'توزيع المصروفات حسب التصنيف',
+    'expenses_diesel'=>'مصروفات مضخة الديزل فقط، مع معاينة مستقلة وPDF مخصص',
+    'expenses_solar'=>'مصروفات المنظومة الشمسية فقط، مع معاينة مستقلة وPDF مخصص',
+    'expenses_combined'=>'مصروفات الديزل والشمس معًا (للمحطة الهجينة) مع معاينة وPDF',
     'cashboxes'=>'الوارد والمنصرف والرصيد الحالي لكل صندوق',
     'queue_bookings'=>'حالة الطابور وطلبات الحجز',
     'beneficiary_statement'=>'كشف له وعليه للمستفيد مع الرصيد الجاري',
@@ -13358,9 +13365,13 @@ class _ReportsState extends State<ReportsPage> {
     'partner_profit_distribution'=>'صافي الربح بعد المصروفات والعمال وتوزيعه على الشركاء',
     _=>'معاينة البيانات والفلاتر والطباعة',
   };
-  bool _allowedReport(String k) => k == 'diesel_inventory'
-      ? const ['diesel', 'equivalent_hybrid'].contains(currentType)
-      : currentType == 'diesel' || k != 'oil_status';
+  bool _allowedReport(String k) {
+    if (k == 'diesel_inventory') return const ['diesel','equivalent_hybrid'].contains(currentType);
+    if (k == 'expenses_diesel') return const ['diesel','equivalent_hybrid'].contains(currentType);
+    if (k == 'expenses_solar') return const ['solar','equivalent_hybrid'].contains(currentType);
+    if (k == 'expenses_combined') return currentType == 'equivalent_hybrid';
+    return currentType == 'diesel' || k != 'oil_status';
+  }
   Widget _reportCard(String k){final title=ReportService.titles[k]??'تقرير';return Container(padding:EdgeInsets.all(18),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(22),border:Border.all(color:_reportLine),boxShadow:[BoxShadow(color:_reportOlive.withValues(alpha: .08),blurRadius:18,offset:Offset(0,7))]),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Row(children:[Container(width:44,height:44,decoration:BoxDecoration(color:_reportCream,borderRadius:BorderRadius.circular(14)),child:Icon(_icon(k),color:_reportOliveDark)),SizedBox(width:12),Expanded(child:Text(title,softWrap:true,style:TextStyle(fontWeight:FontWeight.w900,fontSize:16,color:_reportInk))),Icon(Icons.swipe_rounded,size:20,color:_reportOlive)]),SizedBox(height:14),Expanded(child:Align(alignment:Alignment.topRight,child:Text(_description(k),softWrap:true,style:TextStyle(color:_reportInk.withValues(alpha: .72),fontSize:13,height:1.5)))),SizedBox(height:10),Row(children:[Expanded(child:OutlinedButton.icon(onPressed:()=>previewR(k),style:OutlinedButton.styleFrom(foregroundColor:_reportOliveDark,side:BorderSide(color:_reportLine),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12))),icon:Icon(Icons.visibility_outlined,size:18),label:Text('معاينة كاملة'))),SizedBox(width:10),ReportPdfLongPress(
   enabled: true,
   onLongPress: () => ReportPdfPreviewService.shareOnLongPress(() => printR(k)),
@@ -14307,7 +14318,11 @@ class _ExpensesDetailedReportState extends State<ExpensesDetailedReportPage>{
   @override Widget build(BuildContext context){final total=rows.fold<int>(0,(s,x)=>s+_n(x['amount']));final posted=rows.where((x)=>x['status']=='posted').fold<int>(0,(s,x)=>s+_n(x['amount']));final cancelled=rows.where((x)=>x['status']=='cancelled').length;return Directionality(textDirection:TextDirection.rtl,child:Scaffold(backgroundColor:_reportCream,appBar:AppBar(backgroundColor:_reportCream,elevation:0,foregroundColor:_reportInk,title:Text(expenseSystemType=='diesel'?'مصروفات تشغيل الديزل':expenseSystemType=='solar'?'مصروفات المنظومة الشمسية':'المصروفات النثرية والتشغيلية',style:TextStyle(fontWeight:FontWeight.w900)),actions:[IconButton(onPressed:_load,tooltip:'تحديث',icon:Icon(Icons.refresh_rounded)),Padding(padding:EdgeInsetsDirectional.only(end:10),child:ReportPdfLongPress(
   onLongPress: () => ReportPdfPreviewService.shareOnLongPress(_print),
   child: FilledButton.icon(onPressed:_print,style:FilledButton.styleFrom(backgroundColor:_reportOliveDark,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(13))),icon:Icon(Icons.picture_as_pdf_rounded,size:18),label:Text('PDF')),
-))]),body:loading?Center(child:CircularProgressIndicator()):error!=null?ErrorBox(error!):ListView(padding:EdgeInsets.fromLTRB(18,4,18,30),children:[Container(padding:EdgeInsets.all(21),decoration:BoxDecoration(gradient:LinearGradient(colors:[_reportOliveDark,_reportOlive]),borderRadius:BorderRadius.circular(27)),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('لوحة المصروفات',style:TextStyle(color:Colors.white.withValues(alpha: .72),fontSize:12)),SizedBox(height:6),Text(expenseSystemType=='diesel'?'مصروفات تشغيل الديزل':expenseSystemType=='solar'?'مصروفات المنظومة الشمسية':'النثرية والتشغيلية',style:TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w900)),SizedBox(height:7),Text('التصنيف والمبلغ والصندوق وطريقة الدفع لكل عملية',style:TextStyle(color:Colors.white.withValues(alpha: .82),fontSize:11))]),),Icon(Icons.receipt_long_rounded,color:Colors.white,size:46)])),SizedBox(height:14),Container(padding:EdgeInsets.all(14),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20),border:Border.all(color:_reportLine)),child:Column(children:[TextField(onChanged:(v)=>setState(()=>search=v),decoration:InputDecoration(labelText:'بحث في البيان أو التصنيف أو الصندوق',prefixIcon:Icon(Icons.search_rounded),border:OutlineInputBorder())),SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[if(widget.allowSourceSwitch)DropdownButtonFormField<String>(initialValue:expenseSystemType,items:[DropdownMenuItem(value:'diesel',child:Text('الديزل فقط')),DropdownMenuItem(value:'solar',child:Text('الشمس فقط')),DropdownMenuItem(value:'all',child:Text('المصروفات مجتمعة'))],onChanged:(v){if(v!=null){setState(()=>expenseSystemType=v);_load();}},decoration:InputDecoration(labelText:'مصدر المصروف',border:OutlineInputBorder())),DropdownButtonFormField<String>(initialValue:category,items:[DropdownMenuItem<String>(value:null,child:Text('كل التصنيفات')),for(final v in ['workers','partners','fuel','oil','grease','maintenance','parts','transport','admin','other'])DropdownMenuItem(value:v,child:Text(categoryName(v)))],onChanged:(v){setState(()=>category=v);_load();},decoration:InputDecoration(labelText:'التصنيف',border:OutlineInputBorder())),DropdownButtonFormField<String>(initialValue:status,items:[DropdownMenuItem<String>(value:null,child:Text('كل الحالات')),for(final v in ['posted','cancelled','new','scheduled'])DropdownMenuItem(value:v,child:Text(statusName(v)))],onChanged:(v){setState(()=>status=v);_load();},decoration:InputDecoration(labelText:'الحالة',border:OutlineInputBorder())),OutlinedButton.icon(onPressed:()=>_pick(true),icon:Icon(Icons.calendar_today_rounded,size:16),label:Text(from==null?'من تاريخ':'من ${_date(from)}')),OutlinedButton.icon(onPressed:()=>_pick(false),icon:Icon(Icons.event_rounded,size:16),label:Text(to==null?'إلى تاريخ':'إلى ${_date(to)}')),
+))]),body:loading?Center(child:CircularProgressIndicator()):error!=null?ErrorBox(error!):ListView(padding:EdgeInsets.fromLTRB(18,4,18,30),children:[Container(padding:EdgeInsets.all(21),decoration:BoxDecoration(gradient:LinearGradient(colors:[_reportOliveDark,_reportOlive]),borderRadius:BorderRadius.circular(27)),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('لوحة المصروفات',style:TextStyle(color:Colors.white.withValues(alpha: .72),fontSize:12)),SizedBox(height:6),Text(expenseSystemType=='diesel'?'مصروفات تشغيل الديزل':expenseSystemType=='solar'?'مصروفات المنظومة الشمسية':'النثرية والتشغيلية',style:TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w900)),SizedBox(height:7),Text('التصنيف والمبلغ والصندوق وطريقة الدفع لكل عملية',style:TextStyle(color:Colors.white.withValues(alpha: .82),fontSize:11))]),),Icon(Icons.receipt_long_rounded,color:Colors.white,size:46)])),SizedBox(height:14),Container(padding:EdgeInsets.all(14),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20),border:Border.all(color:_reportLine)),child:Column(children:[TextField(onChanged:(v)=>setState(()=>search=v),decoration:InputDecoration(labelText:'بحث في البيان أو التصنيف أو الصندوق',prefixIcon:Icon(Icons.search_rounded),border:OutlineInputBorder())),SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[if(widget.allowSourceSwitch)Wrap(spacing:7,runSpacing:7,children:[
+ChoiceChip(label:Text('ديزل فقط'),selected:expenseSystemType=='diesel',onSelected:(v){if(v){setState(()=>expenseSystemType='diesel');_load();}}),
+ChoiceChip(label:Text('شمسي فقط'),selected:expenseSystemType=='solar',onSelected:(v){if(v){setState(()=>expenseSystemType='solar');_load();}}),
+ChoiceChip(label:Text('الاثنان معًا'),selected:expenseSystemType=='all',onSelected:(v){if(v){setState(()=>expenseSystemType='all');_load();}}),
+]),DropdownButtonFormField<String>(initialValue:category,items:[DropdownMenuItem<String>(value:null,child:Text('كل التصنيفات')),for(final v in ['workers','partners','fuel','oil','grease','maintenance','parts','transport','admin','other'])DropdownMenuItem(value:v,child:Text(categoryName(v)))],onChanged:(v){setState(()=>category=v);_load();},decoration:InputDecoration(labelText:'التصنيف',border:OutlineInputBorder())),DropdownButtonFormField<String>(initialValue:status,items:[DropdownMenuItem<String>(value:null,child:Text('كل الحالات')),for(final v in ['posted','cancelled','new','scheduled'])DropdownMenuItem(value:v,child:Text(statusName(v)))],onChanged:(v){setState(()=>status=v);_load();},decoration:InputDecoration(labelText:'الحالة',border:OutlineInputBorder())),OutlinedButton.icon(onPressed:()=>_pick(true),icon:Icon(Icons.calendar_today_rounded,size:16),label:Text(from==null?'من تاريخ':'من ${_date(from)}')),OutlinedButton.icon(onPressed:()=>_pick(false),icon:Icon(Icons.event_rounded,size:16),label:Text(to==null?'إلى تاريخ':'إلى ${_date(to)}')),
         ...reportQuickRangeButtons(
           context,
           onSelected: (rangeFrom, rangeTo) {
