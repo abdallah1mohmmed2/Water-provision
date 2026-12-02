@@ -4170,15 +4170,13 @@ class StationRepository {
                 .clamp(0, original)
                 .toInt();
             final partnerId = (row['partner_id'] as num).toInt();
-            // A posted adjustment reduces the partner's recognized
-            // entitlement. Apply it once to gross/direct totals; net then
-            // subtracts only personal expenses below.
-            final recognized = original - adjusted;
+            // Keep the original irrigation entitlement as gross earnings.
+            // Posted share adjustments reduce the payable balance, not gross.
             directByPartner[partnerId] =
-                (directByPartner[partnerId] ?? 0) + recognized;
+                (directByPartner[partnerId] ?? 0) + original;
             adjustmentsByPartner[partnerId] =
                 (adjustmentsByPartner[partnerId] ?? 0) + adjusted;
-            directTotal += recognized;
+            directTotal += original;
           }
           // إذا رُحّل توزيع هذه الفترة، فمصدر الحقيقة هو سجل الترحيل نفسه:
           // amount هو المبلغ الفعلي وownership_snapshot هو أساس الملكية وقت الترحيل.
@@ -4267,8 +4265,10 @@ class StationRepository {
               'gross_amount': gross,
               'partner_expenses': personalExpenses,
               'share_adjustments': adjustmentsByPartner[id] ?? 0,
-              'net_amount': gross - personalExpenses,
-              'amount': gross - personalExpenses,
+              'net_amount': gross -
+                  (adjustmentsByPartner[id] ?? 0) - personalExpenses,
+              'amount': gross -
+                  (adjustmentsByPartner[id] ?? 0) - personalExpenses,
               'period_revenue': summary['revenue'],
               'period_expenses': summary['expenses'],
               'period_workers': summary['workers'],
