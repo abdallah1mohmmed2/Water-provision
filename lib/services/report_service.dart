@@ -1658,7 +1658,13 @@ class ReportService {
       final movementRows = statementRows.where((row) =>
         !const ['opening_balance', 'carried_balance', 'current_balance'].contains(row['type'])
       ).toList();
-      final due = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['lah']));
+      // "إجمالي المستحق" in the PDF must match the period-income
+      // summary row produced by the worker statement, not a second sum of
+      // the underlying ledger movements (which can count the same wage twice).
+      final periodIncome = statementRows
+          .where((row) => row['type'] == 'worker_income_total')
+          .fold<num>(0, (sum, row) => sum + _workerNum(row['lah']) - _workerNum(row['alayh']));
+      final due = periodIncome;
       final withdrawals = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['alayh']));
       final net = _workerPeriodEndingBalance(
         statementRows: statementRows,
@@ -1747,7 +1753,12 @@ class ReportService {
       final movementRows = tx.where((row) =>
         !const ['opening_balance', 'carried_balance', 'current_balance'].contains(row['type'])
       ).toList();
-      final due = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['lah']));
+      // Use the same period-income total shown in the worker statement.
+      // Do not add the summary row to the underlying accrual movements.
+      final periodIncome = tx
+          .where((row) => row['type'] == 'worker_income_total')
+          .fold<num>(0, (sum, row) => sum + _workerNum(row['lah']) - _workerNum(row['alayh']));
+      final due = periodIncome;
       final withdrawals = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['alayh']));
       final net = _workerPeriodEndingBalance(
         statementRows: tx,
