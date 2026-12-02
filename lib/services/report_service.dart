@@ -110,7 +110,7 @@ class ReportService {
   'needy': ['name', 'balance'],
   'diesel_inventory': ['date', 'kind', 'liters', 'amount', 'beneficiary_name'],
   'activity_overview': ['system_type', 'operations', 'minutes', 'total', 'diesel_cost'],
-  'oil_status': ['category', 'total'],
+  'oil_status': ['state', 'used_minutes', 'remaining_minutes', 'interval_minutes', 'last_change', 'cycle'],
   'debts': ['id', 'name', 'balance'],
   'all_party_debts': ['party_type', 'name', 'balance'],
   'beneficiary_list': ['name', 'phone', 'status'],
