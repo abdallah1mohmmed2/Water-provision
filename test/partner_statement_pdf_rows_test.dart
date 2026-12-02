@@ -93,7 +93,6 @@ void main() {
     expect(partnerStatementNetProfit(rows), 306089);
   });
 
-}
 
   test('PDF profit summary applies cancellation reversals to detailed profit', () {
     final rows = <Map<String, Object?>>[
@@ -126,3 +125,4 @@ void main() {
     expect(summary?['lah'], 42000);
     expect(summary?['alayh'], 3000);
   });
+}
