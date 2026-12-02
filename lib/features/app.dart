@@ -3977,7 +3977,6 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
               if (filterFrom != null || filterTo != null)
                 TextButton(
                   onPressed: () => setState(() {
-                    _detailPeriodEdited = true;
                     filterFrom = null;
                     filterTo = null;
                   }),
