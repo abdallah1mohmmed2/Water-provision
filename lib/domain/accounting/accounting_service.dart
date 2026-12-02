@@ -2684,6 +2684,91 @@ class AccountingService {
        captureSyncRecordIds: rootIds);
   }
 
+  /// Preview the exact partner eligibility segments used by the posting command.
+  /// This prevents the preview from allocating revenue dated before a partner's
+  /// registration audit event to that partner.
+  Future<Map<int, int>> previewPartnerProfitAllocations({
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final start = DateTime(from.year, from.month, from.day);
+    final endExclusive = DateTime(to.year, to.month, to.day + 1);
+    if (!endExclusive.isAfter(start)) {
+      throw ArgumentError('نهاية فترة التوزيع يجب أن تكون بعد بدايتها');
+    }
+    return database.transaction((tx) async {
+      final stationId = await _selectedStationIdTx(tx);
+      final partners = await tx.query(
+        'partners',
+        where: 'station_id=? AND active=1',
+        whereArgs: [stationId],
+      );
+      final creationRows = await tx.rawQuery(
+        """SELECT p.id,
+          COALESCE((SELECT MIN(al.created_at) FROM audit_logs al
+            WHERE al.table_name='partners' AND al.record_id=p.id
+              AND al.operation='create'),?) partner_created_at
+          FROM partners p WHERE p.station_id=?""",
+        [start.toIso8601String(), stationId],
+      );
+      final createdAt = <int, DateTime>{
+        for (final row in creationRows)
+          (row['id'] as num).toInt():
+              (DateTime.tryParse(row['partner_created_at']?.toString() ?? '') ?? start),
+      };
+      final boundaries = <DateTime>{start};
+      for (final date in createdAt.values) {
+        if (date.isAfter(start) && date.isBefore(endExclusive)) boundaries.add(date);
+      }
+      final sorted = boundaries.toList()..sort();
+      final result = <int, int>{};
+      Future<int> sum(String sql, List<Object?> args) async {
+        final rows = await tx.rawQuery(sql, args);
+        return (rows.first['n'] as num?)?.round() ?? 0;
+      }
+      for (var index = 0; index < sorted.length; index++) {
+        final segmentStart = sorted[index];
+        final segmentEnd = index + 1 < sorted.length ? sorted[index + 1] : endExclusive;
+        if (!segmentEnd.isAfter(segmentStart)) continue;
+        final args = [stationId, segmentStart.toIso8601String(), segmentEnd.toIso8601String()];
+        final revenue = await sum(
+          "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          args,
+        );
+        final expenses = await sum(
+          "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          args,
+        );
+        final wages = await sum(
+          "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          args,
+        );
+        final difference = await sum(
+          "SELECT COALESCE(SUM(work_difference_snapshot),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
+          args,
+        );
+        final distributable = AccountingCalculations.distributableProfit(
+          totalRevenue: revenue - difference,
+          generalExpenses: expenses,
+          workerEntitlements: wages,
+        );
+        if (distributable <= 0) continue;
+        final eligible = partners.where((partner) {
+          final id = (partner['id'] as num).toInt();
+          return !(createdAt[id] ?? start).isAfter(segmentStart);
+        }).toList();
+        final amounts = AccountingCalculations.partnerDistributionAmounts(
+          distributable: distributable,
+          partners: eligible,
+        );
+        for (final entry in amounts.entries) {
+          result[entry.key] = (result[entry.key] ?? 0) + entry.value;
+        }
+      }
+      return result;
+    }, captureSync: false);
+  }
+
   Future<int> distributePartnerProfits({required DateTime from, required DateTime to, int? userId}) async {
     final start = DateTime(from.year, from.month, from.day);
     final endExclusive = DateTime(to.year, to.month, to.day + 1);
