@@ -94,22 +94,14 @@ void main() {
   });
 
 
-  test('PDF profit summary applies cancellation reversals to detailed profit', () {
+  test('PDF summary preserves net profit already calculated by ledger report', () {
     final rows = <Map<String, Object?>>[
+      // Detailed accruals are visible, but reversal rows are removed by the
+      // report layer. The authoritative summary already reflects that reversal.
       {'type': 'share_accrual', 'signed_amount': 360773},
       {'type': 'share_accrual', 'signed_amount': 19273},
-      {
-        'type': 'irrigation_reversal',
-        'signed_amount': -73957,
-        'notes': 'عكس نصيب الشريك من سقاية ملغاة',
-      },
-      {
-        'type': 'irrigation_reversal',
-        'signed_amount': 15000,
-        'notes': 'عكس سقاية الشريك',
-      },
-      // Stale summary deliberately carries the pre-cancellation amount.
-      {'type': 'partner_profit_total', 'lah': 380046, 'alayh': 0},
+      {'type': 'partner_profit_total', 'lah': 306089, 'alayh': 0,
+        'signed_amount': 306089},
     ];
 
     final summary = partnerStatementPdfNetProfitSummary(rows)!;
