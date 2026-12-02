@@ -4152,7 +4152,8 @@ class StationRepository {
               0, (sum, amount) => sum + amount,
             );
             final reductions = AccountingCalculations.proportionalReductions(
-              target: directTotal.clamp(0, allocationTotal).toInt(),
+              target: (allocationTotal - (profit - directTotal).clamp(0, profit))
+                  .clamp(0, allocationTotal).toInt(),
               rows: [
                 for (final entry in allocations.entries)
                   {'id': entry.key, 'amount': entry.value},
