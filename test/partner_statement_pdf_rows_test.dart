@@ -94,3 +94,35 @@ void main() {
   });
 
 }
+
+  test('PDF profit summary applies cancellation reversals to detailed profit', () {
+    final rows = <Map<String, Object?>>[
+      {'type': 'share_accrual', 'signed_amount': 360773},
+      {'type': 'share_accrual', 'signed_amount': 19273},
+      {
+        'type': 'irrigation_reversal',
+        'signed_amount': -73957,
+        'notes': 'عكس نصيب الشريك من سقاية ملغاة',
+      },
+      {
+        'type': 'irrigation_reversal',
+        'signed_amount': 15000,
+        'notes': 'عكس سقاية الشريك',
+      },
+      // Stale summary deliberately carries the pre-cancellation amount.
+      {'type': 'partner_profit_total', 'lah': 380046, 'alayh': 0},
+    ];
+
+    final summary = partnerStatementPdfNetProfitSummary(rows)!;
+    expect(summary['lah'], 306089);
+    expect(summary['alayh'], 0);
+    expect(summary['signed_amount'], 306089);
+  });
+
+  test('PDF profit summary falls back when detailed profit is absent', () {
+    final summary = partnerStatementPdfNetProfitSummary([
+      {'type': 'partner_profit_total', 'lah': 42000, 'alayh': 3000},
+    ]);
+    expect(summary?['lah'], 42000);
+    expect(summary?['alayh'], 3000);
+  });
