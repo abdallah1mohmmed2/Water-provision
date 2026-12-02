@@ -326,6 +326,30 @@ class AccountingCalculations {
     return result;
   }
 
+  /// Scale partner amounts proportionally to a capped pool without depending on
+  /// transaction chronology. Integer division rounds every partner down, so the
+  /// result never exceeds the target and equal amounts remain exactly equal.
+  static Map<int, int> scaleAmountsToTotal({
+    required Map<int, int> amounts,
+    required int target,
+  }) {
+    if (target < 0) throw ArgumentError('المبلغ المستهدف لا يمكن أن يكون سالبًا');
+    final positive = <int, int>{
+      for (final entry in amounts.entries)
+        entry.key: entry.value.clamp(0, 1 << 62).toInt(),
+    };
+    final total = positive.values.fold<BigInt>(
+      BigInt.zero,
+      (sum, amount) => sum + BigInt.from(amount),
+    );
+    if (total == BigInt.zero || total <= BigInt.from(target)) return positive;
+    final targetBig = BigInt.from(target);
+    return {
+      for (final entry in positive.entries)
+        entry.key: ((BigInt.from(entry.value) * targetBig) ~/ total).toInt(),
+    };
+  }
+
   static Map<int, int> partnerDistributionAmounts({
     required int distributable,
     required List<Map<String, Object?>> partners,
