@@ -4089,7 +4089,6 @@ class StationRepository {
           );
           final directByPartner = <int, int>{};
           var directTotal = 0;
-          final directAvailable = <Map<String, int>>[];
           for (final row in directRows) {
             final original = ((row['amount'] as num?)?.round() ?? 0)
                 .clamp(0, 1 << 62)
@@ -4098,10 +4097,9 @@ class StationRepository {
                 .clamp(0, original)
                 .toInt();
             final available = (original - adjusted).clamp(0, original).toInt();
-            directAvailable.add({
-              'partner_id': (row['partner_id'] as num).toInt(),
-              'available': available,
-            });
+            final partnerId = (row['partner_id'] as num).toInt();
+            directByPartner[partnerId] =
+                (directByPartner[partnerId] ?? 0) + available;
             directTotal += available;
           }
           // إذا رُحّل توزيع هذه الفترة، فمصدر الحقيقة هو سجل الترحيل نفسه:
@@ -4113,16 +4111,16 @@ class StationRepository {
             [stationId, distributionRef],
           );
           final hasPostedDistribution = postedDistributionRows.isNotEmpty;
-          var excess = hasPostedDistribution
-              ? 0
-              : (directTotal - profit).clamp(0, directTotal).toInt();
-          for (final row in directAvailable) {
-            final available = row['available']!;
-            final correction = available < excess ? available : excess;
-            final partnerId = row['partner_id']!;
-            directByPartner[partnerId] =
-                (directByPartner[partnerId] ?? 0) + available - correction;
-            excess -= correction;
+          // إذا تجاوزت الاستحقاقات المباشرة صافي الربح، نخفض مجموع كل شريك
+          // بنسبة واحدة؛ لا نخصم من أقدم/أحدث سجل بالتتابع حتى لا يتضرر
+          // شريك متساوٍ في الملكية بسبب ترتيب أرقام الحركات.
+          if (!hasPostedDistribution && directTotal > profit) {
+            directByPartner
+              ..clear()
+              ..addAll(AccountingCalculations.scaleAmountsToTotal(
+                amounts: Map<int, int>.from(directByPartner),
+                target: profit,
+              ));
           }
           directTotal = directByPartner.values.fold<int>(
             0,
