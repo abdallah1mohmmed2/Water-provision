@@ -1254,11 +1254,19 @@ class StationRepository {
   
   Future<List<Map<String, Object?>>> expenseDetails({DateTime? from, DateTime? to, String? category, String? status, String? expenseSystemType}) async {
     final args=<Object?>[];var w='1=1';
+    final stationType = (await settings())['system_type'] ?? 'diesel';
     if(from!=null){w+=' AND e.date>=?';args.add(from.toIso8601String());}
     if(to!=null){w+=' AND e.date<?';args.add(to.add(const Duration(days:1)).toIso8601String());}
     if(category!=null){w+=' AND e.category=?';args.add(category);}
     if(status!=null){w+=' AND e.status=?';args.add(status);}
-    if(expenseSystemType!=null && expenseSystemType!='all'){w+=' AND e.expense_system_type=?';args.add(expenseSystemType);}
+    // In diesel/solar-only stations expenses are stored as shared because
+    // there is no second station source; source report means station expenses.
+    // In hybrid stations include explicitly selected source costs plus legacy
+    // shared/null rows so the detail cards do not silently show zero.
+    if(expenseSystemType!=null && expenseSystemType!='all' && stationType=='equivalent_hybrid'){
+      w+=' AND (e.expense_system_type=? OR e.expense_system_type=\'shared\' OR e.expense_system_type IS NULL)';
+      args.add(expenseSystemType);
+    }
     return db.rawQuery('SELECT e.*,pm.name method_name,c.name cashbox_name FROM expenses e LEFT JOIN payment_methods pm ON pm.id=e.payment_method_id LEFT JOIN cashboxes c ON c.id=e.cashbox_id WHERE $w ORDER BY e.date DESC,e.id DESC',args);
   }
   
