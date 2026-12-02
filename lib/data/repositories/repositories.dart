@@ -3727,12 +3727,38 @@ class StationRepository {
             // تُجمع استحقاقات العامل المرتبطة بالسقايات في صف إجمالي واحد،
             // ولا تُعرض تفاصيل السقايات الفردية ضمن كشف العامل.
             final periodTransactions = transactions.where(inPeriod).toList();
-            final income = periodTransactions
+            // Net worker earnings from posted accruals and their linked
+            // reversal entries. Counting accrual rows alone leaves cancelled or
+            // edited irrigation wages in the statement total.
+            final accrualEntryIds = transactions
                 .where((row) => row['type'] == 'accrual')
-                .fold<int>(0, (sum, row) =>
-                    sum + ((row['signed_amount'] as num?)?.round() ??
-                        (((row['lah'] as num?)?.round() ?? 0) -
-                         ((row['alayh'] as num?)?.round() ?? 0))));
+                .map((row) => (row['journal_entry_id'] as num?)?.toInt())
+                .whereType<int>()
+                .toSet();
+            int signedAmount(Map<String, Object?> row) =>
+                (row['signed_amount'] as num?)?.round() ??
+                (((row['lah'] as num?)?.round() ?? 0) -
+                 ((row['alayh'] as num?)?.round() ?? 0));
+            var income = 0;
+            for (final row in periodTransactions) {
+              final type = '${row['type'] ?? ''}';
+              final notes = '${row['notes'] ?? row['description'] ?? ''}';
+              if (type == 'accrual' || type == 'salary' ||
+                  type == 'worker_entitlement') {
+                income += signedAmount(row);
+              } else if (type == 'reversal' &&
+                  accrualEntryIds.contains((row['reference_id'] as num?)?.toInt())) {
+                // Reversal signed_amount is opposite to the original posted wage.
+                income += signedAmount(row);
+              } else if (type == 'irrigation' &&
+                  (notes.startsWith('استحقاق') ||
+                   row['irrigation_party_type'] != 'worker')) {
+                income += signedAmount(row);
+              } else if (type == 'irrigation_reversal' &&
+                  notes.startsWith('عكس استحقاق العامل')) {
+                income += signedAmount(row);
+              }
+            }
             rows.addAll(periodTransactions
                 .where((row) => row['type'] != 'accrual')
                 .map((row) => {
