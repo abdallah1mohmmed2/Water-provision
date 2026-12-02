@@ -3707,8 +3707,8 @@ class StationRepository {
               });
             }
 
-            // تُعرض الاستحقاقات المرتبطة بالسقايات كمجموع واحد في نهاية الكشف،
-            // لا كسطر أجر منفصل لكل سقاية. تبقى الدفعات والسقايات الشخصية ظاهرة.
+            // تُجمع استحقاقات العامل المرتبطة بالسقايات في صف إجمالي واحد،
+            // ولا تُعرض تفاصيل السقايات الفردية ضمن كشف العامل.
             final periodTransactions = transactions.where(inPeriod).toList();
             final income = periodTransactions
                 .where((row) => row['type'] == 'accrual')
@@ -3726,44 +3726,8 @@ class StationRepository {
                       'statement_kind': 'worker',
                     }));
 
-            // إظهار السقايات المرتبطة بالعامل دون عرض أجر كل سقاية.
-            final irrigationFilters = <String>[
-              "i.status!='cancelled'",
-              "(i.worker_id=? OR i.operator_worker_id=? OR EXISTS (SELECT 1 FROM worker_transactions wt WHERE wt.worker_id=? AND wt.reference_type='irrigation' AND wt.reference_id=i.id AND wt.type='irrigation'))",
-            ];
-            final irrigationArgs = <Object?>[id, id, id];
-            if (periodStart != null) {
-              irrigationFilters.add("COALESCE(date(i.date),date(i.start_datetime))>=date(?)");
-              irrigationArgs.add(periodStart.toIso8601String());
-            }
-            if (endExclusive != null) {
-              irrigationFilters.add("COALESCE(date(i.date),date(i.start_datetime))<date(?)");
-              irrigationArgs.add(endExclusive.toIso8601String());
-            }
-            final irrigationRows = await db.rawQuery('''
-              SELECT i.id,i.date,i.start_datetime,i.minutes,i.chargeable_minutes,
-                     i.worker_id,i.operator_worker_id
-              FROM irrigations i
-              WHERE ${irrigationFilters.join(' AND ')}
-              ORDER BY COALESCE(i.date,i.start_datetime) DESC,i.id DESC
-            ''', irrigationArgs);
-            for (final irrigation in irrigationRows) {
-              final minutes = (irrigation['chargeable_minutes'] as num?)?.round()
-                  ?? (irrigation['minutes'] as num?)?.round() ?? 0;
-              rows.add({
-                'date': irrigation['date'] ?? irrigation['start_datetime'],
-                'worker_id': id,
-                'worker_name': name,
-                'description': 'سقاية مرتبطة بالعامل — المدة: $minutes دقيقة',
-                'type': 'worker_irrigation_info',
-                'irrigation_id': irrigation['id'],
-                'lah': 0,
-                'alayh': 0,
-                'amount': 0,
-                'signed_amount': 0,
-                'statement_kind': 'worker',
-              });
-            }
+            // لا تُعرض السقايات المرتبطة بالعامل كسجلات مستقلة؛ يُضاف إجمالي دخله
+            // بالساعة أو بالنسبة في صف واحد أدناه، مع إبقاء الحركات المالية الفعلية.
 
             // الرصيد الختامي للفترة: الرصيد قبل الفترة + صافي حركات الفترة.
             int closingBalance;
