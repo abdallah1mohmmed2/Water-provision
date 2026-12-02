@@ -1720,6 +1720,41 @@ void main() {
     await expectLater(repo.deletePartner(p, 1, 'سبب'), throwsStateError);
   });
 
+  test('استحقاق الشريك اليدوي يحفظ لقطة الحصص والبيان ويظهر كسطر مستقل في كشف PDF', () async {
+    final repo = StationRepository(db);
+    final partner = await repo.createPartner(
+      name: 'شريك اختبار الاستحقاق اليدوي',
+      mode: 'shares',
+      shares: 10,
+    );
+    final date = DateTime(2046, 4, 12);
+    await svc.createPartnerShare(
+      partnerId: partner,
+      amount: 19273,
+      date: date,
+      ownershipSnapshot: 10,
+      notes: 'استحقاق بدل صرف بعد إلغاء العملية — حصص الشريك: 10 من 32',
+    );
+    final saved = await db.query(
+      "SELECT ownership_snapshot,notes,reference_type FROM partner_transactions WHERE partner_id=? AND reference_type='standalone_share'",
+      args: [partner],
+    );
+    expect(saved.single['ownership_snapshot'], 10);
+    expect('${saved.single['notes']}', contains('10 من 32'));
+    final statement = await repo.report(
+      'partner_accounts',
+      partnerId: partner,
+      from: DateTime(2046, 4, 1),
+      to: DateTime(2046, 4, 30),
+    );
+    final manual = statement.singleWhere(
+      (row) => row['standalone_share'] == true,
+    );
+    expect(manual['signed_amount'], 19273);
+    expect('${manual['description']}', contains('10 من 32'));
+    expect(statement.any((row) => row['type'] == 'partner_profit_total'), isTrue);
+  });
+
   test('استحقاق حصة الشريك يُقيَّد على 3200 لا على مصروف العمال 5000', () async {
     final p = await db.insert('partners', {'name': 'شريك حصة', 'ownership_mode': 'shares'});
     final b5000 = await accountNet('5000');
