@@ -11731,14 +11731,20 @@ class _PartnersState extends State<PartnersPage> {
   }
 
   Future<void> share(Map<String, Object?> x) async {
+    final partnerRows = await widget.r.partners();
     final amount = TextEditingController();
+    final note = TextEditingController();
     final isPercentage = '${x['ownership_mode']}' == 'percentage';
     final pct = TextEditingController(
       text: '${x['ownership_percentage'] ?? 0}',
     );
+    final partnerShares = (x['shares_count'] as num?)?.toDouble() ?? 0;
+    final totalShares = partnerRows.where((p) => '${p['ownership_mode']}' == 'shares').fold<double>(0, (sum, p) => sum + ((p['shares_count'] as num?)?.toDouble() ?? 0));
+    final sharePercent = totalShares > 0 ? partnerShares * 100 / totalShares : 0.0;
+    final ownershipSnapshot = isPercentage ? ((x['ownership_percentage'] as num?)?.toDouble() ?? 0) : partnerShares;
     final basis = isPercentage
-        ? 'نسبة ملكية مثبتة: ${x['ownership_percentage'] ?? 0}%'
-        : 'توزيع بالحِصص: ${x['shares_count'] ?? 0} حصص';
+        ? 'ملكية الشريك: ${x['ownership_percentage'] ?? 0}%'
+        : 'حصص الشريك: ${partnerShares.toStringAsFixed(partnerShares == partnerShares.roundToDouble() ? 0 : 2)} من ${totalShares.toStringAsFixed(totalShares == totalShares.roundToDouble() ? 0 : 2)} حصة (${sharePercent.toStringAsFixed(2)}%)';
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => FormDialog(
@@ -11769,10 +11775,16 @@ class _PartnersState extends State<PartnersPage> {
             decoration: const InputDecoration(labelText: 'أساس التوزيع', border: OutlineInputBorder()),
             child: Text(basis),
           ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: note,
+            maxLines: 2,
+            decoration: const InputDecoration(labelText: 'بيان الاستحقاق (مطلوب)', hintText: 'مثال: استحقاق بدل صرف بعد إلغاء العملية'),
+          ),
         ],
         onSave: () => Navigator.pop(
           context,
-          int.tryParse(amount.text) != null && int.parse(amount.text) > 0,
+          int.tryParse(amount.text) != null && int.parse(amount.text) > 0 && note.text.trim().isNotEmpty,
         ),
       ),
     );
@@ -11783,6 +11795,8 @@ class _PartnersState extends State<PartnersPage> {
           amount: int.parse(amount.text),
           date: AppClock.now(),
           percentage: double.tryParse(pct.text),
+          ownershipSnapshot: ownershipSnapshot,
+          notes: '${note.text.trim()} — أساس الملكية: $basis',
           userId: widget.userId,
         );
         await load();
