@@ -2851,12 +2851,70 @@ class StationRepository {
     );
     final irrigationTotal = (irrigationTotals.first['total'] as num?)?.round() ?? 0;
     final ledgerTotal = (ledgerTotals.first['total'] as num?)?.round() ?? 0;
+
+    // Calculate net irrigation revenue using saved rates and chargeable minutes,
+    // matching the invoice report's cloud deduction policy.
+    final cloudRows = await db.rawQuery(
+      """SELECT i.system_type,i.hybrid_source,i.minutes,i.cloud_minutes,
+                i.chargeable_minutes,i.beneficiary_id,i.total_amount,i.diesel_amount,
+                i.water_hourly_rate_snapshot,i.solar_hourly_rate_snapshot,
+                i.third_type_hourly_rate_snapshot,i.hybrid_diesel_hourly_rate_snapshot,
+                i.work_minute_rate_snapshot
+         FROM irrigations i
+         WHERE i.station_id=? AND i.status!='cancelled'
+           AND COALESCE(date(i.date),date(i.start_datetime))>=date(?)
+           AND COALESCE(date(i.date),date(i.start_datetime))<date(?)""",
+      [stationId, start, endExclusive],
+    );
+    final currentSettings = await settings();
+    final partialHour = currentSettings['partial_hour'] != 'false';
+    final specialMinuteRate =
+        currentSettings['work_price_report_display_special_rate'] == 'true';
+    var irrigationNetTotal = 0;
+    for (final row in cloudRows) {
+      final type = '${row['system_type'] ?? ''}';
+      final source = '${row['hybrid_source'] ?? ''}';
+      final isSolar = type == 'solar' ||
+          (type == 'equivalent_hybrid' && source == 'solar');
+      final minutes = ((row['chargeable_minutes'] as num?)?.toInt() ??
+              (((row['minutes'] as num?)?.toInt() ?? 0) -
+                  ((row['cloud_minutes'] as num?)?.toInt() ?? 0)))
+          .clamp(0, 100000000)
+          .toInt();
+      final originalMinutes =
+          ((row['minutes'] as num?)?.toInt() ?? 0).clamp(0, 100000000);
+      final rate = type == 'solar' || (type == 'equivalent_hybrid' && source == 'solar')
+          ? ((row['solar_hourly_rate_snapshot'] as num?)?.toInt() ?? 0)
+          : type == 'equivalent_hybrid'
+              ? (source == 'diesel'
+                  ? ((row['hybrid_diesel_hourly_rate_snapshot'] as num?)?.toInt() ?? 0)
+                  : ((row['third_type_hourly_rate_snapshot'] as num?)?.toInt() ?? 0))
+              : ((row['water_hourly_rate_snapshot'] as num?)?.toInt() ?? 0);
+      final dieselAmount = (row['diesel_amount'] as num?)?.toInt() ?? 0;
+      final savedMinuteRate =
+          (row['work_minute_rate_snapshot'] as num?)?.toInt() ?? 0;
+      int amount(int duration) {
+        if (specialMinuteRate && row['beneficiary_id'] != null &&
+            savedMinuteRate > 0) {
+          return ReportMinutePricing.amountAtMinuteRate(duration, savedMinuteRate) +
+              dieselAmount;
+        }
+        if (rate <= 0) return (row['total_amount'] as num?)?.toInt() ?? 0;
+        return AccountingCalculations.amountForMinutes(
+              duration, rate, 'up', partialHour,
+            ) +
+            dieselAmount;
+      }
+      irrigationNetTotal += amount(isSolar ? minutes : originalMinutes);
+    }
     return {
       'station_id': stationId,
       'from': start,
       'to_exclusive': endExclusive,
       'irrigation_count': (irrigationTotals.first['count'] as num?)?.toInt() ?? 0,
       'irrigation_total': irrigationTotal,
+      'irrigation_net_total': irrigationNetTotal,
+      'cloud_deduction_total': (irrigationTotal - irrigationNetTotal).clamp(0, 1 << 62),
       'ledger_revenue_total': ledgerTotal,
       'difference': irrigationTotal - ledgerTotal,
       'cancelled_irrigation_count': (cancelled.first['count'] as num?)?.toInt() ?? 0,
