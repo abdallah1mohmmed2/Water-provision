@@ -4008,12 +4008,12 @@ class StationRepository {
 
             // Keep the actual payments and the partner's own irrigation charges,
             // but do not expose a separate profit amount for every irrigation.
-            // إجمالي أرباح الشريك هو صافي جميع حركات الأرباح:
-            // الاستحقاقات المباشرة والتوزيعات، مطروحًا منها تسويات فائض الحصة.
-            // في الأستاذ تظهر التسوية باسم reference_type، وفي مسار السجلات
-            // القديمة قد تظهر باسم share_adjustment؛ يجب احتساب الحالتين مرة واحدة.
-            // Use the same net_amount as the partner details card.
-            final totalProfit = netProfitByPartner[id] ?? 0;
+            // إجمالي الأرباح في كشف الحساب يعرض الاستحقاق بعد تسوية فائض الحصة،
+            // بينما رصيد الكشف يعكس المصروفات والمدفوعات الفعلية من الأستاذ.
+            final totalProfit = (partnerProfitRows
+                .where((row) => row['id'] == id)
+                .map((row) => (row['gross_amount'] as num?)?.round() ?? 0)
+                .firstOrNull) ?? 0;
 
             rows.addAll(periodTransactions.where((row) =>
               (row['type'] != 'share_accrual' || row['standalone_share'] == true || row['reference_type'] == 'standalone_share') &&
@@ -4170,13 +4170,14 @@ class StationRepository {
                 .clamp(0, original)
                 .toInt();
             final partnerId = (row['partner_id'] as num).toInt();
-            // Keep the original irrigation entitlement as gross earnings.
-            // Posted share adjustments reduce the payable balance, not gross.
+            // تسوية فائض الحصة تخصم من استحقاق السقاية نفسه مرة واحدة.
+            // تبقى مصروفات الشريك مستقلة وتُخصم لاحقًا من صافي الاستحقاق.
+            final recognized = original - adjusted;
             directByPartner[partnerId] =
-                (directByPartner[partnerId] ?? 0) + original;
+                (directByPartner[partnerId] ?? 0) + recognized;
             adjustmentsByPartner[partnerId] =
                 (adjustmentsByPartner[partnerId] ?? 0) + adjusted;
-            directTotal += original;
+            directTotal += recognized;
           }
           // إذا رُحّل توزيع هذه الفترة، فمصدر الحقيقة هو سجل الترحيل نفسه:
           // amount هو المبلغ الفعلي وownership_snapshot هو أساس الملكية وقت الترحيل.
@@ -4265,10 +4266,8 @@ class StationRepository {
               'gross_amount': gross,
               'partner_expenses': personalExpenses,
               'share_adjustments': adjustmentsByPartner[id] ?? 0,
-              'net_amount': gross -
-                  (adjustmentsByPartner[id] ?? 0) - personalExpenses,
-              'amount': gross -
-                  (adjustmentsByPartner[id] ?? 0) - personalExpenses,
+              'net_amount': gross - personalExpenses,
+              'amount': gross - personalExpenses,
               'period_revenue': summary['revenue'],
               'period_expenses': summary['expenses'],
               'period_workers': summary['workers'],
