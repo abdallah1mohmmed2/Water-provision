@@ -1809,6 +1809,9 @@ class StationRepository {
         final fixed = (values['${src}_fixed_salary'] ?? old['${src}_fixed_salary'] ?? fixedSalary) as num;
         final hourly = (values['${src}_hourly_rate'] ?? old['${src}_hourly_rate'] ?? hourlyRate) as num;
         final pct = (values['${src}_percentage_rate'] ?? old['${src}_percentage_rate'] ?? percentageRate) as num;
+        // Keep legacy workers whose fixed-pay record predates independent source wages valid.
+        // Such rows may carry zero source defaults until the owner configures this source.
+        if (mode == payType && fixed == 0 && hourly == 0 && pct == 0) continue;
         if (!{'fixed','hourly','percentage','hourly_percentage','hourly_fixed','percentage_fixed'}.contains(mode)) throw ArgumentError('طريقة أجر $src غير صالحة');
         if (mode.contains('fixed') && fixed <= 0) throw ArgumentError('راتب $src الثابت يجب أن يكون موجبًا');
         if (mode.contains('hourly') && hourly <= 0) throw ArgumentError('سعر $src بالساعة يجب أن يكون موجبًا');
