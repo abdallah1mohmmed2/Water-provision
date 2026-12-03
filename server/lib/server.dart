@@ -1270,6 +1270,19 @@ void _ensurePartyFuelRates() {
 void _ensureWorkerSourceSchema() {
   if (!_hasTable('workers')) return;
   final columns = db.select('PRAGMA table_info(workers)').map((r) => '${r['name']}').toSet();
+  // Some older sync/test schemas contain only the worker identity fields.
+  // Add the legacy wage columns before migrating source-specific copies.
+  const legacyColumns = <String, String>{
+    'pay_type': "TEXT NOT NULL DEFAULT 'hourly'",
+    'fixed_salary': 'INTEGER NOT NULL DEFAULT 0',
+    'hourly_rate': 'INTEGER NOT NULL DEFAULT 0',
+    'percentage_rate': 'REAL NOT NULL DEFAULT 0',
+  };
+  for (final column in legacyColumns.entries) {
+    if (!columns.contains(column.key)) {
+      db.execute('ALTER TABLE workers ADD COLUMN ${column.key} ${column.value}');
+    }
+  }
   if (!columns.contains('source_affiliation')) db.execute("ALTER TABLE workers ADD COLUMN source_affiliation TEXT NOT NULL DEFAULT 'shared'");
   const sourceColumns = <String, String>{
     'solar_pay_type': 'TEXT',
