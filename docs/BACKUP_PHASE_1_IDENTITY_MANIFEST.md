@@ -28,3 +28,11 @@
 - `lib/services/station_backup_identity.dart`
 - `lib/services/backup_service.dart`
 - `test/accounting_integration_test.dart`
+
+## تحديث 2026-12-03 — مرحلة Drive الشخصية
+
+بعد أساس الهوية، أُضيفت مرحلة تالية في docs/AUTOMATIC_CLOUD_BACKUP_RESTORE_PLAN.md:
+- الحزمة المشفرة AES-256-GCM / PBKDF2، ولا تُرفع قاعدة SQLite الخام.
+- رفع يدوي إلى Google Drive الشخصي وتنزيل/استعادة أحدث نسخة لهوية المحطة نفسها.
+- لا تزال الملكية الخادمية، والاستعادة لجهاز جديد، والجدولة/الطابور التلقائي، والوجهة المركزية خارج نطاق التنفيذ الحالي.
+- راجع سجل الإنجاز في docs/SYNC_ACCOUNTING_READINESS_AND_WORK_LEDGER.md ونتائج Actions قبل اعتمادها.
