@@ -18366,7 +18366,7 @@ class _BackupState extends State<BackupPage> {
           decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(22), border: Border.all(color: _reportLine)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              const Icon(Icons.backup_rounded, color: _reportOliveDark),
+              Icon(Icons.backup_rounded, color: _reportOliveDark),
               const SizedBox(width: 8),
               Text('إدارة النسخ', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: _reportInk)),
               const Spacer(),
@@ -18388,7 +18388,7 @@ class _BackupState extends State<BackupPage> {
           decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(22), border: Border.all(color: _reportLine)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              const Icon(Icons.cloud_outlined, color: _reportOliveDark),
+              Icon(Icons.cloud_outlined, color: _reportOliveDark),
               const SizedBox(width: 8),
               Text('النسخ الشخصي — Google Drive', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: _reportInk)),
             ]),
@@ -18422,13 +18422,13 @@ class _BackupState extends State<BackupPage> {
         ),
         const SizedBox(height: 14),
         Container(padding: const EdgeInsets.all(17), decoration: BoxDecoration(color: _reportOrange.withValues(alpha: .08), borderRadius: BorderRadius.circular(19), border: Border.all(color: _reportOrange.withValues(alpha: .22))), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          const Icon(Icons.warning_amber_rounded, color: _reportOrange),
+          Icon(Icons.warning_amber_rounded, color: _reportOrange),
           const SizedBox(width: 9),
           Expanded(child: Text('الاستعادة تستبدل البيانات الحالية بعد إنشاء نقطة رجوع تلقائية. لا يمكن استعادة نسخة من نوع منظومة مختلف. استعادة Drive في هذه المرحلة مقيدة بمعرّف المحطة الحالي؛ استعادة جهاز جديد ستضاف بعد توثيق ربط هوية المحطة.', style: TextStyle(color: _reportInk.withValues(alpha: .75), fontSize: 11, fontWeight: FontWeight.w800, height: 1.45))),
         ])),
         const SizedBox(height: 20),
         Row(children: [
-          const Icon(Icons.history_rounded, color: _reportOliveDark),
+          Icon(Icons.history_rounded, color: _reportOliveDark),
           const SizedBox(width: 8),
           Text('سجل العمليات', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: _reportInk)),
           const Spacer(),
