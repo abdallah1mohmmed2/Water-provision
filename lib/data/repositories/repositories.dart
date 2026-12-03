@@ -1793,6 +1793,8 @@ class StationRepository {
         throw ArgumentError('نسبة أجر العامل يجب أن تكون بين صفر و100');
       }
       for (final src in ['solar','diesel']) {
+        // Legacy non-hybrid edits don't submit source-specific fields; leave their wage validation untouched.
+        if (!values.keys.any((key) => key.startsWith('${src}_'))) continue;
         final mode = '${values['${src}_pay_type'] ?? old['${src}_pay_type'] ?? payType}';
         final fixed = (values['${src}_fixed_salary'] ?? old['${src}_fixed_salary'] ?? fixedSalary) as num;
         final hourly = (values['${src}_hourly_rate'] ?? old['${src}_hourly_rate'] ?? hourlyRate) as num;
