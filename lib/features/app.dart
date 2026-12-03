@@ -18067,6 +18067,57 @@ class _BackupState extends State<BackupPage> {
     finally { if (mounted) setState(() => busy = false); }
   }
 
+  Future<String?> _requestBackupPassword({required bool confirm}) async {
+    final passwordController = TextEditingController();
+    final confirmController = TextEditingController();
+    String? error;
+    try {
+      return await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: Text(confirm ? 'تعيين كلمة مرور النسخة المشفرة' : 'كلمة مرور فك تشفير النسخة'),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('تُستخدم كلمة المرور لتشفير قاعدة SQLite باستخدام AES-256-GCM واشتقاق مفتاح قوي. لا يحفظ التطبيق كلمة المرور؛ احتفظ بها لاستعادة النسخة لاحقًا.', style: TextStyle(fontSize: 12, height: 1.45)),
+              const SizedBox(height: 12),
+              TextField(controller: passwordController, obscureText: true, autofocus: true, decoration: const InputDecoration(labelText: 'كلمة المرور (12 حرفًا على الأقل)')),
+              if (confirm) ...[
+                const SizedBox(height: 8),
+                TextField(controller: confirmController, obscureText: true, decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور')),
+              ],
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(error!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+              ],
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+              FilledButton(
+                onPressed: () {
+                  final password = passwordController.text;
+                  if (password.length < BackupEncryptionService.minimumPasswordLength) {
+                    setDialogState(() => error = 'كلمة المرور قصيرة؛ الحد الأدنى 12 حرفًا.');
+                    return;
+                  }
+                  if (confirm && password != confirmController.text) {
+                    setDialogState(() => error = 'كلمتا المرور غير متطابقتين.');
+                    return;
+                  }
+                  Navigator.pop(dialogContext, password);
+                },
+                child: Text(confirm ? 'تشفير ورفع' : 'فك التشفير'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      passwordController.dispose();
+      confirmController.dispose();
+    }
+  }
+
   Future<void> backupToPersonalDrive() async {
     setState(() => busy = true);
     File? snapshot;
