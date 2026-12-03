@@ -84,6 +84,7 @@ class PersonalDriveApi {
     required File file,
     required String systemType,
     required String stationName,
+    required String stationUuid,
   }) async {
     if (!await file.exists()) throw StateError('ملف النسخة المحلية غير موجود');
     final length = await file.length();
@@ -92,7 +93,7 @@ class PersonalDriveApi {
     final folderId = await ensureBackupFolder(token);
     final now = DateTime.now().toUtc();
     final safeStation = stationName.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_');
-    final filename = '${backupPrefix}${safeStation.isEmpty ? 'station' : safeStation}_${now.toIso8601String().replaceAll(':', '-')}.db';
+    final filename = '${backupPrefix}${stationUuid}_${now.toIso8601String().replaceAll(':', '-')}.db';
 
     final init = await _client.post(
       Uri.parse('$_uploadBase/files').replace(queryParameters: {
@@ -109,7 +110,7 @@ class PersonalDriveApi {
         'name': filename,
         'mimeType': 'application/octet-stream',
         'parents': [folderId],
-        'description': 'Saqia verified SQLite backup; system_type=$systemType',
+        'description': 'Saqia verified SQLite backup; station_uuid=$stationUuid; system_type=$systemType; station_name=$stationName',
       }),
     );
     if (init.statusCode < 200 || init.statusCode >= 300) {
@@ -138,9 +139,9 @@ class PersonalDriveApi {
     return parsed;
   }
 
-  Future<Map<String, dynamic>?> latestBackup(String token) async {
+  Future<Map<String, dynamic>?> latestBackup(String token, {required String stationUuid}) async {
     final folderId = await ensureBackupFolder(token);
-    final query = "'$folderId' in parents and name contains '$backupPrefix' and trashed=false";
+    final query = "'$folderId' in parents and name contains '${backupPrefix}$stationUuid' and trashed=false";
     final uri = Uri.parse('$_driveBase/files').replace(queryParameters: {
       'q': query,
       'pageSize': '30',
