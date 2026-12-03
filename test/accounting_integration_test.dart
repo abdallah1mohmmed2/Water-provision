@@ -1787,7 +1787,9 @@ void main() {
     });
 
     final backupService = BackupService(svc);
-    final originalType = (await svc.settings())['system_type'] ?? 'diesel';
+    final originalSettings = await svc.settings();
+    final originalType = originalSettings['system_type'] ?? 'diesel';
+    final originalStationName = originalSettings['station_name'] ?? '';
     File? created;
     try {
       created = await backupService.createDatabaseBackup();
@@ -1796,12 +1798,14 @@ void main() {
       expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
 
       // أجبر التحقق على الرفض، ثم تأكد أن finally أعاد فتح قاعدة التشغيل.
+      await db.update('settings', {'value': 'اسم اختبار فشل النسخ'}, 'key=?', ['station_name']);
       await db.update('settings', {'value': 'invalid_backup_type'}, 'key=?', ['system_type']);
       await expectLater(backupService.createDatabaseBackup(), throwsA(isA<StateError>()));
       expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
       expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
     } finally {
       await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
+      await db.update('settings', {'value': originalStationName}, 'key=?', ['station_name']);
       if (created != null && await created.exists()) await created.delete();
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
