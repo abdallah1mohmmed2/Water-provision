@@ -106,6 +106,7 @@ class BackupEncryptionService {
     final output = await destination.open(mode: FileMode.write);
     var remaining = totalLength;
     var index = 0;
+    var successful = false;
     try {
       await output.writeFrom(header);
       while (remaining > 0) {
@@ -128,12 +129,11 @@ class BackupEncryptionService {
         index++;
       }
       await output.flush();
-    } catch (_) {
-      if (await destination.exists()) await destination.delete();
-      rethrow;
+      successful = true;
     } finally {
       await input.close();
       await output.close();
+      if (!successful && await destination.exists()) await destination.delete();
     }
     return {
       'station_uuid': stationUuid,
@@ -156,6 +156,7 @@ class BackupEncryptionService {
     if (!await source.exists()) throw StateError('ملف النسخة المشفرة غير موجود');
     final input = await source.open(mode: FileMode.read);
     RandomAccessFile? output;
+    var successful = false;
     try {
       final magicBytes = await _readExact(input, utf8.encode(magic).length);
       if (utf8.decode(magicBytes) != magic) {
@@ -236,6 +237,7 @@ class BackupEncryptionService {
         throw StateError('النسخة المشفرة تحتوي بيانات زائدة أو ملحقة');
       }
       await output.flush();
+      successful = true;
       return {
         'station_uuid': stationUuid,
         'system_type': systemType,
@@ -244,12 +246,12 @@ class BackupEncryptionService {
         'chunk_count': index,
       };
     } catch (e) {
-      if (await destination.exists()) await destination.delete();
       if (e is StateError) rethrow;
       throw StateError('فشل فك التشفير أو التحقق من كلمة المرور: $e');
     } finally {
       await output?.close();
       await input.close();
+      if (!successful && await destination.exists()) await destination.delete();
     }
   }
 
