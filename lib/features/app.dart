@@ -41,6 +41,8 @@ import '../domain/accounting/calculations.dart';
 import '../services/admin_service.dart';
 import '../services/local_security_service.dart';
 import '../services/backup_service.dart';
+import '../services/personal_drive_backup_service.dart';
+import '../services/station_backup_identity.dart';
 import '../services/report_service.dart';
 import '../services/partner_statement_pdf_rows.dart';
 import 'global_financial_report.dart';
@@ -18021,8 +18023,12 @@ class _BackupState extends State<BackupPage> {
   List<Map<String, Object?>> history = [];
   Map<String, String> settings = {};
   bool busy = false;
+  String? driveAccount;
   static const schemaVersion = 15;
   BackupService get service => BackupService(widget.r.accounting);
+  final PersonalDriveAuthorization driveAuthorization = PersonalDriveAuthorization();
+  final PersonalDriveApi driveApi = PersonalDriveApi();
+
   Future<void> load() async {
     try {
       final h = await service.history();
@@ -18030,17 +18036,24 @@ class _BackupState extends State<BackupPage> {
       if (mounted) setState(() { history = h; settings = cfg; });
     } catch (e) { if (mounted) msg(friendlyError(e)); }
   }
-  @override void initState() { super.initState(); load(); }
+
+  @override
+  void initState() { super.initState(); load(); }
+
+  @override
+  void dispose() {
+    driveApi.close();
+    super.dispose();
+  }
+
   Future<void> backup({bool saveToLocation = false}) async {
     setState(() => busy = true);
     try {
       if (saveToLocation) {
         final path = await service.saveBackupToLocation();
-        if (path != null) {
-          msg('تم حفظ النسخة والتحقق من الملف النهائي بنجاح');
-        } else {
-          msg('تم إلغاء حفظ النسخة؛ لم يُسجَّل حفظ جديد');
-        }
+        msg(path != null
+            ? 'تم حفظ النسخة والتحقق من الملف النهائي بنجاح'
+            : 'تم إلغاء حفظ النسخة؛ لم يُسجَّل حفظ جديد');
       } else {
         await service.createAndShare();
         msg('تم إنشاء النسخة والتحقق منها ومشاركتها');
@@ -18049,7 +18062,122 @@ class _BackupState extends State<BackupPage> {
     } catch (e) { msg(friendlyError(e)); }
     finally { if (mounted) setState(() => busy = false); }
   }
-  Future<void> restore() async {
+
+  Future<void> backupToPersonalDrive() async {
+    setState(() => busy = true);
+    File? snapshot;
+    try {
+      final authorization = await driveAuthorization.authorize();
+      final db = await widget.r.accounting.database.db;
+      final stationUuid = await StationBackupIdentity.ensure(db);
+      final config = await widget.r.settings();
+      snapshot = await service.createDatabaseBackup();
+      final uploaded = await driveApi.uploadBackup(
+        token: authorization.token,
+        file: snapshot,
+        systemType: config['system_type'] ?? 'diesel',
+        stationName: config['station_name'] ?? 'المحطة',
+        stationUuid: stationUuid,
+      );
+      await widget.r.accounting.database.insert('backup_records', {
+        'path': 'Google Drive personal: ${uploaded['id']}',
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'status': 'drive_uploaded',
+        'notes': 'تم رفع نسخة SQLite والتحقق منها إلى Drive الشخصي؛ المحطة: ${config['station_name'] ?? '-'}؛ النوع: ${config['system_type'] ?? 'diesel'}',
+      });
+      if (mounted) setState(() => driveAccount = authorization.email);
+      msg('تم رفع النسخة الشخصية إلى Google Drive للحساب ${authorization.email}');
+      await load();
+    } catch (e) {
+      msg('تعذر رفع النسخة إلى Drive: ${friendlyError(e)}');
+    } finally {
+      if (snapshot != null && await snapshot.exists()) {
+        try { await snapshot.delete(); } catch (_) {}
+      }
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> restoreLatestFromPersonalDrive() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('استعادة أحدث نسخة من Drive'),
+        content: const Text('سيتم تنزيل أحدث نسخة تخص معرّف المحطة الحالي فقط، والتحقق من نوع المنظومة وهوية المحطة وسلامة SQLite قبل الاستبدال. ستُنشأ نقطة رجوع تلقائية. هل تريد المتابعة؟'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            style: FilledButton.styleFrom(backgroundColor: _reportOrange),
+            child: const Text('تنزيل واستعادة'),
+          ),
+        ],
+      ),
+    ) ?? false;
+    if (!confirmed) return;
+
+    setState(() => busy = true);
+    File? downloaded;
+    try {
+      final authorization = await driveAuthorization.authorize();
+      final db = await widget.r.accounting.database.db;
+      final stationUuid = await StationBackupIdentity.ensure(db);
+      final latest = await driveApi.latestBackup(
+        authorization.token,
+        stationUuid: stationUuid,
+      );
+      if (latest == null) {
+        msg('لا توجد نسخة Drive لمحطة هذا الجهاز. لا يمكن استعادة نسخة محطة أخرى بهذه الخطوة.');
+        return;
+      }
+      final fileId = latest['id'] as String;
+      downloaded = await driveApi.downloadBackup(
+        token: authorization.token,
+        fileId: fileId,
+      );
+      final config = await widget.r.settings();
+      final validation = await service.validateDatabaseFile(
+        downloaded.path,
+        expectedSystemType: config['system_type'] ?? 'diesel',
+        expectedStationUuid: stationUuid,
+      );
+      if (validation['valid'] != true) {
+        throw StateError('${validation['error'] ?? 'النسخة المنزّلة غير صالحة'}');
+      }
+      final result = await service.restoreDatabaseFromFile(
+        downloaded.path,
+        rollbackDirectory: await getTemporaryDirectory(),
+      );
+      if (result['restored'] != true) {
+        throw StateError('${result['error'] ?? 'فشلت الاستعادة'}');
+      }
+      if (mounted) setState(() => driveAccount = authorization.email);
+      msg('تم تنزيل أحدث نسخة من Drive والتحقق منها واستعادتها بنجاح');
+      await load();
+    } catch (e) {
+      msg('تعذر استعادة نسخة Drive: ${friendlyError(e)}');
+    } finally {
+      if (downloaded != null && await downloaded.exists()) {
+        try { await downloaded.delete(); } catch (_) {}
+      }
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> disconnectPersonalDrive() async {
+    setState(() => busy = true);
+    try {
+      await driveAuthorization.disconnect();
+      if (mounted) setState(() => driveAccount = null);
+      msg('تم فصل صلاحية Google Drive من التطبيق');
+    } catch (e) {
+      msg('تعذر فصل حساب Drive: ${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  void restore() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
@@ -18057,7 +18185,7 @@ class _BackupState extends State<BackupPage> {
         content: const Text('سيتم إنشاء نقطة رجوع تلقائية ثم استبدال قاعدة البيانات الحالية. يجب أن تكون النسخة من نفس نوع المنظومة الحالية. لا تستخدم ملف الاختبار على بيانات فعلية. هل تريد المتابعة؟'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), style: FilledButton.styleFrom(backgroundColor: _reportOrange), child: Text('استعادة الآن')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), style: FilledButton.styleFrom(backgroundColor: _reportOrange), child: const Text('استعادة الآن')),
         ],
       ),
     ) ?? false;
@@ -18065,37 +18193,168 @@ class _BackupState extends State<BackupPage> {
     setState(() => busy = true);
     try {
       final x = await service.pickAndRestoreDatabase();
-      msg(x['restored'] == true ? 'تم الاسترجاع والتحقق بنجاح' : x['cancelled'] == true ? 'تم الإلغاء' : '${x['error'] ?? 'تعذر الاسترجاع'}');
+      msg(x['restored'] == true
+          ? 'تم الاسترجاع والتحقق بنجاح'
+          : x['cancelled'] == true ? 'تم الإلغاء' : '${x['error'] ?? 'تعذر الاسترجاع'}');
       await load();
     } catch (e) { msg(friendlyError(e)); }
     finally { if (mounted) setState(() => busy = false); }
   }
-  void msg(String x) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(x))); }
+
+  void msg(String x) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(x)));
+  }
+
   Widget _badge(IconData icon, String title, String value, Color color) => Container(
     padding: const EdgeInsets.all(15),
     decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(19), border: Border.all(color: _reportLine)),
-    child: Row(children: [Container(width: 39, height: 39, decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)), child: Icon(icon, color: color, size: 21)), SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: TextStyle(color: _reportInk.withValues(alpha: .55), fontSize: 10)), SizedBox(height: 3), Text(value, style: TextStyle(color: _reportInk, fontWeight: FontWeight.w900, fontSize: 13))]))]),
+    child: Row(children: [
+      Container(width: 39, height: 39, decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)), child: Icon(icon, color: color, size: 21)),
+      const SizedBox(width: 10),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: TextStyle(color: _reportInk.withValues(alpha: .55), fontSize: 10)),
+        const SizedBox(height: 3),
+        Text(value, style: TextStyle(color: _reportInk, fontWeight: FontWeight.w900, fontSize: 13)),
+      ])),
+    ]),
   );
+
   Widget _historyCard(Map<String, Object?> x) {
     final restored = '${x['status']}' == 'restored';
-    return Container(margin: EdgeInsets.only(bottom: 10), padding: EdgeInsets.all(14), decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(18), border: Border.all(color: _reportLine)), child: Row(children: [Container(width: 42, height: 42, decoration: BoxDecoration(color: (restored ? _reportOrange : _reportGreen).withValues(alpha: .12), borderRadius: BorderRadius.circular(13)), child: Icon(restored ? Icons.restore_rounded : Icons.verified_rounded, color: restored ? _reportOrange : _reportGreen)), SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(restored ? 'استعادة نسخة' : 'نسخة احتياطية منشأة', style: TextStyle(fontWeight: FontWeight.w900, color: _reportInk)), SizedBox(height: 4), Text('${x['created_at'] ?? ''}', style: TextStyle(color: _reportInk.withValues(alpha: .58), fontSize: 10)), if ('${x['notes'] ?? ''}'.trim().isNotEmpty) Text('${x['notes']}', style: TextStyle(color: _reportInk.withValues(alpha: .5), fontSize: 10))])), Icon(Icons.chevron_left_rounded, color: _reportOliveDark)]));
+    final cloud = '${x['status']}' == 'drive_uploaded';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(18), border: Border.all(color: _reportLine)),
+      child: Row(children: [
+        Container(width: 42, height: 42, decoration: BoxDecoration(color: (restored ? _reportOrange : _reportGreen).withValues(alpha: .12), borderRadius: BorderRadius.circular(13)), child: Icon(cloud ? Icons.cloud_done_rounded : restored ? Icons.restore_rounded : Icons.verified_rounded, color: restored ? _reportOrange : _reportGreen)),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(cloud ? 'نسخة مرفوعة إلى Google Drive' : restored ? 'استعادة نسخة' : 'نسخة احتياطية منشأة', style: TextStyle(fontWeight: FontWeight.w900, color: _reportInk)),
+          const SizedBox(height: 4),
+          Text('${x['created_at'] ?? ''}', style: TextStyle(color: _reportInk.withValues(alpha: .58), fontSize: 10)),
+          if ('${x['notes'] ?? ''}'.trim().isNotEmpty) Text('${x['notes']}', style: TextStyle(color: _reportInk.withValues(alpha: .5), fontSize: 10)),
+        ])),
+        Icon(Icons.chevron_left_rounded, color: _reportOliveDark),
+      ]),
+    );
   }
-  @override Widget build(BuildContext c) {
+
+  @override
+  Widget build(BuildContext c) {
     final type = settings['system_type'] ?? 'diesel';
     final station = settings['station_name'] ?? 'المحطة الحالية';
-    return PageFrame(title: 'النسخ الاحتياطي والاستعادة', subtitle: 'نسخ SQLite واستعادتها مع التحقق من سلامة الملف', child: ListView(children: [
-      Container(padding: EdgeInsets.all(21), decoration: BoxDecoration(gradient: LinearGradient(colors: [_reportOliveDark, _reportOlive]), borderRadius: BorderRadius.circular(27)), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(station, style: TextStyle(color: Colors.white.withValues(alpha: .72), fontSize: 12)), SizedBox(height: 6), Text('مركز حماية البيانات', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w900)), SizedBox(height: 7), Text('كل نسخة تحمل هوية منظومة ${systemName(type)} ولا تُستعاد على منظومة مختلفة', style: TextStyle(color: Colors.white.withValues(alpha: .84), fontSize: 11))])), Container(width: 61, height: 61, decoration: BoxDecoration(color: _reportSurface.withValues(alpha: .14), borderRadius: BorderRadius.circular(20)), child: Icon(Icons.shield_rounded, color: Colors.white, size: 34))])),
-      const SizedBox(height: 14),
-      GridView.count(shrinkWrap: true, physics: NeverScrollableScrollPhysics(), crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 2.45, children: [_badge(Icons.lock_rounded, 'نوع المنظومة', systemName(type), _reportOliveDark), _badge(Icons.schema_rounded, 'إصدار قاعدة البيانات', '$schemaVersion', _blue), _badge(Icons.verified_user_rounded, 'حالة القفل', 'ثابت بعد التثبيت', _reportGreen), _badge(Icons.history_rounded, 'العمليات المسجلة', '${history.length}', _reportOrange)]),
-      const SizedBox(height: 14),
-      Container(padding: EdgeInsets.all(17), decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(22), border: Border.all(color: _reportLine)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Row(children: [Icon(Icons.backup_rounded, color: _reportOliveDark), SizedBox(width: 8), Text('إدارة النسخ', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: _reportInk)), Spacer(), if (busy) SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))]), SizedBox(height: 8), Text('أنشئ نسخة قبل تحديث التطبيق أو صيانة قاعدة البيانات. يتم فحص سلامة SQLite والجداول والعلاقات قبل اعتماد النسخة.', style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 11, height: 1.45)), SizedBox(height: 14), Wrap(spacing: 9, runSpacing: 9, children: [FilledButton.icon(onPressed: busy ? null : () => backup(), icon: Icon(Icons.share_rounded), label: Text('إنشاء ومشاركة')), OutlinedButton.icon(onPressed: busy ? null : () => backup(saveToLocation: true), icon: Icon(Icons.save_alt_rounded), label: Text('حفظ في الجهاز')), OutlinedButton.icon(onPressed: busy ? null : restore, style: OutlinedButton.styleFrom(foregroundColor: _reportOrange), icon: Icon(Icons.restore_rounded), label: Text('استعادة نسخة'))])])),
-      const SizedBox(height: 14),
-      Container(padding: EdgeInsets.all(17), decoration: BoxDecoration(color: _reportOrange.withValues(alpha: .08), borderRadius: BorderRadius.circular(19), border: Border.all(color: _reportOrange.withValues(alpha: .22))), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(Icons.warning_amber_rounded, color: _reportOrange), SizedBox(width: 9), Expanded(child: Text('الاستعادة تستبدل البيانات الحالية بعد إنشاء نقطة رجوع تلقائية. لا يمكن استعادة نسخة من نوع منظومة مختلف.', style: TextStyle(color: _reportInk.withValues(alpha: .75), fontSize: 11, fontWeight: FontWeight.w800, height: 1.45)))])),
-      const SizedBox(height: 20),
-      Row(children: [Icon(Icons.history_rounded, color: _reportOliveDark), SizedBox(width: 8), Text('سجل العمليات', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: _reportInk)), Spacer(), IconButton(onPressed: busy ? null : load, icon: Icon(Icons.refresh_rounded))]),
-      const SizedBox(height: 8),
-      if (history.isEmpty) const EmptyView('لا توجد عمليات نسخ أو استعادة بعد') else ...[for (final x in history.take(50)) _historyCard(x)],
-    ]));
+    return PageFrame(
+      title: 'النسخ الاحتياطي والاستعادة',
+      subtitle: 'نسخ SQLite واستعادتها محليًا ومن Google Drive الشخصي',
+      child: ListView(children: [
+        Container(
+          padding: const EdgeInsets.all(21),
+          decoration: BoxDecoration(gradient: LinearGradient(colors: [_reportOliveDark, _reportOlive]), borderRadius: BorderRadius.circular(27)),
+          child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(station, style: TextStyle(color: Colors.white.withValues(alpha: .72), fontSize: 12)),
+              const SizedBox(height: 6),
+              const Text('مركز حماية البيانات', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 7),
+              Text('كل نسخة تحمل هوية منظومة ${systemName(type)} ولا تُستعاد على منظومة مختلفة', style: TextStyle(color: Colors.white.withValues(alpha: .84), fontSize: 11)),
+            ])),
+            Container(width: 61, height: 61, decoration: BoxDecoration(color: _reportSurface.withValues(alpha: .14), borderRadius: BorderRadius.circular(20)), child: const Icon(Icons.shield_rounded, color: Colors.white, size: 34)),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        GridView.count(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: 2,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          childAspectRatio: 2.45,
+          children: [
+            _badge(Icons.lock_rounded, 'نوع المنظومة', systemName(type), _reportOliveDark),
+            _badge(Icons.schema_rounded, 'إصدار قاعدة البيانات', '$schemaVersion', _blue),
+            _badge(Icons.verified_user_rounded, 'حالة القفل', 'ثابت بعد التثبيت', _reportGreen),
+            _badge(Icons.history_rounded, 'العمليات المسجلة', '${history.length}', _reportOrange),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(17),
+          decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(22), border: Border.all(color: _reportLine)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Icon(Icons.backup_rounded, color: _reportOliveDark),
+              const SizedBox(width: 8),
+              Text('إدارة النسخ', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: _reportInk)),
+              const Spacer(),
+              if (busy) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+            ]),
+            const SizedBox(height: 8),
+            Text('أنشئ نسخة قبل تحديث التطبيق أو صيانة قاعدة البيانات. يتم فحص سلامة SQLite والجداول والعلاقات قبل اعتماد النسخة.', style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 11, height: 1.45)),
+            const SizedBox(height: 14),
+            Wrap(spacing: 9, runSpacing: 9, children: [
+              FilledButton.icon(onPressed: busy ? null : () => backup(), icon: const Icon(Icons.share_rounded), label: const Text('إنشاء ومشاركة')),
+              OutlinedButton.icon(onPressed: busy ? null : () => backup(saveToLocation: true), icon: const Icon(Icons.save_alt_rounded), label: const Text('حفظ في الجهاز')),
+              OutlinedButton.icon(onPressed: busy ? null : restore, style: OutlinedButton.styleFrom(foregroundColor: _reportOrange), icon: const Icon(Icons.restore_rounded), label: const Text('استعادة نسخة')),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(17),
+          decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(22), border: Border.all(color: _reportLine)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              const Icon(Icons.cloud_outlined, color: _reportOliveDark),
+              const SizedBox(width: 8),
+              Text('النسخ الشخصي — Google Drive', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: _reportInk)),
+            ]),
+            const SizedBox(height: 8),
+            Text(
+              driveAccount == null
+                  ? 'عند الضغط سيطلب التطبيق اختيار حساب Google والموافقة على صلاحية drive.file المحدودة. يرفع نسخة SQLite إلى مجلد التطبيق في Drive، ولا يطلب صلاحية قراءة كل ملفاتك.'
+                  : 'آخر حساب تم استخدامه: $driveAccount',
+              style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 11, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            Wrap(spacing: 9, runSpacing: 9, children: [
+              FilledButton.icon(
+                onPressed: busy ? null : backupToPersonalDrive,
+                icon: const Icon(Icons.cloud_upload_rounded),
+                label: const Text('نسخ إلى Drive الشخصي'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy ? null : restoreLatestFromPersonalDrive,
+                icon: const Icon(Icons.cloud_download_rounded),
+                label: const Text('تنزيل أحدث نسخة واستعادتها'),
+              ),
+              if (driveAccount != null)
+                TextButton.icon(
+                  onPressed: busy ? null : disconnectPersonalDrive,
+                  icon: const Icon(Icons.link_off_rounded),
+                  label: const Text('فصل الحساب'),
+                ),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        Container(padding: const EdgeInsets.all(17), decoration: BoxDecoration(color: _reportOrange.withValues(alpha: .08), borderRadius: BorderRadius.circular(19), border: Border.all(color: _reportOrange.withValues(alpha: .22))), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Icon(Icons.warning_amber_rounded, color: _reportOrange),
+          const SizedBox(width: 9),
+          Expanded(child: Text('الاستعادة تستبدل البيانات الحالية بعد إنشاء نقطة رجوع تلقائية. لا يمكن استعادة نسخة من نوع منظومة مختلف. استعادة Drive في هذه المرحلة مقيدة بمعرّف المحطة الحالي؛ استعادة جهاز جديد ستضاف بعد توثيق ربط هوية المحطة.', style: TextStyle(color: _reportInk.withValues(alpha: .75), fontSize: 11, fontWeight: FontWeight.w800, height: 1.45))),
+        ])),
+        const SizedBox(height: 20),
+        Row(children: [
+          const Icon(Icons.history_rounded, color: _reportOliveDark),
+          const SizedBox(width: 8),
+          Text('سجل العمليات', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: _reportInk)),
+          const Spacer(),
+          IconButton(onPressed: busy ? null : load, icon: const Icon(Icons.refresh_rounded)),
+        ]),
+        const SizedBox(height: 8),
+        if (history.isEmpty) const EmptyView('لا توجد عمليات نسخ أو استعادة بعد') else ...[for (final x in history.take(50)) _historyCard(x)],
+      ]),
+    );
   }
 }
 
