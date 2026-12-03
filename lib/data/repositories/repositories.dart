@@ -684,7 +684,9 @@ class StationRepository {
       w += ' AND i.beneficiary_id=?';
       args.add(beneficiaryId);
     }
-    if (systemType != 'all') {
+    if (includeHybridHistory) {
+      w += " AND i.system_type IN ('equivalent_hybrid','diesel','solar')";
+    } else if (systemType != 'all') {
       w += ' AND i.system_type=?';
       args.add(systemType);
     }
@@ -705,6 +707,11 @@ class StationRepository {
     int? beneficiaryId,
   }) async {
     final currentType = (await settings())['system_type'] ?? 'diesel';
+    // In type 3, include historical records written before the hybrid source
+    // field/system type was consistently used. This is a display/query rule;
+    // overlap permission must never hide previously recorded irrigations.
+    final includeHybridHistory =
+        systemType == null && currentType == 'equivalent_hybrid';
     systemType ??= currentType;
     final args = <Object?>[];
     var w = "i.status!='cancelled'";
@@ -1410,7 +1417,12 @@ class StationRepository {
     };
     return db.rawQuery('''
       SELECT i.id,i.date,i.start_datetime,i.end_datetime,i.minutes,i.cloud_minutes,
-             i.chargeable_minutes,i.total_amount,i.paid_amount,i.system_type,i.party_type,i.status,
+             i.chargeable_minutes,i.total_amount,i.paid_amount,i.system_type,
+             COALESCE(NULLIF(i.hybrid_source,''),CASE
+               WHEN i.system_type='diesel' THEN 'diesel'
+               WHEN i.system_type='solar' THEN 'solar'
+               ELSE NULL END) hybrid_source,
+             i.party_type,i.status,
              COALESCE(b.name,w.name,p.name) party_name,
              COALESCE(i.notes,'') notes
       FROM irrigations i
