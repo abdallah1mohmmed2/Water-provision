@@ -16,6 +16,7 @@ import 'package:saqia_station/domain/accounting/calculations.dart';
 import 'package:saqia_station/domain/accounting/reconciliation_service.dart';
 import 'package:saqia_station/services/admin_service.dart';
 import 'package:saqia_station/services/backup_service.dart';
+import 'package:saqia_station/services/station_backup_identity.dart';
 import 'package:saqia_station/services/report_service.dart';
 import 'package:saqia_station/features/global_financial_report.dart';
 
@@ -1795,6 +1796,16 @@ void main() {
     try {
       created = await backupService.createDatabaseBackup();
       expect(await created.exists(), isTrue);
+      final identity = await StationBackupIdentity.ensure(db.db);
+      final snapshot = await openDatabase(created.path, readOnly: true);
+      try {
+        final manifest = await snapshot.query('backup_manifest');
+        expect(manifest, hasLength(1));
+        expect(manifest.single['station_uuid'], identity);
+        expect(manifest.single['manifest_version'], 1);
+      } finally {
+        await snapshot.close();
+      }
       expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
       expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
 
