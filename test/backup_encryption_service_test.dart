@@ -36,7 +36,7 @@ void main() {
       systemType: 'equivalent_hybrid',
     );
     expect(metadata['chunk_count'], 2);
-    expect(await encrypted.length(), lessThan(await source.length()));
+    expect(await encrypted.length(), greaterThan(await source.length()));
 
     final restoredMeta = await service.decryptDatabase(
       source: encrypted,
