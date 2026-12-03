@@ -14,10 +14,20 @@ class _StreamAwareClient extends http.BaseClient {
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
-    // Simulate the request-stream consumption performed by a real BaseClient.
-    // Do not await the body here: the caller begins writing it after send().
-    request.finalize().listen((_) {}, onError: (_) {}, onDone: () {});
-    return handler(request);
+    // A real HTTP client consumes the request body before completing the
+    // response. Start listening now (so the caller can pipe into the sink),
+    // then dispatch the fake response only after the stream closes.
+    final bodyDone = Completer<void>();
+    request.finalize().listen(
+      (_) {},
+      onError: (Object error, StackTrace stack) {
+        if (!bodyDone.isCompleted) bodyDone.completeError(error, stack);
+      },
+      onDone: () {
+        if (!bodyDone.isCompleted) bodyDone.complete();
+      },
+    );
+    return bodyDone.future.then((_) => handler(request));
   }
 }
 
