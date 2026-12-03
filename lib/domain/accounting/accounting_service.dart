@@ -2672,7 +2672,16 @@ class AccountingService {
         final systemRows = await tx.query('settings', columns:['value'], where:"key='system_type'", limit:1);
         final hybrid = systemRows.isNotEmpty && '${systemRows.first['value']}' == 'equivalent_hybrid';
         final amount = hybrid
-          ? (('${w['solar_pay_type']}'.contains('fixed') ? (w['solar_fixed_salary'] as num? ?? 0).round() : 0) + ('${w['diesel_pay_type']}'.contains('fixed') ? (w['diesel_fixed_salary'] as num? ?? 0).round() : 0))
+          ? switch ('${w['source_affiliation'] ?? 'shared'}') {
+              'solar' => '${w['solar_pay_type']}'.contains('fixed')
+                  ? (w['solar_fixed_salary'] as num? ?? 0).round() : 0,
+              'diesel' => '${w['diesel_pay_type']}'.contains('fixed')
+                  ? (w['diesel_fixed_salary'] as num? ?? 0).round() : 0,
+              _ => (('${w['solar_pay_type']}'.contains('fixed')
+                      ? (w['solar_fixed_salary'] as num? ?? 0).round() : 0) +
+                  ('${w['diesel_pay_type']}'.contains('fixed')
+                      ? (w['diesel_fixed_salary'] as num? ?? 0).round() : 0)),
+            }
           : (w['fixed_salary'] as num).round();
         if (amount <= 0) continue;
         final id = await tx.insert('worker_transactions', {
