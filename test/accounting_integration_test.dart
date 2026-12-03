@@ -1776,6 +1776,38 @@ void main() {
     expect(treeIssues, isEmpty, reason: 'يجب أن تكون شجرة الحسابات الافتراضية سليمة');
   });
 
+  test('SQLite backup يعيد فتح قاعدة التشغيل بعد النجاح والفشل', () async {
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getTemporaryDirectory') {
+        return Directory.systemTemp.path;
+      }
+      return null;
+    });
+
+    final backupService = BackupService(svc);
+    final originalType = (await svc.settings())['system_type'] ?? 'diesel';
+    File? created;
+    try {
+      created = await backupService.createDatabaseBackup();
+      expect(await created.exists(), isTrue);
+      expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
+      expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
+
+      // أجبر التحقق على الرفض، ثم تأكد أن finally أعاد فتح قاعدة التشغيل.
+      await db.update('settings', {'value': 'invalid_backup_type'}, 'key=?', ['system_type']);
+      await expectLater(backupService.createDatabaseBackup(), throwsA(isA<StateError>()));
+      expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
+      expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
+    } finally {
+      await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
+      if (created != null && await created.exists()) await created.delete();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    }
+  });
+
   test('استعادة ملف SQLite سليم من النوع المطابق تعمل مع بقاء رفض النوع المختلف', () async {
     final backupService = BackupService(svc);
     final databasePath = await backupService.databasePath();
