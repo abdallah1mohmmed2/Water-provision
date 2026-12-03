@@ -1704,15 +1704,25 @@ class StationRepository {
       throw ArgumentError('نسبة أجر العامل يجب أن تكون بين صفر و100');
     }
     if (!{'solar', 'diesel', 'shared'}.contains(sourceAffiliation)) throw ArgumentError('مصدر استحقاق العامل غير صالح');
-      for (final src in ['solar','diesel']) {
-        final mode = src == 'solar' ? (solarPayType ?? payType) : (dieselPayType ?? payType);
-        final fixed = src == 'solar' ? (solarFixedSalary ?? fixedSalary) : (dieselFixedSalary ?? fixedSalary);
-        final hourly = src == 'solar' ? (solarHourlyRate ?? hourlyRate) : (dieselHourlyRate ?? hourlyRate);
-        final pct = src == 'solar' ? (solarPercentageRate ?? percentageRate) : (dieselPercentageRate ?? percentageRate);
-        if (!{'fixed','hourly','percentage','hourly_percentage','hourly_fixed','percentage_fixed'}.contains(mode)) throw ArgumentError('نوع أجر $src غير صالح');
-        if (mode.contains('fixed') && fixed <= 0) throw ArgumentError('راتب $src الثابت يجب أن يكون موجبًا');
-        if (mode.contains('hourly') && hourly <= 0) throw ArgumentError('سعر $src بالساعة يجب أن يكون موجبًا');
-        if (mode.contains('percentage') && (pct <= 0 || pct > 100)) throw ArgumentError('نسبة $src يجب أن تكون بين صفر و100');
+      // Existing callers that only provide legacy wage fields retain the old
+      // validation contract. The hybrid UI sends source-specific fields for
+      // both solar and diesel, so validate each independent wage configuration.
+      final hasSourceSpecificWages = solarPayType != null ||
+          solarFixedSalary != null || solarHourlyRate != null ||
+          solarPercentageRate != null || dieselPayType != null ||
+          dieselFixedSalary != null || dieselHourlyRate != null ||
+          dieselPercentageRate != null;
+      if (hasSourceSpecificWages) {
+        for (final src in ['solar','diesel']) {
+          final mode = src == 'solar' ? (solarPayType ?? payType) : (dieselPayType ?? payType);
+          final fixed = src == 'solar' ? (solarFixedSalary ?? fixedSalary) : (dieselFixedSalary ?? fixedSalary);
+          final hourly = src == 'solar' ? (solarHourlyRate ?? hourlyRate) : (dieselHourlyRate ?? hourlyRate);
+          final pct = src == 'solar' ? (solarPercentageRate ?? percentageRate) : (dieselPercentageRate ?? percentageRate);
+          if (!{'fixed','hourly','percentage','hourly_percentage','hourly_fixed','percentage_fixed'}.contains(mode)) throw ArgumentError('نوع أجر $src غير صالح');
+          if (mode.contains('fixed') && fixed <= 0) throw ArgumentError('راتب $src الثابت يجب أن يكون موجبًا');
+          if (mode.contains('hourly') && hourly <= 0) throw ArgumentError('سعر $src بالساعة يجب أن يكون موجبًا');
+          if (mode.contains('percentage') && (pct <= 0 || pct > 100)) throw ArgumentError('نسبة $src يجب أن تكون بين صفر و100');
+        }
       }
 
     final stationId = await accounting.currentStationId();
