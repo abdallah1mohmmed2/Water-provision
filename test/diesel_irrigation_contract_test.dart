@@ -210,11 +210,8 @@ void main() {
     // irrigations. The cross-source overlap setting is intentionally false:
     // it controls only new/edit overlap validation, never history queries.
     await repo.setSetting('system_type', 'equivalent_hybrid');
-    final legacyBeneficiaryDiesel = await record(
-      at: DateTime(2046, 2, 12, 8),
-      beneficiaryId: beneficiary, partyType: 'beneficiary',
-      lengthMinutes: 10,
-    );
+    // Existing worker irrigation is a legacy diesel row from before type 3.
+    final legacyDieselId = workerIrrigation;
     final legacySolarPump = await db.insert('pumps', {
       'station_id': 1, 'name': 'Legacy solar pump',
       'system_type': 'solar', 'active': 1,
@@ -230,10 +227,11 @@ void main() {
       'updated_at': start.toIso8601String(),
     });
     final type3Rows = await repo.irrigations();
-    expect(type3Rows.any((row) => row['id'] == legacyBeneficiaryDiesel), isTrue);
+    expect(type3Rows.any((row) => row['id'] == legacyDieselId), isTrue);
     expect(type3Rows.any((row) => row['id'] == legacySolarId), isTrue);
-    final partyRows = await repo.partyIrrigations('beneficiary', beneficiary);
-    expect(partyRows.firstWhere((row) => row['id'] == legacyBeneficiaryDiesel)['hybrid_source'], 'diesel');
-    expect(partyRows.firstWhere((row) => row['id'] == legacySolarId)['hybrid_source'], 'solar');
+    final workerPartyRows = await repo.partyIrrigations('worker', worker);
+    expect(workerPartyRows.firstWhere((row) => row['id'] == legacyDieselId)['hybrid_source'], 'diesel');
+    final beneficiaryPartyRows = await repo.partyIrrigations('beneficiary', beneficiary);
+    expect(beneficiaryPartyRows.firstWhere((row) => row['id'] == legacySolarId)['hybrid_source'], 'solar');
   });
 }
