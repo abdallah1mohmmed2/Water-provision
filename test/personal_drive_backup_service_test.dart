@@ -57,7 +57,7 @@ void main() {
     final file = File('${temp.path}/test-backup.db');
     await file.writeAsBytes(List<int>.generate(2048, (i) => i % 256));
     var initiated = false;
-    var uploaded = false;
+    late Future<int> uploadedBytes;
 
     final client = _StreamAwareClient((request) async {
       if (request.method == 'GET' && request.url.path.endsWith('/drive/v3/files')) {
@@ -73,10 +73,9 @@ void main() {
         });
       }
       if (request.method == 'PUT' && request.url.host == 'upload.example') {
-        // Actively consume the stream; MockClient's test binding did not
-        // drain StreamedRequest bodies and caused the test to hang.
-        await request.finalize().drain<void>();
-        uploaded = true;
+        // Consume the request asynchronously: waiting for its body from inside
+        // send() deadlocks because the service writes the body after send starts.
+        uploadedBytes = request.finalize().fold<int>(0, (total, chunk) => total + chunk.length);
         return _response(jsonEncode({
           'id': 'backup-123',
           'name': 'SaqiaBackup_station_2026.saqia',
@@ -95,7 +94,7 @@ void main() {
       stationUuid: 'station-uuid',
     );
     expect(initiated, isTrue);
-    expect(uploaded, isTrue);
+    expect(await uploadedBytes, 2048);
     expect(result['id'], 'backup-123');
     api.close();
     await temp.delete(recursive: true);
