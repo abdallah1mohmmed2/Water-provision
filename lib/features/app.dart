@@ -4021,7 +4021,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                         DataCell(Text('${x['date'] ?? '-'}'.split('T').first)),
                         DataCell(
                           Text(
-                            '${systemName('${x['system_type']}')} • ${x['notes'] ?? 'جلسة سقي'}',
+                            '${x['system_type'] == 'equivalent_hybrid' ? (x['hybrid_source'] == 'diesel' ? 'ديزل' : x['hybrid_source'] == 'solar' ? 'شمسي' : 'النوع الثالث') : systemName('${x['system_type']}')} • ${x['notes'] ?? 'جلسة سقي'}',
                             key: ValueKey('beneficiary-irrigation-table-${x['id']}'),
                           ),
                         ),
