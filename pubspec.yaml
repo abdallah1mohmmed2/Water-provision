@@ -26,6 +26,7 @@ dependencies:
   path_provider: ^2.1.5
   share_plus: ^10.1.2
   http: ^1.2.2
+  google_sign_in: ^7.2.0
   crypto: ^3.0.6
   serverpod_argon2: ^0.1.0
   local_auth: ^2.3.0
