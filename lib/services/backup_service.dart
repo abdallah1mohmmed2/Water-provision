@@ -53,6 +53,9 @@ class BackupService {
       final snapshotDb = await openDatabase(target.path);
       try {
         await snapshotDb.execute('CREATE TABLE IF NOT EXISTS backup_manifest (backup_id TEXT PRIMARY KEY, station_uuid TEXT NOT NULL, system_type TEXT NOT NULL, created_at_utc TEXT NOT NULL, database_user_version INTEGER NOT NULL, manifest_version INTEGER NOT NULL)');
+        // A restored snapshot may already carry an older manifest; replace it
+        // so each exported snapshot has exactly one current backup identity.
+        await snapshotDb.delete('backup_manifest');
         await snapshotDb.insert('backup_manifest', {
           'backup_id': const Uuid().v4(),
           'station_uuid': stationUuid,
