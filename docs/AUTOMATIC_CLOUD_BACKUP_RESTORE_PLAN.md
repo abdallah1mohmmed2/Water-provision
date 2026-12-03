@@ -439,3 +439,29 @@ Required before release (unit + integration + CI; Android device tests for backg
 - التحقق من النسخة يراجع اكتمال manifest واتساق نوع المنظومة، ويقارن UUID المتوقع عند إنشاء النسخة.
 - أضيف اختبار تكامل يفحص manifest وهوية المحطة داخل ملف النسخة.
 - تفاصيل التنفيذ وحدوده الأمنية في `docs/BACKUP_PHASE_1_IDENTITY_MANIFEST.md`. هذا UUID محلي وليس بعدُ binding موثوقاً من الخادم؛ لم يُنفذ Drive أو OAuth أو تشفير الحزمة.
+
+## 23. Phase 2 — Personal Google Drive backup first implementation (2026-12-03)
+
+**Status: implementation committed; CI and real Google OAuth/Drive operation remain pending verification. This is an on-demand first slice, not automatic cloud backup completion.**
+
+### Delivered in source
+- Google sign-in 7.x uses the Web OAuth client already present in the Android Firebase config; user-facing actions request only the narrow drive.file scope.
+- PersonalDriveApi uses Drive REST through the existing HTTP dependency. It creates/reuses an app-owned folder, streams a resumable upload, and queries the newest backup scoped to the current station UUID.
+- A portable encrypted container is created before upload. Format v1 uses AES-256-GCM authenticated chunks (1 MiB), PBKDF2-HMAC-SHA256 (310,000 iterations), a fresh salt and nonce per chunk, and authenticated header fields for station UUID/type/total length. The passphrase must be at least 12 characters and is not saved by the app.
+- Backup screen provides user-triggered Drive upload, download-and-restore of the latest backup for the same station UUID, and Google authorization disconnect. Existing local snapshot/SQLite validation and rollback remain in use.
+- The Drive file is an encrypted .saqia package; raw SQLite is not uploaded.
+
+### Scope and limitations
+- This step is manual/on-demand. It does not yet implement a durable offline upload queue, WorkManager scheduling, periodic/automatic backup, repair/retention, central owner Drive, Apps Script, or automatic recovery for a newly installed device.
+- Restore currently requires the current local station UUID and system type to match. New-device recovery must wait for trusted station registration/binding; do not bypass this check or accept a station UUID from an arbitrary downloaded file.
+- The user must keep the backup passphrase separately. Losing it makes the encrypted file unrecoverable.
+- OAuth approval, upload/download, account revocation, and restore must be exercised on the user's Android device. CI compilation/tests alone cannot prove the Google account flow works.
+
+### Implementation files
+- lib/services/personal_drive_backup_service.dart
+- lib/services/backup_encryption_service.dart
+- lib/features/app.dart
+- pubspec.yaml
+- test/personal_drive_backup_service_test.dart
+- test/backup_encryption_service_test.dart
+
