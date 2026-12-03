@@ -124,8 +124,15 @@ class PersonalDriveApi {
     request.headers['Authorization'] = 'Bearer $token';
     request.headers['Content-Type'] = 'application/octet-stream';
     request.headers['Content-Length'] = '$length';
+    // Start the transport before feeding the body. addStream gives us an
+    // explicit completion point for the file bytes; close the request sink
+    // only after the source stream has been fully consumed.
     final responseFuture = request.send();
-    await file.openRead().pipe(request.sink);
+    try {
+      await request.sink.addStream(file.openRead());
+    } finally {
+      await request.sink.close();
+    }
     final response = await responseFuture;
     final body = await response.stream.bytesToString();
     final parsed = await _jsonResponse(
