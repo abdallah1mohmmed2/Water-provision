@@ -430,3 +430,12 @@ Required before release (unit + integration + CI; Android device tests for backg
 - **Phase 0:** تمت مراجعة المصدر وتوثيق الهوية والمصادقة والخادم وقاعدة البيانات وجدولة Android في `docs/PHASE_0_BACKUP_RESTORE_AUDIT.md`، commit `46c0a0c0b6d48104dbcb11074ba3d48cfc85ba5b`. لم تُنفذ اختبارات تشغيلية أو مراجعة إعدادات Google Cloud/النشر بعد.
 - **المرحلة الحالية:** اعتماد التدرج الشخصي ثم المركزي، وتثبيت Apps Script كمرشح أول مشروط، وتحديد بوابة فحص أساس النسخة المحلية.
 - هذا السجل لا يعني أن رفع Drive أو النسخ المركزي أو الاستعادة التلقائية قد نُفذت.
+
+
+## 22. تنفيذ أساس الهوية والـ Manifest — 2026-12-03
+
+- أضيفت خدمة `lib/services/station_backup_identity.dart` لتثبيت UUID محلي ثابت في إعداد SQLite `backup_station_uuid`.
+- أصبح snapshot النسخة يحتوي جدول `backup_manifest` بهوية المحطة والنوع ووقت UTC وإصدار قاعدة البيانات ومعرّف نسخة فريد.
+- التحقق من النسخة يراجع اكتمال manifest واتساق نوع المنظومة، ويقارن UUID المتوقع عند إنشاء النسخة.
+- أضيف اختبار تكامل يفحص manifest وهوية المحطة داخل ملف النسخة.
+- تفاصيل التنفيذ وحدوده الأمنية في `docs/BACKUP_PHASE_1_IDENTITY_MANIFEST.md`. هذا UUID محلي وليس بعدُ binding موثوقاً من الخادم؛ لم يُنفذ Drive أو OAuth أو تشفير الحزمة.
