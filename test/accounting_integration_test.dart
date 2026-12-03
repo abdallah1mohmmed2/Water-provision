@@ -1796,7 +1796,7 @@ void main() {
     try {
       created = await backupService.createDatabaseBackup();
       expect(await created.exists(), isTrue);
-      final identity = await StationBackupIdentity.ensure(db.db);
+      final identity = await StationBackupIdentity.ensure(await db.db);
       final snapshot = await openDatabase(created.path, readOnly: true);
       try {
         final manifest = await snapshot.query('backup_manifest');
