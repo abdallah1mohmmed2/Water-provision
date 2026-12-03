@@ -6,7 +6,7 @@
 ## ما أضيف
 
 1. `lib/services/station_backup_identity.dart` ينشئ UUID واحداً في إعداد SQLite `backup_station_uuid` عند الحاجة، ويعيد القيمة نفسها في المرات التالية.
-2. `BackupService.createDatabaseBackup()` يضيف جدول `backup_manifest` داخل snapshot المنسوخة فقط، ويحتوي:
+2. `BackupService.createDatabaseBackup()` يضيف/يحدّث جدول `backup_manifest` داخل snapshot المنسوخة فقط (ويستبدل manifest سابقاً إذا كانت النسخة قد استُعيدت من snapshot قديم)، ويحتوي:
    - `backup_id` UUID فريد لكل نسخة.
    - `station_uuid` هوية قاعدة المحطة.
    - `system_type` النوع الحالي.
