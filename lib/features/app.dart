@@ -44,6 +44,7 @@ import '../services/admin_service.dart';
 import '../services/local_security_service.dart';
 import '../services/backup_service.dart';
 import '../services/personal_drive_backup_service.dart';
+import '../services/backup_encryption_service.dart';
 import '../services/station_backup_identity.dart';
 import '../services/report_service.dart';
 import '../services/partner_statement_pdf_rows.dart';
@@ -18030,6 +18031,7 @@ class _BackupState extends State<BackupPage> {
   BackupService get service => BackupService(widget.r.accounting);
   final PersonalDriveAuthorization driveAuthorization = PersonalDriveAuthorization();
   final PersonalDriveApi driveApi = PersonalDriveApi();
+  final BackupEncryptionService encryption = BackupEncryptionService();
 
   Future<void> load() async {
     try {
@@ -18068,15 +18070,26 @@ class _BackupState extends State<BackupPage> {
   Future<void> backupToPersonalDrive() async {
     setState(() => busy = true);
     File? snapshot;
+    File? encryptedSnapshot;
     try {
+      final password = await _requestBackupPassword(confirm: true);
+      if (password == null) return;
       final authorization = await driveAuthorization.authorize();
       final db = await widget.r.accounting.database.db;
       final stationUuid = await StationBackupIdentity.ensure(db);
       final config = await widget.r.settings();
       snapshot = await service.createDatabaseBackup();
+      encryptedSnapshot = File('${snapshot.path}.saqia');
+      await encryption.encryptDatabase(
+        source: snapshot,
+        destination: encryptedSnapshot,
+        password: password,
+        stationUuid: stationUuid,
+        systemType: config['system_type'] ?? 'diesel',
+      );
       final uploaded = await driveApi.uploadBackup(
         token: authorization.token,
-        file: snapshot,
+        file: encryptedSnapshot,
         systemType: config['system_type'] ?? 'diesel',
         stationName: config['station_name'] ?? 'المحطة',
         stationUuid: stationUuid,
@@ -18093,6 +18106,9 @@ class _BackupState extends State<BackupPage> {
     } catch (e) {
       msg('تعذر رفع النسخة إلى Drive: ${friendlyError(e)}');
     } finally {
+      if (encryptedSnapshot != null && await encryptedSnapshot.exists()) {
+        try { await encryptedSnapshot.delete(); } catch (_) {}
+      }
       if (snapshot != null && await snapshot.exists()) {
         try { await snapshot.delete(); } catch (_) {}
       }
@@ -18120,7 +18136,10 @@ class _BackupState extends State<BackupPage> {
 
     setState(() => busy = true);
     File? downloaded;
+    File? decrypted;
     try {
+      final password = await _requestBackupPassword(confirm: false);
+      if (password == null) return;
       final authorization = await driveAuthorization.authorize();
       final db = await widget.r.accounting.database.db;
       final stationUuid = await StationBackupIdentity.ensure(db);
@@ -18138,8 +18157,16 @@ class _BackupState extends State<BackupPage> {
         fileId: fileId,
       );
       final config = await widget.r.settings();
+      decrypted = File('${downloaded.path}.decrypted.db');
+      await encryption.decryptDatabase(
+        source: downloaded,
+        destination: decrypted,
+        password: password,
+        expectedStationUuid: stationUuid,
+        expectedSystemType: config['system_type'] ?? 'diesel',
+      );
       final validation = await service.validateDatabaseFile(
-        downloaded.path,
+        decrypted.path,
         expectedSystemType: config['system_type'] ?? 'diesel',
         expectedStationUuid: stationUuid,
       );
@@ -18147,7 +18174,7 @@ class _BackupState extends State<BackupPage> {
         throw StateError('${validation['error'] ?? 'النسخة المنزّلة غير صالحة'}');
       }
       final result = await service.restoreDatabaseFromFile(
-        downloaded.path,
+        decrypted.path,
         rollbackDirectory: await getTemporaryDirectory(),
       );
       if (result['restored'] != true) {
@@ -18159,6 +18186,9 @@ class _BackupState extends State<BackupPage> {
     } catch (e) {
       msg('تعذر استعادة نسخة Drive: ${friendlyError(e)}');
     } finally {
+      if (decrypted != null && await decrypted.exists()) {
+        try { await decrypted.delete(); } catch (_) {}
+      }
       if (downloaded != null && await downloaded.exists()) {
         try { await downloaded.delete(); } catch (_) {}
       }
@@ -18314,7 +18344,7 @@ class _BackupState extends State<BackupPage> {
             const SizedBox(height: 8),
             Text(
               driveAccount == null
-                  ? 'عند الضغط سيطلب التطبيق اختيار حساب Google والموافقة على صلاحية drive.file المحدودة. يرفع نسخة SQLite إلى مجلد التطبيق في Drive، ولا يطلب صلاحية قراءة كل ملفاتك.'
+                  ? 'عند الضغط يطلب التطبيق حساب Google وكلمة مرور النسخة. تُشفّر قاعدة SQLite محليًا قبل الرفع بصيغة AES-256-GCM، مع صلاحية Drive المحدودة drive.file. لا يحفظ التطبيق كلمة المرور.'
                   : 'آخر حساب تم استخدامه: $driveAccount',
               style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 11, height: 1.5),
             ),
