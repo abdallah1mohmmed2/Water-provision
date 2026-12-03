@@ -3544,7 +3544,6 @@ class AccountingService {
         cloud = cloudMinutesOverride;
       }
       // Cloud stoppage affects standalone solar and hybrid irrigations selected as solar.
-      final hybridSource = '${old['hybrid_source'] ?? ''}';
       final hybridSolar = type == 'equivalent_hybrid' && hybridSource == 'solar';
       final hybridDiesel = type == 'equivalent_hybrid' && hybridSource == 'diesel';
       final effectiveCloud = type == 'solar' || hybridSolar ? cloud : 0;
