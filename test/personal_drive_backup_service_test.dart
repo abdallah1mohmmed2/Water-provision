@@ -46,35 +46,8 @@ void main() {
       final file = File('${temp.path}/test-backup.db');
       final bytes = List<int>.generate(2048, (i) => i % 256);
       await file.writeAsBytes(bytes);
-      var initiated = false;
-      var uploadedBytes = 0;
 
-      // MockClient buffers the streamed request body before invoking this
-      // handler, matching the real client's request-completion contract.
-      final client = MockClient((request) async {
-        if (request.method == 'GET' && request.url.path.endsWith('/drive/v3/files')) {
-          return http.Response(jsonEncode({'files': [
-            {'id': 'folder-abc', 'name': PersonalDriveApi.folderName, 'mimeType': PersonalDriveApi.folderMimeType},
-          ]}), 200);
-        }
-        if (request.method == 'POST' && request.url.path.endsWith('/upload/drive/v3/files')) {
-          initiated = true;
-          expect(request.headers['x-upload-content-length'], '2048');
-          return http.Response('', 200, headers: {
-            'location': 'https://upload.example/session/one',
-          });
-        }
-        if (request.method == 'PUT' && request.url.host == 'upload.example') {
-          uploadedBytes = request.bodyBytes.length;
-          expect(uploadedBytes, bytes.length);
-          return http.Response(jsonEncode({
-            'id': 'backup-123',
-            'name': 'SaqiaBackup_station_2026.saqia',
-            'mimeType': 'application/octet-stream',
-          }), 200);
-        }
-        return http.Response('unexpected request', 500);
-      });
+      final client = _DriveUploadTestClient(expectedBytes: bytes.length);
 
       final api = PersonalDriveApi(client: client);
       final result = await api.uploadBackup(
@@ -84,8 +57,8 @@ void main() {
         stationName: 'Station',
         stationUuid: 'station-uuid',
       );
-      expect(initiated, isTrue);
-      expect(uploadedBytes, bytes.length);
+      expect(client.initiated, isTrue);
+      expect(client.uploadedBytes, bytes.length);
       expect(result['id'], 'backup-123');
       api.close();
     } finally {
@@ -116,4 +89,71 @@ void main() {
     expect(driveQuery, contains('SaqiaBackup_station-uuid'));
     api.close();
   });
+}
+
+
+/// BaseClient test double that actively drains the PUT body before replying.
+/// This models the transport contract and prevents StreamedRequest.sink.pipe
+/// from hanging because a mock response was returned without reading it.
+class _DriveUploadTestClient extends http.BaseClient {
+  _DriveUploadTestClient({required this.expectedBytes});
+
+  final int expectedBytes;
+  bool initiated = false;
+  int uploadedBytes = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    final uri = request.url;
+    if (request.method == 'GET' && uri.path.endsWith('/drive/v3/files')) {
+      return _json({'files': [
+        {
+          'id': 'folder-abc',
+          'name': PersonalDriveApi.folderName,
+          'mimeType': PersonalDriveApi.folderMimeType,
+        },
+      ]});
+    }
+    if (request.method == 'POST' &&
+        uri.path.endsWith('/upload/drive/v3/files')) {
+      initiated = true;
+      if (request.headers['x-upload-content-length'] != '$expectedBytes') {
+        return _response('wrong upload length header', 400);
+      }
+      return http.StreamedResponse(
+        const Stream<List<int>>.empty(),
+        200,
+        headers: {'location': 'https://upload.example/session/one'},
+      );
+    }
+    if (request.method == 'PUT' && uri.host == 'upload.example') {
+      // Explicitly subscribe and drain the request stream. Only then return
+      // the Drive response, as a real HTTP transport does.
+      uploadedBytes = await request.finalize().fold<int>(
+        0,
+        (count, chunk) => count + chunk.length,
+      );
+      if (uploadedBytes != expectedBytes) {
+        return _response('unexpected upload body length', 400);
+      }
+      return _json({
+        'id': 'backup-123',
+        'name': 'SaqiaBackup_station_2026.saqia',
+        'mimeType': 'application/octet-stream',
+      });
+    }
+    return _response('unexpected request: ${request.method} $uri', 500);
+  }
+
+  http.StreamedResponse _json(Object value) => http.StreamedResponse(
+        Stream<List<int>>.value(utf8.encode(jsonEncode(value))),
+        200,
+        headers: {'content-type': 'application/json'},
+      );
+
+  http.StreamedResponse _response(String body, int status) =>
+      http.StreamedResponse(
+        Stream<List<int>>.value(utf8.encode(body)),
+        status,
+      );
 }
