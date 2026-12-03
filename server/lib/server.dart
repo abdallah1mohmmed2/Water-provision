@@ -3590,7 +3590,7 @@ void _applyPartyDieselReceipt({
     if (_hasTable('workers')) {
       _ensureWorkerSourceSchema();
       final workers = db.select(
-        "SELECT id,pay_type,hourly_rate,percentage_rate,source_affiliation FROM workers WHERE station_id=? AND active=1 AND pay_type IN ('hourly','percentage') ORDER BY id",
+        'SELECT id,pay_type,hourly_rate,percentage_rate,source_affiliation,solar_pay_type,solar_hourly_rate,solar_percentage_rate,diesel_pay_type,diesel_hourly_rate,diesel_percentage_rate FROM workers WHERE station_id=? AND active=1 ORDER BY id',
         [station],
       );
       for (final worker in workers) {
@@ -3599,13 +3599,26 @@ void _applyPartyDieselReceipt({
         if (system == 'equivalent_hybrid' &&
             ((affiliation == 'solar' && hybridSource != 'solar') ||
              (affiliation == 'diesel' && hybridSource != 'diesel'))) continue;
-        final payType = worker['pay_type'].toString();
-        final hourlyRate = (worker['hourly_rate'] as num?)?.round() ?? 0;
-        final percentageRate = (worker['percentage_rate'] as num?)?.toDouble() ?? 0;
-        final entitlement = payType == 'hourly'
-            ? (chargeable / 60.0 * hourlyRate).round()
-            : (workBaseTotal * percentageRate / 100).round();
-        final amount = entitlement.clamp(0, workBaseTotal).toInt();
+        final hybrid = system == 'equivalent_hybrid';
+        final dieselSource = hybrid && hybridSource == 'diesel';
+        final legacyPayType = '${worker['pay_type'] ?? 'hourly'}';
+        final payType = hybrid
+            ? '${worker[dieselSource ? 'diesel_pay_type' : 'solar_pay_type'] ?? legacyPayType}'
+            : legacyPayType;
+        final hourlyRate = ((hybrid
+            ? worker[dieselSource ? 'diesel_hourly_rate' : 'solar_hourly_rate']
+            : worker['hourly_rate']) as num?)?.round() ??
+            (worker['hourly_rate'] as num?)?.round() ?? 0;
+        final percentageRate = ((hybrid
+            ? worker[dieselSource ? 'diesel_percentage_rate' : 'solar_percentage_rate']
+            : worker['percentage_rate']) as num?)?.toDouble() ??
+            (worker['percentage_rate'] as num?)?.toDouble() ?? 0;
+        if (!const {'hourly','percentage','hourly_percentage','hourly_fixed','percentage_fixed'}.contains(payType)) continue;
+        final hourlyAmount = const {'hourly','hourly_percentage','hourly_fixed'}.contains(payType)
+            ? (chargeable / 60.0 * hourlyRate).round() : 0;
+        final percentageAmount = const {'percentage','hourly_percentage','percentage_fixed'}.contains(payType)
+            ? (workBaseTotal * percentageRate / 100).round() : 0;
+        final amount = (hourlyAmount + percentageAmount).clamp(0, workBaseTotal).toInt();
         if (amount <= 0) continue;
         db.execute('''INSERT INTO worker_transactions
           (station_id,worker_id,date,type,hours,rate_snapshot,percentage_snapshot,amount,reference_type,reference_id,notes,created_by)
@@ -3613,7 +3626,7 @@ void _applyPartyDieselReceipt({
           station, workerId, start.toIso8601String(), 'irrigation',
           chargeable / 60.0, hourlyRate, percentageRate, amount,
           'irrigation', irrigationId,
-          payType == 'hourly' ? 'استحقاق بالساعة من السقاية' : 'استحقاق نسبة من السقاية',
+          payType.contains('percentage') ? 'استحقاق ساعة ونسبة من السقاية' : 'استحقاق بالساعة من السقاية',
           userId,
         ]);
         final transactionId = db.lastInsertRowId;
