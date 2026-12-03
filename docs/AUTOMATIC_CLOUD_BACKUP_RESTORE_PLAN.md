@@ -1,7 +1,7 @@
 # خطة التطوير الشاملة — النسخ الاحتياطي السحابي التلقائي والاستعادة
 
 - المستودع: `abdallah1mohmmed2/Water-provision`
-- الفرع الذي أُضيفت إليه هذه الخطة: `feature/app-audio-system`
+- الفرع الحالي لتطوير النسخ الاحتياطي: `feature/ai-development`
 - الحالة: **وثيقة تصميم وخطة تنفيذ مستقبلية فقط؛ لم يبدأ تنفيذ النسخ السحابي بهذه الوثيقة.**
 - قاعدة التشغيل: SQLite محلية وOffline-First. النسخ السحابي لا يصبح اعتماداً لتشغيل التطبيق.
 - أنواع المنظومة المسموحة: `diesel` و`solar` و`equivalent_hybrid`.
@@ -407,10 +407,26 @@ Required before release (unit + integration + CI; Android device tests for backg
 - All CI workflows pass on the exact release commit and APK artifact verified.
 - This plan document updated with implementation progress and links to code/tests/CI; separate implementation ledger entries created for each phase.
 
-## 21. Recommended order and immediate next step
+## 21. Approved implementation order and decision log
 
-Do not start with Google Drive upload first. The safe sequence is:
+### قرار التنفيذ المعتمد — 2026-12-03
 
-**Phase 0 audit → local snapshot/encryption/identity foundation → user Drive → central backend/owner Drive → scheduler/repair → auto restore → retention/monitoring → release.**
+- يبدأ التنفيذ بوجهة **Google Drive الشخصية للمستخدم**، ثم تضاف الوجهة المركزية بعد ثبات الرفع والاستعادة الشخصية.
+- نبني من البداية عقداً موحداً متعدد الوجهات (Destination interface + حالة مستقلة لكل وجهة)، بحيث تكون الوجهة المركزية إضافة لا إعادة كتابة.
+- لا نطلق الوجهتين معاً في أول مرحلة؛ ذلك يضاعف متغيرات OAuth والصلاحيات والفشل ويصعب تحديد مصدر الخلل.
+- المرشح الأول للخادم المركزي هو **Google Apps Script** بدلاً من اعتماد Cloud Run مسبقاً. لم يُحسم نشره بعد؛ يمر باختبار حدود التنفيذ والحصص، حجم النسخ ورفع الملفات، المصادقة، وعزل المحطات. إذا فشل في المتطلبات، نقارن ببديل قبل أي نشر.
+- لا يتطلب رفع النسخة الشخصية خادماً مركزياً في مرحلته الأولى؛ الخادم مطلوب لاحقاً لإدارة وجهة المالك المركزية وربط المحطة والتحقق من الصلاحيات ومفتاح الاستعادة وفق التصميم الأمني.
 
-The first implementation task should be Phase 0: audit current branch's backup, station identity/type, authentication, isolation, DB schema, and Android background scheduling. It must produce a precise file-level plan and tests before code changes. This document is planning/specification only.
+### ترتيب التنفيذ
+
+**تدقيق Phase 0 (مكتمل كمراجعة مصدر موثقة، وليس اختبار تشغيل) → أساس الهوية واللقطة المحلية الآمنة → Google Drive المستخدم → اختبار أجهزة وOAuth → خدمة مركزية Apps Script (بعد التحقق) → الجدولة والإصلاح → الاستعادة التلقائية → الاحتفاظ والمراقبة → الإطلاق.**
+
+### بوابة البداية التالية
+
+قبل كتابة كود Drive، نراجع ونختبر أساس `BackupService` الحالي ونحدد الملفات/الاختبارات المطلوبة لإضافة: snapshot آمنة دون إرباك قاعدة SQLite العاملة، manifest ثابت، ربط backup بهوية المحطة والنوع، وحزمة قابلة للتحقق. لا نكرر وظائف النسخ المحلية الموجودة ولا نضع OAuth أو أسراراً في التطبيق أو المستودع.
+
+### سجل التنفيذ
+
+- **Phase 0:** تمت مراجعة المصدر وتوثيق الهوية والمصادقة والخادم وقاعدة البيانات وجدولة Android في `docs/PHASE_0_BACKUP_RESTORE_AUDIT.md`، commit `46c0a0c0b6d48104dbcb11074ba3d48cfc85ba5b`. لم تُنفذ اختبارات تشغيلية أو مراجعة إعدادات Google Cloud/النشر بعد.
+- **المرحلة الحالية:** اعتماد التدرج الشخصي ثم المركزي، وتثبيت Apps Script كمرشح أول مشروط، وتحديد بوابة فحص أساس النسخة المحلية.
+- هذا السجل لا يعني أن رفع Drive أو النسخ المركزي أو الاستعادة التلقائية قد نُفذت.
