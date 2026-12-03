@@ -256,6 +256,14 @@ class AccountingCalculations {
         return (hours * hourlyRate).round();
       case 'percentage':
         return (percentageBase * percentageRate / 100).round();
+      case 'hourly_percentage':
+        return (hours * hourlyRate).round() + (percentageBase * percentageRate / 100).round();
+      case 'hourly_fixed':
+        return (hours * hourlyRate).round();
+      case 'percentage_fixed':
+        return (percentageBase * percentageRate / 100).round();
+      case 'hybrid_fixed':
+        return 0;
       default:
         throw ArgumentError('نوع أجر العامل غير معروف');
     }
