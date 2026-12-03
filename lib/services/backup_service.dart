@@ -43,18 +43,23 @@ class BackupService {
     final createdAt = DateTime.now();
     final name = 'نسخة_${stationName.isEmpty ? 'المنظومة' : stationName}_${_backupTimestamp(createdAt)}.db';
     final target = File(p.join(dir.path, name));
+    var completed = false;
     try {
       await source.copy(target.path);
       final check = await validateDatabaseFile(target.path, expectedSystemType: currentType);
       if (check['valid'] != true) {
         throw StateError('${check['error'] ?? 'النسخة الاحتياطية غير صالحة'}');
       }
-      return target;
-    } catch (_) {
-      // لا نترك الخدمة في حالة اتصال مغلق إذا فشل النسخ.
+      completed = true;
+    } finally {
+      // createDatabaseBackup must never leave the live application DB closed.
+      // Reopen it on both success and failure before returning/propagating.
       await accounting.database.db;
-      rethrow;
+      if (!completed && await target.exists()) {
+        await target.delete();
+      }
     }
+    return target;
   }
 
   Future<void> _recordBackup(String path, String notes) async {
