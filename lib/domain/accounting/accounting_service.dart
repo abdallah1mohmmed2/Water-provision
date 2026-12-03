@@ -2530,7 +2530,7 @@ class AccountingService {
 
   Future<int> _accrueWorkerIrrigationTx(Transaction tx, {required int workerId, required int irrigationId,
     required int amount, required double hours, required DateTime date, int? userId}) async {
-    final w = await tx.query('workers', columns: ['pay_type','hourly_rate','percentage_rate','source_affiliation'], where: 'id=?', whereArgs: [workerId], limit: 1);
+    final w = await tx.query('workers', columns: ['pay_type','hourly_rate','percentage_rate','source_affiliation','solar_pay_type','solar_hourly_rate','solar_percentage_rate','diesel_pay_type','diesel_hourly_rate','diesel_percentage_rate'], where: 'id=?', whereArgs: [workerId], limit: 1);
     if (w.isEmpty) throw StateError('العامل المنفّذ غير موجود');
     final system = await tx.rawQuery("SELECT value FROM settings WHERE key='system_type' LIMIT 1");
     if (system.isNotEmpty && '${system.first['value']}' == 'equivalent_hybrid') {
@@ -2539,16 +2539,25 @@ class AccountingService {
       final source = irrigation.isEmpty ? '' : '${irrigation.first['hybrid_source'] ?? ''}';
       if ((affiliation == 'solar' && source != 'solar') || (affiliation == 'diesel' && source != 'diesel')) return 0;
     }
-    final payType = '${w.first['pay_type']}';
+    var payType = '${w.first['pay_type']}';
+    var hourlyRate = (w.first['hourly_rate'] as num?)?.round() ?? 0;
+    var percentageRate = (w.first['percentage_rate'] as num?)?.toDouble() ?? 0;
+    if (system.isNotEmpty && '${system.first['value']}' == 'equivalent_hybrid') {
+      final sourceRows = await tx.query('irrigations', columns: ['hybrid_source'], where: 'id=?', whereArgs: [irrigationId], limit: 1);
+      final diesel = sourceRows.isNotEmpty && '${sourceRows.first['hybrid_source']}' == 'diesel';
+      payType = '${w.first[diesel ? 'diesel_pay_type' : 'solar_pay_type'] ?? payType}';
+      hourlyRate = (w.first[diesel ? 'diesel_hourly_rate' : 'solar_hourly_rate'] as num?)?.round() ?? hourlyRate;
+      percentageRate = (w.first[diesel ? 'diesel_percentage_rate' : 'solar_percentage_rate'] as num?)?.toDouble() ?? percentageRate;
+      if (payType == 'fixed') payType = 'hybrid_fixed';
+    }
     final entitlement = AccountingCalculations.workerIrrigationEntitlement(payType: payType,
-      irrigationAmount: amount, hours: hours, hourlyRate: (w.first['hourly_rate'] as num?)?.round() ?? 0,
-      percentageRate: (w.first['percentage_rate'] as num?)?.toDouble() ?? 0);
+      irrigationAmount: amount, hours: hours, hourlyRate: hourlyRate, percentageRate: percentageRate);
     // لا يجوز أن يتجاوز أجر العامل قيمة السقاية أو يجعل حصة الشركاء سالبة.
     final payableEntitlement = entitlement.clamp(0, amount).toInt();
     if (payableEntitlement <= 0) return 0;
     final id = await tx.insert('worker_transactions', {'worker_id': workerId, 'date': date.toIso8601String(),
-      'type': 'irrigation', 'hours': hours, 'rate_snapshot': w.first['hourly_rate'],
-      'percentage_snapshot': w.first['percentage_rate'], 'amount': payableEntitlement, 'reference_type': 'irrigation',
+      'type': 'irrigation', 'hours': hours, 'rate_snapshot': hourlyRate,
+      'percentage_snapshot': percentageRate, 'amount': payableEntitlement, 'reference_type': 'irrigation',
       'reference_id': irrigationId, 'notes': payType == 'hourly' ? 'استحقاق بالساعة من السقاية' : 'استحقاق نسبة من السقاية', 'created_by': userId});
     final exp = await _accountIdTx(tx, await _workerExpenseCodeTx(tx, workerId)), payable = await _workerAccountIdTx(tx, workerId);
     await _entry(tx, description: 'أجر العامل عن السقاية $irrigationId', referenceType: 'worker', referenceId: id,
@@ -2613,7 +2622,7 @@ class AccountingService {
       var count = 0;
       final workers = await tx.query(
         'workers',
-        where: "station_id=? AND active=1 AND pay_type='fixed' AND fixed_salary>0",
+        where: "station_id=? AND active=1 AND ((pay_type='fixed' AND fixed_salary>0) OR (solar_pay_type LIKE '%fixed%' AND solar_fixed_salary>0) OR (diesel_pay_type LIKE '%fixed%' AND diesel_fixed_salary>0))",
         whereArgs: [stationId],
       );
       for (final w in workers) {
@@ -2660,7 +2669,12 @@ class AccountingService {
         final exists = await tx.rawQuery("SELECT 1 FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE je.station_id=? AND je.reference_type='worker' AND je.description='راتب العامل الشهري' AND jl.worker_id=? AND je.date>=? AND je.date<? LIMIT 1", [stationId, wid, start.toIso8601String(), end.toIso8601String()]);
         if (exists.isNotEmpty) continue;
         // حفظ نسخة الراتب وقت الاستحقاق؛ تعديل راتب العامل لاحقًا لا يغيّر التاريخ.
-        final amount = (w['fixed_salary'] as num).round();
+        final systemRows = await tx.query('settings', columns:['value'], where:"key='system_type'", limit:1);
+        final hybrid = systemRows.isNotEmpty && '${systemRows.first['value']}' == 'equivalent_hybrid';
+        final amount = hybrid
+          ? (('${w['solar_pay_type']}'.contains('fixed') ? (w['solar_fixed_salary'] as num? ?? 0).round() : 0) + ('${w['diesel_pay_type']}'.contains('fixed') ? (w['diesel_fixed_salary'] as num? ?? 0).round() : 0))
+          : (w['fixed_salary'] as num).round();
+        if (amount <= 0) continue;
         final id = await tx.insert('worker_transactions', {
           'worker_id': wid,
           'date': accrualDate.toIso8601String(),
@@ -3052,7 +3066,7 @@ class AccountingService {
       await _assertPeriodOpen(tx, accrualDate, stationId: stationId);
       final workerRows = await tx.query(
         'workers',
-        where: "station_id=? AND active=1 AND pay_type='fixed'",
+        where: "station_id=? AND active=1 AND (pay_type='fixed' OR solar_pay_type LIKE '%fixed%' OR diesel_pay_type LIKE '%fixed%')",
         whereArgs: [stationId],
       );
       final workersById = <int, Map<String, Object?>>{

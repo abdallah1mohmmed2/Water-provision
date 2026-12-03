@@ -272,4 +272,13 @@ void main() {
       expect(x.totalAmount, 0);
     });
   });
+
+  test('hybrid source pay combinations compute hour and percent components', () {
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hourly',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),1000);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'percentage',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),500);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hourly_percentage',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),1500);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hourly_fixed',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),1000);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'percentage_fixed',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),500);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hybrid_fixed',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),0);
+  });
 }

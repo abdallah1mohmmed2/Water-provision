@@ -1683,6 +1683,14 @@ class StationRepository {
     int? userId,
     double? dieselLitersPerHour,
     String sourceAffiliation = 'shared',
+    String? solarPayType,
+    int? solarFixedSalary,
+    int? solarHourlyRate,
+    double? solarPercentageRate,
+    String? dieselPayType,
+    int? dieselFixedSalary,
+    int? dieselHourlyRate,
+    double? dieselPercentageRate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (name.trim().isEmpty) throw ArgumentError('اسم العامل مطلوب');
@@ -1696,6 +1704,17 @@ class StationRepository {
       throw ArgumentError('نسبة أجر العامل يجب أن تكون بين صفر و100');
     }
     if (!{'solar', 'diesel', 'shared'}.contains(sourceAffiliation)) throw ArgumentError('مصدر استحقاق العامل غير صالح');
+      for (final src in ['solar','diesel']) {
+        final mode = src == 'solar' ? (solarPayType ?? payType) : (dieselPayType ?? payType);
+        final fixed = src == 'solar' ? (solarFixedSalary ?? fixedSalary) : (dieselFixedSalary ?? fixedSalary);
+        final hourly = src == 'solar' ? (solarHourlyRate ?? hourlyRate) : (dieselHourlyRate ?? hourlyRate);
+        final pct = src == 'solar' ? (solarPercentageRate ?? percentageRate) : (dieselPercentageRate ?? percentageRate);
+        if (!{'fixed','hourly','percentage','hourly_percentage','hourly_fixed','percentage_fixed'}.contains(mode)) throw ArgumentError('نوع أجر $src غير صالح');
+        if (mode.contains('fixed') && fixed <= 0) throw ArgumentError('راتب $src الثابت يجب أن يكون موجبًا');
+        if (mode.contains('hourly') && hourly <= 0) throw ArgumentError('سعر $src بالساعة يجب أن يكون موجبًا');
+        if (mode.contains('percentage') && (pct <= 0 || pct > 100)) throw ArgumentError('نسبة $src يجب أن تكون بين صفر و100');
+      }
+
     final stationId = await accounting.currentStationId();
     final id = await db.transaction((tx) async {
       final newId = await tx.insert('workers', {
@@ -1709,6 +1728,8 @@ class StationRepository {
         'fixed_salary': fixedSalary,
         'hourly_rate': hourlyRate,
         'percentage_rate': percentageRate,
+        'solar_pay_type': solarPayType ?? payType, 'solar_fixed_salary': solarFixedSalary ?? fixedSalary, 'solar_hourly_rate': solarHourlyRate ?? hourlyRate, 'solar_percentage_rate': solarPercentageRate ?? percentageRate,
+        'diesel_pay_type': dieselPayType ?? payType, 'diesel_fixed_salary': dieselFixedSalary ?? fixedSalary, 'diesel_hourly_rate': dieselHourlyRate ?? hourlyRate, 'diesel_percentage_rate': dieselPercentageRate ?? percentageRate,
         'opening_balance': opening,
         'active': 1,
       });
@@ -1735,7 +1756,7 @@ class StationRepository {
   static const Set<String> _workerEditable = {
     'diesel_liters_per_hour',
     'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate',
-    'percentage_rate', 'notes',
+    'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'notes',
   };
   static const Set<String> _partnerEditable = {
     'diesel_liters_per_hour',
@@ -1770,6 +1791,16 @@ class StationRepository {
       }
       if (percentageRate < 0 || percentageRate > 100) {
         throw ArgumentError('نسبة أجر العامل يجب أن تكون بين صفر و100');
+      }
+      for (final src in ['solar','diesel']) {
+        final mode = '${values['${src}_pay_type'] ?? old['${src}_pay_type'] ?? payType}';
+        final fixed = (values['${src}_fixed_salary'] ?? old['${src}_fixed_salary'] ?? fixedSalary) as num;
+        final hourly = (values['${src}_hourly_rate'] ?? old['${src}_hourly_rate'] ?? hourlyRate) as num;
+        final pct = (values['${src}_percentage_rate'] ?? old['${src}_percentage_rate'] ?? percentageRate) as num;
+        if (!{'fixed','hourly','percentage','hourly_percentage','hourly_fixed','percentage_fixed'}.contains(mode)) throw ArgumentError('طريقة أجر $src غير صالحة');
+        if (mode.contains('fixed') && fixed <= 0) throw ArgumentError('راتب $src الثابت يجب أن يكون موجبًا');
+        if (mode.contains('hourly') && hourly <= 0) throw ArgumentError('سعر $src بالساعة يجب أن يكون موجبًا');
+        if (mode.contains('percentage') && (pct <= 0 || pct > 100)) throw ArgumentError('نسبة $src يجب أن تكون بين صفر و100');
       }
       await tx.update('workers', values, where: 'id=?', whereArgs: [id]);
       await db.auditTx(

@@ -10890,7 +10890,9 @@ class _WorkersState extends State<WorkersPage> {
     final rate = TextEditingController(),
         salary = TextEditingController(),
         percent = TextEditingController();
-    String type = 'hourly';
+    String type = 'hourly', solarType = 'hourly', dieselType = 'hourly';
+    final solarRate=TextEditingController(), solarSalary=TextEditingController(), solarPercent=TextEditingController();
+    final dieselRate=TextEditingController(), dieselSalary=TextEditingController(), dieselPercent=TextEditingController();
     String sourceAffiliation = 'shared';
     final ok = await showDialog<bool>(
       context: context,
@@ -10907,7 +10909,19 @@ class _WorkersState extends State<WorkersPage> {
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-              if (hybridSystem) DropdownButtonFormField<String>(initialValue: sourceAffiliation, items: const [DropdownMenuItem(value: 'solar', child: Text('شمسي فقط')), DropdownMenuItem(value: 'diesel', child: Text('ديزل فقط')), DropdownMenuItem(value: 'shared', child: Text('مشترك — من الدخل العام'))], onChanged: (v) => s(() => sourceAffiliation = v ?? 'shared'), decoration: const InputDecoration(labelText: 'مصدر استحقاق العامل')),
+              if (hybridSystem) ...[
+                const ListTile(title:Text('أجر العامل — الشمس')),
+                DropdownButtonFormField<String>(initialValue:solarType,items:const [DropdownMenuItem(value:'fixed',child:Text('راتب ثابت')),DropdownMenuItem(value:'hourly',child:Text('بالساعة')),DropdownMenuItem(value:'percentage',child:Text('بالنسبة')),DropdownMenuItem(value:'hourly_percentage',child:Text('ساعة + نسبة')),DropdownMenuItem(value:'hourly_fixed',child:Text('ساعة + ثابت')),DropdownMenuItem(value:'percentage_fixed',child:Text('نسبة + ثابت'))],onChanged:(v)=>s(()=>solarType=v??'hourly'),decoration:const InputDecoration(labelText:'طريقة أجر الشمس')),
+                if(solarType.contains('hourly')) TextField(controller:solarRate,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'سعر الساعة الشمسية')),
+                if(solarType.contains('percentage')) TextField(controller:solarPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الشمس %')),
+                if(solarType.contains('fixed')) TextField(controller:solarSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت الشمسي')),
+                const ListTile(title:Text('أجر العامل — الديزل')),
+                DropdownButtonFormField<String>(initialValue:dieselType,items:const [DropdownMenuItem(value:'fixed',child:Text('راتب ثابت')),DropdownMenuItem(value:'hourly',child:Text('بالساعة')),DropdownMenuItem(value:'percentage',child:Text('بالنسبة')),DropdownMenuItem(value:'hourly_percentage',child:Text('ساعة + نسبة')),DropdownMenuItem(value:'hourly_fixed',child:Text('ساعة + ثابت')),DropdownMenuItem(value:'percentage_fixed',child:Text('نسبة + ثابت'))],onChanged:(v)=>s(()=>dieselType=v??'hourly'),decoration:const InputDecoration(labelText:'طريقة أجر الديزل')),
+                if(dieselType.contains('hourly')) TextField(controller:dieselRate,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'سعر ساعة الديزل')),
+                if(dieselType.contains('percentage')) TextField(controller:dieselPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الديزل %')),
+                if(dieselType.contains('fixed')) TextField(controller:dieselSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت للديزل')),
+              ],
+              if (!hybridSystem) ...[
               TextField(
                 controller: open,
                 keyboardType: const TextInputType.numberWithOptions(
@@ -10940,12 +10954,8 @@ class _WorkersState extends State<WorkersPage> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'أجر الساعة'),
                 ),
-              if (type == 'percentage')
-                TextField(
-                  controller: percent,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'النسبة %'),
-                ),
+              if (type == 'percentage') TextField(controller:percent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'النسبة %')),
+              ],
             ],
           ),
           actions: [
@@ -10957,7 +10967,7 @@ class _WorkersState extends State<WorkersPage> {
               onPressed: () {
                 final openingOk = open.text.trim().isEmpty || int.tryParse(open.text.trim()) != null;
                 final percentage = double.tryParse(percent.text.trim()) ?? 0;
-                final methodOk = type == 'percentage'
+                final methodOk = hybridSystem ? true : type == 'percentage'
                     ? percentage > 0 && percentage <= 100
                     : type == 'fixed'
                         ? (int.tryParse(salary.text.trim()) ?? 0) > 0
@@ -10987,7 +10997,9 @@ class _WorkersState extends State<WorkersPage> {
           fixedSalary: int.tryParse(salary.text) ?? 0,
           hourlyRate: int.tryParse(rate.text) ?? 0,
           percentageRate: double.tryParse(percent.text) ?? 0,
-          sourceAffiliation: hybridSystem ? sourceAffiliation : 'shared',
+          sourceAffiliation: 'shared',
+          solarPayType: hybridSystem ? solarType : null, solarHourlyRate: hybridSystem ? (int.tryParse(solarRate.text) ?? 0) : null, solarFixedSalary: hybridSystem ? (int.tryParse(solarSalary.text) ?? 0) : null, solarPercentageRate: hybridSystem ? (double.tryParse(solarPercent.text) ?? 0) : null,
+          dieselPayType: hybridSystem ? dieselType : null, dieselHourlyRate: hybridSystem ? (int.tryParse(dieselRate.text) ?? 0) : null, dieselFixedSalary: hybridSystem ? (int.tryParse(dieselSalary.text) ?? 0) : null, dieselPercentageRate: hybridSystem ? (double.tryParse(dieselPercent.text) ?? 0) : null,
           userId: widget.userId,
         ),
       )) {
@@ -11007,6 +11019,9 @@ class _WorkersState extends State<WorkersPage> {
         phone = TextEditingController(text: '${x['phone'] ?? ''}');
     String type = '${x['pay_type'] ?? 'hourly'}';
     String sourceAffiliation = '${x['source_affiliation'] ?? 'shared'}';
+    String solarType='${x['solar_pay_type'] ?? x['pay_type'] ?? 'hourly'}',dieselType='${x['diesel_pay_type'] ?? x['pay_type'] ?? 'hourly'}';
+    final solarRate=TextEditingController(text:'${x['solar_hourly_rate'] ?? x['hourly_rate'] ?? 0}'),solarSalary=TextEditingController(text:'${x['solar_fixed_salary'] ?? x['fixed_salary'] ?? 0}'),solarPercent=TextEditingController(text:'${x['solar_percentage_rate'] ?? x['percentage_rate'] ?? 0}');
+    final dieselRate=TextEditingController(text:'${x['diesel_hourly_rate'] ?? x['hourly_rate'] ?? 0}'),dieselSalary=TextEditingController(text:'${x['diesel_fixed_salary'] ?? x['fixed_salary'] ?? 0}'),dieselPercent=TextEditingController(text:'${x['diesel_percentage_rate'] ?? x['percentage_rate'] ?? 0}');
     final rate = TextEditingController(text: '${x['hourly_rate'] ?? 0}'),
         salary = TextEditingController(text: '${x['fixed_salary'] ?? 0}'),
         pct = TextEditingController(text: '${x['percentage_rate'] ?? 0}');
@@ -11025,7 +11040,19 @@ class _WorkersState extends State<WorkersPage> {
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-              if (hybridSystem) DropdownButtonFormField<String>(initialValue: sourceAffiliation, items: const [DropdownMenuItem(value: 'solar', child: Text('شمسي فقط')), DropdownMenuItem(value: 'diesel', child: Text('ديزل فقط')), DropdownMenuItem(value: 'shared', child: Text('مشترك — من الدخل العام'))], onChanged: (v) => s(() => sourceAffiliation = v ?? 'shared'), decoration: const InputDecoration(labelText: 'مصدر استحقاق العامل')),
+              if (hybridSystem) ...[
+                const ListTile(title:Text('أجر العامل — الشمس')),
+                DropdownButtonFormField<String>(initialValue:solarType,items:const [DropdownMenuItem(value:'fixed',child:Text('راتب ثابت')),DropdownMenuItem(value:'hourly',child:Text('بالساعة')),DropdownMenuItem(value:'percentage',child:Text('بالنسبة')),DropdownMenuItem(value:'hourly_percentage',child:Text('ساعة + نسبة')),DropdownMenuItem(value:'hourly_fixed',child:Text('ساعة + ثابت')),DropdownMenuItem(value:'percentage_fixed',child:Text('نسبة + ثابت'))],onChanged:(v)=>s(()=>solarType=v??'hourly'),decoration:const InputDecoration(labelText:'طريقة أجر الشمس')),
+                if(solarType.contains('hourly')) TextField(controller:solarRate,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'سعر الساعة الشمسية')),
+                if(solarType.contains('percentage')) TextField(controller:solarPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الشمس %')),
+                if(solarType.contains('fixed')) TextField(controller:solarSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت الشمسي')),
+                const ListTile(title:Text('أجر العامل — الديزل')),
+                DropdownButtonFormField<String>(initialValue:dieselType,items:const [DropdownMenuItem(value:'fixed',child:Text('راتب ثابت')),DropdownMenuItem(value:'hourly',child:Text('بالساعة')),DropdownMenuItem(value:'percentage',child:Text('بالنسبة')),DropdownMenuItem(value:'hourly_percentage',child:Text('ساعة + نسبة')),DropdownMenuItem(value:'hourly_fixed',child:Text('ساعة + ثابت')),DropdownMenuItem(value:'percentage_fixed',child:Text('نسبة + ثابت'))],onChanged:(v)=>s(()=>dieselType=v??'hourly'),decoration:const InputDecoration(labelText:'طريقة أجر الديزل')),
+                if(dieselType.contains('hourly')) TextField(controller:dieselRate,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'سعر ساعة الديزل')),
+                if(dieselType.contains('percentage')) TextField(controller:dieselPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الديزل %')),
+                if(dieselType.contains('fixed')) TextField(controller:dieselSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت للديزل')),
+              ],
+              if (!hybridSystem) ...[
               DropdownButtonFormField<String>(
                 initialValue: type,
                 items: const [
@@ -11048,12 +11075,8 @@ class _WorkersState extends State<WorkersPage> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'أجر الساعة'),
                 ),
-              if (type == 'percentage')
-                TextField(
-                  controller: pct,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'النسبة %'),
-                ),
+              if (type == 'percentage') TextField(controller:pct,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'النسبة %')),
+              ],
             ],
           ),
           actions: [
@@ -11087,7 +11110,9 @@ class _WorkersState extends State<WorkersPage> {
         'fixed_salary': int.tryParse(salary.text) ?? 0,
         'hourly_rate': int.tryParse(rate.text) ?? 0,
         'percentage_rate': double.tryParse(pct.text) ?? 0,
-        if (hybridSystem) 'source_affiliation': sourceAffiliation,
+        if (hybridSystem) 'source_affiliation': 'shared',
+        if (hybridSystem) 'solar_pay_type': solarType, if (hybridSystem) 'solar_hourly_rate': int.tryParse(solarRate.text) ?? 0, if (hybridSystem) 'solar_fixed_salary': int.tryParse(solarSalary.text) ?? 0, if (hybridSystem) 'solar_percentage_rate': double.tryParse(solarPercent.text) ?? 0,
+        if (hybridSystem) 'diesel_pay_type': dieselType, if (hybridSystem) 'diesel_hourly_rate': int.tryParse(dieselRate.text) ?? 0, if (hybridSystem) 'diesel_fixed_salary': int.tryParse(dieselSalary.text) ?? 0, if (hybridSystem) 'diesel_percentage_rate': double.tryParse(dieselPercent.text) ?? 0,
       }, widget.userId))) {
         return;
       }

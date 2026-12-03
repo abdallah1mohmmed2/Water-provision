@@ -31,7 +31,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     _db = await openDatabase(
       path,
-      version: 42,
+      version: 43,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -306,6 +306,12 @@ class AppDatabase {
       final columns = await d.rawQuery('PRAGMA table_info(workers)');
       if (!columns.any((row) => row['name'] == 'source_affiliation')) await d.execute("ALTER TABLE workers ADD COLUMN source_affiliation TEXT NOT NULL DEFAULT 'shared'");
       await d.execute("UPDATE workers SET source_affiliation='shared' WHERE source_affiliation IS NULL OR source_affiliation NOT IN ('solar','diesel','shared')");
+    }
+    if (oldV < 43) {
+      final workerColumns = await d.rawQuery('PRAGMA table_info(workers)');
+      const payColumns = {'solar_pay_type': "TEXT NOT NULL DEFAULT 'hourly'", 'solar_fixed_salary': 'INTEGER NOT NULL DEFAULT 0', 'solar_hourly_rate': 'INTEGER NOT NULL DEFAULT 0', 'solar_percentage_rate': 'REAL NOT NULL DEFAULT 0', 'diesel_pay_type': "TEXT NOT NULL DEFAULT 'hourly'", 'diesel_fixed_salary': 'INTEGER NOT NULL DEFAULT 0', 'diesel_hourly_rate': 'INTEGER NOT NULL DEFAULT 0', 'diesel_percentage_rate': 'REAL NOT NULL DEFAULT 0'};
+      for (final entry in payColumns.entries) { if (!workerColumns.any((row) => row['name'] == entry.key)) await d.execute('ALTER TABLE workers ADD COLUMN ${entry.key} ${entry.value}'); }
+      await d.execute("UPDATE workers SET solar_pay_type=pay_type,solar_fixed_salary=COALESCE(fixed_salary,0),solar_hourly_rate=COALESCE(hourly_rate,0),solar_percentage_rate=COALESCE(percentage_rate,0),diesel_pay_type=pay_type,diesel_fixed_salary=COALESCE(fixed_salary,0),diesel_hourly_rate=COALESCE(hourly_rate,0),diesel_percentage_rate=COALESCE(percentage_rate,0)");
     }
     if (oldV < 40) {
       // Solar operating-hours defaults migrate without overwriting custom values.
