@@ -735,4 +735,33 @@ void main() {
     ),hasLength(1));
   });
 
+  test('standalone downtime writes an isolated sync command without accounting side effects', () async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final id = await database.insert('downtime_records', {
+      'station_id': 1,
+      'start_datetime': '2099-10-01T08:00:00.000',
+      'end_datetime': '2099-10-01T09:00:00.000',
+      'notes': 'OUTBOX-DOWNTIME-TEST',
+      'created_at': now,
+      'updated_at': now,
+    });
+    final queued = await database.query('sync_queue',
+      where: 'table_name=? AND record_id=?', whereArgs: ['downtime_records', id]);
+    expect(queued, hasLength(1));
+    final payload = jsonDecode(queued.single['payload'] as String) as Map<String, dynamic>;
+    expect(payload['start_datetime'], '2099-10-01T08:00:00.000');
+    expect(payload['end_datetime'], '2099-10-01T09:00:00.000');
+    expect(payload['notes'], 'OUTBOX-DOWNTIME-TEST');
+    expect(payload.containsKey('beneficiary_id'), isFalse);
+    expect(payload.containsKey('worker_id'), isFalse);
+    expect(payload.containsKey('partner_id'), isFalse);
+    expect(await database.query('irrigations', where: 'start_datetime=?',
+      whereArgs: ['2099-10-01T08:00:00.000']), isEmpty);
+    await database.transaction((tx) async {
+      await tx.delete('downtime_records', where: 'id=?', whereArgs: [id]);
+      await tx.delete('sync_queue', where: 'table_name=? AND record_id=?', whereArgs: ['downtime_records', id]);
+      await tx.delete('sync_global_identities', where: 'table_name=? AND local_id=?', whereArgs: ['downtime_records', id]);
+    }, captureSync: false);
+  });
+
 }

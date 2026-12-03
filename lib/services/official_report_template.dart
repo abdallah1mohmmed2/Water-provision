@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 import 'package:flutter/services.dart';
+import '../data/repositories/repositories.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'report_pdf_preview_service.dart';
@@ -19,6 +21,13 @@ class StatBoxData {
     this.isBlueTint = false,
     this.isLarge = false,
   });
+}
+
+class OfficialReportTableSection {
+  final String title;
+  final List<String> columns;
+  final List<List<String>> rows;
+  const OfficialReportTableSection({required this.title, required this.columns, required this.rows});
 }
 
 /// قالب التقرير المالي والإحصائي الرسمي، مستقل عن قالب الطباعة الحالي.
@@ -52,6 +61,7 @@ class OfficialReportTemplate {
     required List<String> columns,
     required List<List<String>> rows,
     List<String>? footerTotalRow,
+    List<OfficialReportTableSection> additionalSections = const [],
     Uint8List? emblemImageBytes,
     String thirdSignatureLabel = 'الاعتماد والختم: ....................',
     String? fileName,
@@ -74,9 +84,6 @@ class OfficialReportTemplate {
     while (normalizedRows.length < minTableRows) {
       normalizedRows.add(List<String>.filled(columns.length, ''));
     }
-    final normalizedFooter = footerTotalRow == null
-        ? null
-        : _fitRow(footerTotalRow, columns.length);
     final density = preferredRowsPerPage.clamp(1, 40).toInt();
     final cellFontSize = density >= 26 ? 7.5 : density >= 16 ? 8.2 : 9.0;
     final cellVerticalPadding = density >= 26 ? 2.5 : density >= 16 ? 3.5 : 5.0;
@@ -87,8 +94,59 @@ class OfficialReportTemplate {
     final arabicBold = await _loadFont(
       'assets/fonts/NotoNaskhArabic-Bold.ttf',
     );
-    final defaultEmblemBytes = emblemImageBytes ??
+    // Central station identity: all PDF reports consume the same settings,
+    // instead of each report hard-coding its own header/logo.
+    Map<String, String> stationSettings = {};
+    try {
+      stationSettings = await StationRepository().settings();
+    } catch (_) {
+      // Preserve the template's authored fallback headers if settings are unavailable.
+    }
+    final stationName = (stationSettings['station_name'] ?? '').trim();
+    final organizationName = (stationSettings['organization_name'] ?? '').trim();
+    final stationAddress = (stationSettings['address'] ?? '').trim();
+    final stationPhone = (stationSettings['phone'] ?? '').trim();
+    final stationCurrency = (stationSettings['currency'] ?? '').trim();
+    final identityLine = [
+      if (stationAddress.isNotEmpty) stationAddress,
+      if (stationPhone.isNotEmpty) 'هاتف: $stationPhone',
+      if (stationCurrency.isNotEmpty) 'العملة: $stationCurrency',
+    ].join(' • ');
+    Uint8List? customLogoBytes;
+    final logoPath = (stationSettings['station_logo_path'] ?? '').trim();
+    if (logoPath.isNotEmpty) {
+      try {
+        final logoFile = File(logoPath);
+        if (await logoFile.exists()) customLogoBytes = await logoFile.readAsBytes();
+      } catch (_) {
+        // Missing/permission-limited custom logos fall back to the default emblem.
+      }
+    }
+    final defaultEmblemBytes = emblemImageBytes ?? customLogoBytes ??
         base64Decode((await rootBundle.loadString('assets/images/report_logo.png.b64')).trim());
+    final header1 = stationName.isNotEmpty ? stationName : rightHeader1;
+    final header2 = organizationName.isNotEmpty ? organizationName : rightHeader2;
+    final header3 = identityLine.isNotEmpty ? identityLine : rightHeader3;
+    // Replace the legacy hard-coded currency label in PDF content with the
+    // station's configured currency. Apply this to all report families centrally.
+    final currencyLabel = stationCurrency.isNotEmpty ? stationCurrency : 'ريال';
+    String localizeCurrency(String value) =>
+        stationCurrency.isEmpty ? value : value.replaceAll('ريال', currencyLabel);
+    final localizedBoxes = summaryBoxes.map((box) => StatBoxData(
+      number: box.number,
+      title: localizeCurrency(box.title),
+      value: localizeCurrency(box.value),
+      isBlueTint: box.isBlueTint,
+      isLarge: box.isLarge,
+    )).toList();
+    final localizedColumns = columns.map(localizeCurrency).toList();
+    final localizedRows = normalizedRows.map((row) => row.map(localizeCurrency).toList()).toList();
+    final localizedFooter = footerTotalRow?.map(localizeCurrency).toList();
+    final localizedSections = additionalSections.map((section) => OfficialReportTableSection(
+      title: localizeCurrency(section.title),
+      columns: section.columns.map(localizeCurrency).toList(),
+      rows: section.rows.map((row) => row.map(localizeCurrency).toList()).toList(),
+    )).toList();
     final document = pw.Document();
 
     document.addPage(
@@ -116,19 +174,19 @@ class OfficialReportTemplate {
         ),
         build: (context) => [
           _buildOfficialHeader(
-            right1: rightHeader1,
-            right2: rightHeader2,
-            right3: rightHeader3,
+            right1: header1,
+            right2: header2,
+            right3: header3,
             date: date,
             refNumber: refNumber,
-            attachments: attachments,
+            attachments: localizeCurrency(attachments),
             emblemBytes: defaultEmblemBytes,
             boldFont: arabicBold,
           ),
           pw.SizedBox(height: 14),
           pw.Center(
             child: pw.Text(
-              reportTitle,
+              localizeCurrency(reportTitle),
               textAlign: pw.TextAlign.center,
               style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                 font: arabicBold,
@@ -138,23 +196,27 @@ class OfficialReportTemplate {
             ),
           ),
           pw.SizedBox(height: 14),
-          if (summaryBoxes.isNotEmpty) ...[
-            _buildStatsGrid(summaryBoxes, arabicFont, arabicBold),
+          if (localizedBoxes.isNotEmpty) ...[
+            _buildStatsGrid(localizedBoxes, arabicFont, arabicBold),
             pw.SizedBox(height: 18),
-          ],
-          if (!cardsOnly)
-            _buildOfficialTable(
-              columns: columns,
-              rows: normalizedRows,
-              footerRow: normalizedFooter,
+          ],          if (!cardsOnly) _buildOfficialTable(
+              columns: localizedColumns,
+              rows: localizedRows.map((row) => _fitRow(row, localizedColumns.length)).toList(),
+              footerRow: localizedFooter,
               font: arabicFont,
               boldFont: arabicBold,
               cellFontSize: cellFontSize,
               cellVerticalPadding: cellVerticalPadding,
             ),
+if (!cardsOnly) ...localizedSections.expand((section) => [
+            pw.SizedBox(height: 12),
+            pw.Text(section.title, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicBold, fontSize: 14)),
+            pw.SizedBox(height: 6),
+            _buildOfficialTable(columns: section.columns, rows: section.rows.map((row) => _fitRow(row, section.columns.length)).toList(), footerRow: null, font: arabicFont, boldFont: arabicBold, cellFontSize: cellFontSize, cellVerticalPadding: cellVerticalPadding),
+          ]),
           if (!cardsOnly) pw.SizedBox(height: 35),
           if (!cardsOnly)
-            _buildOfficialSignatures(arabicBold, thirdLabel: thirdSignatureLabel),
+            _buildOfficialSignatures(arabicBold, thirdLabel: localizeCurrency(thirdSignatureLabel)),
         ],
       ),
     );

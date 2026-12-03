@@ -23,6 +23,7 @@ class SaqiaServer {
     _ensureWorkerSourceSchema();
     _ensureLoginRateLimitTable();
     _ensureSyncTables();
+    _ensureDowntimeSchema();
     _ensureP1Schema();
     _ensureP2Schema();
   }
@@ -107,7 +108,7 @@ class SaqiaServer {
     'diesel_movements', 'queue_entries', 'booking_requests',
     'irrigation_sessions', 'beneficiary_manual_debts', 'general_accounts',
     'general_account_transactions', 'accountant_reconciliation_months',
-    'period_closures', 'cash_reconciliations',
+    'period_closures', 'cash_reconciliations', 'downtime_records',
   };
 
   Object? _canonicalSyncValue(Object? value) {
@@ -290,8 +291,8 @@ class SaqiaServer {
   }
 
   void _journal({required String description, required String referenceType, int? referenceId, required List<Map<String,Object?>> lines, int? userId, DateTime? date}) {
-    final debit=lines.fold<int>(0,(s,x)=>s+((x['debit'] as num?)?.round()??0));
-    final credit=lines.fold<int>(0,(s,x)=>s+((x['credit'] as num?)?.round()??0));
+    final debit=lines.fold<int>(0,(int s,x)=>s+((x['debit'] as num?)?.round()??0));
+    final credit=lines.fold<int>(0,(int s,x)=>s+((x['credit'] as num?)?.round()??0));
     if(debit<=0 || debit!=credit) throw StateError('القيد غير متوازن');
     final stationId = _stationForUser(userId);
     final now=DateTime.now().toIso8601String();
@@ -306,6 +307,19 @@ class SaqiaServer {
   }
   int _accountId(String code){final r=db.select('SELECT id FROM accounts WHERE code=? LIMIT 1',[code]);if(r.isEmpty)throw StateError('الحساب غير موجود: $code');return r.first['id'] as int;}
   String _workerExpenseCode(int station,int workerId) { _ensureWorkerSourceSchema(); if(!_hasTable('station_settings'))return '5000'; final s=_settingsForStation(station); if(s['system_type']!='equivalent_hybrid')return '5000'; final r=db.select('SELECT source_affiliation FROM workers WHERE id=? AND station_id=? LIMIT 1',[workerId,station]); final x=r.isEmpty?'shared':'${r.first['source_affiliation']??'shared'}'; return x=='solar'?'5040':x=='diesel'?'5050':'5000'; }
+  void _ensureDowntimeSchema() {
+    db.execute('''CREATE TABLE IF NOT EXISTS downtime_records (
+      id INTEGER PRIMARY KEY,
+      station_id INTEGER NOT NULL REFERENCES stations(id),
+      start_datetime TEXT NOT NULL,
+      end_datetime TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL
+    )''');
+    db.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
+  }
+
   void _ensureSyncTables() {
     db.execute('''CREATE TABLE IF NOT EXISTS sync_entity_versions (
       station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
@@ -1057,8 +1071,8 @@ class SaqiaServer {
       if (original.length != 1) throw StateError('يجب وجود قيد أصلي واحد مرحّل للمصروف');
       final originalId = (original.single['id'] as num).toInt();
       final lines = db.select('SELECT account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo FROM journal_lines WHERE journal_entry_id=? ORDER BY id',[originalId]);
-      final debit = lines.fold<int>(0,(sum,line)=>sum+(line['debit'] as num).toInt());
-      final credit = lines.fold<int>(0,(sum,line)=>sum+(line['credit'] as num).toInt());
+      final debit = lines.fold<int>(0,(int sum,line)=>sum+(line['debit'] as num).toInt());
+      final credit = lines.fold<int>(0,(int sum,line)=>sum+(line['credit'] as num).toInt());
       final cashAccountId = _accountId(_syncCashboxLedgerCode(station,cashboxId));
       final cashLineValid = lines.any((line) => (line['account_id'] as num).toInt()==cashAccountId &&
           (line['debit'] as num).toInt()==0 && (line['credit'] as num).toInt()==amount);
@@ -1159,8 +1173,8 @@ class SaqiaServer {
       if (original.length != 1) throw StateError('يجب وجود قيد أصلي واحد مرحّل للتحويل');
       final originalId = (original.single['id'] as num).toInt();
       final lines = db.select('SELECT account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo FROM journal_lines WHERE journal_entry_id=? ORDER BY id',[originalId]);
-      final debit = lines.fold<int>(0,(sum,line)=>sum+(line['debit'] as num).toInt());
-      final credit = lines.fold<int>(0,(sum,line)=>sum+(line['credit'] as num).toInt());
+      final debit = lines.fold<int>(0,(int sum,line)=>sum+(line['debit'] as num).toInt());
+      final credit = lines.fold<int>(0,(int sum,line)=>sum+(line['credit'] as num).toInt());
       final expectedDebitAccount = _accountId(_syncCashboxLedgerCode(station,toId));
       final expectedCreditAccount = _accountId(opening ? '3000' : _syncCashboxLedgerCode(station,fromId!));
       final debitLineValid = lines.any((line) => (line['account_id'] as num).toInt()==expectedDebitAccount &&
@@ -1256,7 +1270,41 @@ void _ensurePartyFuelRates() {
 void _ensureWorkerSourceSchema() {
   if (!_hasTable('workers')) return;
   final columns = db.select('PRAGMA table_info(workers)').map((r) => '${r['name']}').toSet();
+  // Some older sync/test schemas contain only the worker identity fields.
+  // Add the legacy wage columns before migrating source-specific copies.
+  const legacyColumns = <String, String>{
+    'pay_type': "TEXT NOT NULL DEFAULT 'hourly'",
+    'fixed_salary': 'INTEGER NOT NULL DEFAULT 0',
+    'hourly_rate': 'INTEGER NOT NULL DEFAULT 0',
+    'percentage_rate': 'REAL NOT NULL DEFAULT 0',
+  };
+  for (final column in legacyColumns.entries) {
+    if (!columns.contains(column.key)) {
+      db.execute('ALTER TABLE workers ADD COLUMN ${column.key} ${column.value}');
+    }
+  }
   if (!columns.contains('source_affiliation')) db.execute("ALTER TABLE workers ADD COLUMN source_affiliation TEXT NOT NULL DEFAULT 'shared'");
+  const sourceColumns = <String, String>{
+    'solar_pay_type': 'TEXT',
+    'solar_fixed_salary': 'INTEGER NOT NULL DEFAULT 0',
+    'solar_hourly_rate': 'INTEGER NOT NULL DEFAULT 0',
+    'solar_percentage_rate': 'REAL NOT NULL DEFAULT 0',
+    'diesel_pay_type': 'TEXT',
+    'diesel_fixed_salary': 'INTEGER NOT NULL DEFAULT 0',
+    'diesel_hourly_rate': 'INTEGER NOT NULL DEFAULT 0',
+    'diesel_percentage_rate': 'REAL NOT NULL DEFAULT 0',
+  };
+  for (final column in sourceColumns.entries) {
+    if (!columns.contains(column.key)) {
+      db.execute('ALTER TABLE workers ADD COLUMN ${column.key} ${column.value}');
+      if (column.key.endsWith('_pay_type')) {
+        db.execute('UPDATE workers SET ${column.key}=pay_type WHERE ${column.key} IS NULL');
+      } else {
+        final legacyColumn = column.key.substring(column.key.indexOf('_') + 1);
+        db.execute('UPDATE workers SET ${column.key}=${legacyColumn} WHERE ${column.key}=0 AND ${legacyColumn} IS NOT NULL');
+      }
+    }
+  }
   db.execute("UPDATE workers SET source_affiliation='shared' WHERE source_affiliation IS NULL OR source_affiliation NOT IN ('solar','diesel','shared')");
   if (!_hasTable('accounts')) return;
   for (final row in const [['5040','مصروف أجور العمال الشمسية','expense'],['5050','مصروف أجور عمال الديزل','expense']]) {
@@ -1678,8 +1726,8 @@ void _applyPartyDieselReceipt({
     if (original.isEmpty || original.first['status']!='posted' || original.first['reference_type']!='beneficiary_manual_debt' || (original.first['reference_id'] as num?)?.toInt()!=debtId) throw StateError('القيد الأصلي غير صالح');
     if (db.select("SELECT 1 FROM journal_entries WHERE reference_type='reversal' AND reference_id=? LIMIT 1",[originalId]).isNotEmpty) throw StateError('سبق عكس القيد الأصلي');
     final lines=db.select("SELECT jl.account_id,jl.beneficiary_id,jl.debit,jl.credit,jl.memo,a.code FROM journal_lines jl JOIN accounts a ON a.id=jl.account_id WHERE jl.journal_entry_id=? ORDER BY jl.id",[originalId]);
-    final debit=lines.fold<int>(0,(s,l)=>s+(l['debit'] as num).toInt());
-    final credit=lines.fold<int>(0,(s,l)=>s+(l['credit'] as num).toInt());
+    final debit=lines.fold<int>(0,(int s,l)=>s+(l['debit'] as num).toInt());
+    final credit=lines.fold<int>(0,(int s,l)=>s+(l['credit'] as num).toInt());
     final hasReceivable=lines.any((l)=>l['code']=='1200' && (l['beneficiary_id'] as num?)?.toInt()==beneficiaryId && (l['debit'] as num).toInt()==amount && (l['credit'] as num).toInt()==0);
     final hasCarried=lines.any((l)=>l['code']=='3100' && l['beneficiary_id']==null && (l['debit'] as num).toInt()==0 && (l['credit'] as num).toInt()==amount);
     if (lines.length!=2 || debit!=amount || credit!=amount || !hasReceivable || !hasCarried) throw StateError('القيد الأصلي غير متوازن أو لا يطابق السند');
@@ -2562,14 +2610,21 @@ void _applyPartyDieselReceipt({
     }
     final planned = <Map<String,Object?>>[];
     if (directTotal > profit) {
-      var excess = directTotal - profit;
+      final excess = directTotal - profit;
+      final reductions = ProfitDistributionCalculations.proportionalReductions(
+        target:excess,
+        rows:[
+          for (final row in directRows)
+            {
+              'id':(row['id'] as num).toInt(),
+              'amount':((row['amount'] as num).round() -
+                  (row['adjusted'] as num).round()).clamp(0,(row['amount'] as num).round()),
+            },
+        ],
+      );
       for (final row in directRows) {
-        if (excess <= 0) break;
-        final amount = (row['amount'] as num).round();
-        final adjusted = (row['adjusted'] as num).round();
-        final available = (amount-adjusted).clamp(0,amount).toInt();
-        if (available <= 0) continue;
-        final correction = min(excess,available);
+        final correction = reductions[(row['id'] as num).toInt()] ?? 0;
+        if (correction <= 0) continue;
         planned.add({
           'type':'share_adjustment',
           'reference_type':'partner_profit_adjustment',
@@ -2577,7 +2632,6 @@ void _applyPartyDieselReceipt({
           'original_id':(row['id'] as num).toInt(),
           'amount':correction,
         });
-        excess -= correction;
       }
       directTotal = profit;
     }
@@ -3039,7 +3093,7 @@ void _applyPartyDieselReceipt({
     const fields = <String, Set<String>>{
       'pumps': {'name', 'system_type', 'active', 'notes'},
       'partners': {'diesel_liters_per_hour', 'name', 'phone', 'ownership_mode', 'shares_count', 'ownership_percentage', 'active', 'notes'},
-      'workers': {'diesel_liters_per_hour', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'active', 'notes'},
+      'workers': {'diesel_liters_per_hour', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'active', 'notes'},
       'payment_methods': {'name', 'type', 'account_number', 'bank_name', 'cashbox_id', 'ledger_account_code', 'active'},
       'cashboxes': {'name', 'currency', 'ledger_account_code', 'active'},
     };
@@ -3321,6 +3375,11 @@ void _applyPartyDieselReceipt({
     if (system != 'equivalent_hybrid' && payload['hybrid_source'] != null) {
       throw StateError('مصدر التشغيل الإضافي متاح للنوع الثالث فقط');
     }
+    final solarOperation = system == 'solar' || (system == 'equivalent_hybrid' && hybridSource == 'solar');
+    if (solarOperation) {
+      final solarError = _solarOperatingError(start, end, settings);
+      if (solarError != null) throw StateError(solarError);
+    }
     final rawCloud = payload['cloud_periods'];
     if (rawCloud != null && rawCloud is! List) throw StateError('فترات الغيم غير صالحة');
     final cloudPeriods = rawCloud == null ? <Map>[] : rawCloud.map((x) { if (x is! Map) throw StateError('فترة غيم غير صالحة'); return x; }).toList();
@@ -3543,7 +3602,7 @@ void _applyPartyDieselReceipt({
     if (_hasTable('workers')) {
       _ensureWorkerSourceSchema();
       final workers = db.select(
-        "SELECT id,pay_type,hourly_rate,percentage_rate,source_affiliation FROM workers WHERE station_id=? AND active=1 AND pay_type IN ('hourly','percentage') ORDER BY id",
+        'SELECT id,pay_type,hourly_rate,percentage_rate,source_affiliation,solar_pay_type,solar_hourly_rate,solar_percentage_rate,diesel_pay_type,diesel_hourly_rate,diesel_percentage_rate FROM workers WHERE station_id=? AND active=1 ORDER BY id',
         [station],
       );
       for (final worker in workers) {
@@ -3552,13 +3611,26 @@ void _applyPartyDieselReceipt({
         if (system == 'equivalent_hybrid' &&
             ((affiliation == 'solar' && hybridSource != 'solar') ||
              (affiliation == 'diesel' && hybridSource != 'diesel'))) continue;
-        final payType = worker['pay_type'].toString();
-        final hourlyRate = (worker['hourly_rate'] as num?)?.round() ?? 0;
-        final percentageRate = (worker['percentage_rate'] as num?)?.toDouble() ?? 0;
-        final entitlement = payType == 'hourly'
-            ? (chargeable / 60.0 * hourlyRate).round()
-            : (workBaseTotal * percentageRate / 100).round();
-        final amount = entitlement.clamp(0, workBaseTotal).toInt();
+        final hybrid = system == 'equivalent_hybrid';
+        final dieselSource = hybrid && hybridSource == 'diesel';
+        final legacyPayType = '${worker['pay_type'] ?? 'hourly'}';
+        final payType = hybrid
+            ? '${worker[dieselSource ? 'diesel_pay_type' : 'solar_pay_type'] ?? legacyPayType}'
+            : legacyPayType;
+        final hourlyRate = ((hybrid
+            ? worker[dieselSource ? 'diesel_hourly_rate' : 'solar_hourly_rate']
+            : worker['hourly_rate']) as num?)?.round() ??
+            (worker['hourly_rate'] as num?)?.round() ?? 0;
+        final percentageRate = ((hybrid
+            ? worker[dieselSource ? 'diesel_percentage_rate' : 'solar_percentage_rate']
+            : worker['percentage_rate']) as num?)?.toDouble() ??
+            (worker['percentage_rate'] as num?)?.toDouble() ?? 0;
+        if (!const {'hourly','percentage','hourly_percentage','hourly_fixed','percentage_fixed'}.contains(payType)) continue;
+        final hourlyAmount = const {'hourly','hourly_percentage','hourly_fixed'}.contains(payType)
+            ? (chargeable / 60.0 * hourlyRate).round() : 0;
+        final percentageAmount = const {'percentage','hourly_percentage','percentage_fixed'}.contains(payType)
+            ? (workBaseTotal * percentageRate / 100).round() : 0;
+        final amount = (hourlyAmount + percentageAmount).clamp(0, workBaseTotal).toInt();
         if (amount <= 0) continue;
         db.execute('''INSERT INTO worker_transactions
           (station_id,worker_id,date,type,hours,rate_snapshot,percentage_snapshot,amount,reference_type,reference_id,notes,created_by)
@@ -3566,7 +3638,7 @@ void _applyPartyDieselReceipt({
           station, workerId, start.toIso8601String(), 'irrigation',
           chargeable / 60.0, hourlyRate, percentageRate, amount,
           'irrigation', irrigationId,
-          payType == 'hourly' ? 'استحقاق بالساعة من السقاية' : 'استحقاق نسبة من السقاية',
+          payType.contains('percentage') ? 'استحقاق ساعة ونسبة من السقاية' : 'استحقاق بالساعة من السقاية',
           userId,
         ]);
         final transactionId = db.lastInsertRowId;
@@ -3966,6 +4038,45 @@ void _applyPartyDieselReceipt({
     }
   }
 
+  void _applySyncDowntimeRecord({
+    required int station, required String entityKey, required String operation,
+    required Map payload, required String now,
+  }) {
+    if (!_hasTable('downtime_records')) _ensureDowntimeSchema();
+    final globalId = '${payload['_global_id'] ?? ''}';
+    final parts = globalId.split('-');
+    final valid = parts.length == 5 &&
+        parts[0].length == 8 && parts[1].length == 4 &&
+        parts[2].length == 4 && parts[2].startsWith('4') &&
+        parts[3].length == 4 && '89abAB'.contains(parts[3][0]) &&
+        parts[4].length == 12 &&
+        parts.every((part) => int.tryParse(part, radix: 16) != null);
+    if (!valid || entityKey != 'downtime_records:' + globalId) {
+      throw StateError('الهوية العالمية لسجل الطفّي غير صالحة');
+    }
+    if (operation == 'delete') throw UnsupportedError('حذف سجلات الطفّي عبر المزامنة غير متاح');
+    final start = DateTime.tryParse('${payload['start_datetime'] ?? ''}');
+    final end = DateTime.tryParse('${payload['end_datetime'] ?? ''}');
+    if (start == null || end == null || !end.isAfter(start)) {
+      throw StateError('فترة الطفّي غير صالحة');
+    }
+    final links = db.select('SELECT local_id FROM sync_entity_links WHERE station_id=? AND entity_type=? AND global_id=? LIMIT 1',
+      [station,'downtime_records',globalId]);
+    final localId = links.isEmpty ? null : (links.first['local_id'] as num).toInt();
+    final notes = payload['notes'] == null ? null : payload['notes'].toString().trim();
+    if (operation == 'create') {
+      if (localId != null) throw StateError('سجل الطفّي موجود مسبقاً؛ استخدم update');
+      db.execute('INSERT INTO downtime_records(station_id,start_datetime,end_datetime,notes,created_at,updated_at) VALUES(?,?,?,?,?,?)',
+        [station,start.toIso8601String(),end.toIso8601String(),notes==null||notes.isEmpty?null:notes,payload['created_at']??now,now]);
+      db.execute('INSERT INTO sync_entity_links(station_id,entity_type,global_id,local_id,created_at) VALUES(?,?,?,?,?)',
+        [station,'downtime_records',globalId,db.lastInsertRowId,now]);
+      return;
+    }
+    if (operation != 'update' || localId == null) throw StateError('سجل الطفّي غير مرتبط بهذه المحطة');
+    db.execute('UPDATE downtime_records SET start_datetime=?,end_datetime=?,notes=?,updated_at=? WHERE id=? AND station_id=?',
+      [start.toIso8601String(),end.toIso8601String(),notes==null||notes.isEmpty?null:notes,now,localId,station]);
+  }
+
   void _applySyncBusinessEvent({
     required int station, required String entityType, required String entityKey,
     required String operation, required Map payload, required String now, required int? userId, required String? role,
@@ -3992,6 +4103,10 @@ void _applyPartyDieselReceipt({
     if (entityType == 'cloud_periods') {
       if (operation != 'create') throw UnsupportedError('فترة الغيم لا تقبل التعديل المباشر بعد ترحيل السقاية');
       _applySyncCloudPeriod(station:station,entityKey:entityKey,payload:payload,now:now,userId:userId,role:role);
+      return;
+    }
+    if (entityType == 'downtime_records') {
+      _applySyncDowntimeRecord(station:station,entityKey:entityKey,operation:operation,payload:payload,now:now);
       return;
     }
     if (entityType == 'irrigations') {
@@ -4646,9 +4761,27 @@ void _applyPartyDieselReceipt({
   }
   Future<Response> _dashboard(Request r,Map<String,dynamic> c) async {final station=_stationId(c);final x=_rows(db.select("SELECT (SELECT COUNT(*) FROM beneficiaries WHERE status='active' AND station_id=?) beneficiaries,(SELECT COUNT(*) FROM queue_entries q JOIN beneficiaries b ON b.id=q.beneficiary_id WHERE b.station_id=? AND q.status IN ('waiting','postponed')) queue,(SELECT COUNT(*) FROM booking_requests br JOIN beneficiaries b ON b.id=br.beneficiary_id WHERE b.station_id=? AND br.status IN ('new','under_review')) bookings,(SELECT COUNT(*) FROM irrigation_sessions s JOIN pumps p ON p.id=s.pump_id JOIN beneficiaries b ON b.id=s.beneficiary_id WHERE p.station_id=? AND b.station_id=? AND s.status='running') running_sessions,(SELECT COALESCE(SUM(total_amount),0) FROM irrigations WHERE status!='cancelled' AND station_id=?) revenue,(SELECT COALESCE(SUM(amount),0) FROM payments WHERE status='posted' AND station_id=?) paid,(SELECT COALESCE(SUM(amount),0) FROM expenses WHERE status='posted' AND station_id=?) expenses",[station,station,station,station,station,station,station,station])).first;return _json(x);}
   Map<String,String> _settingsForStation(int stationId) => {
+    'solar_operating_sunrise': '05:00',
+    'solar_operating_sunset': '18:30',
     for(final x in db.select('SELECT key,value FROM station_settings WHERE station_id=?',[stationId]))
       x['key'] as String: x['value'] as String,
   };
+  int? _solarTimeMinutes(String text) {
+    if (!RegExp(r'^\d{2}:\d{2}$').hasMatch(text)) return null;
+    return int.parse(text.substring(0, 2)) * 60 + int.parse(text.substring(3, 5));
+  }
+
+  String? _solarOperatingError(DateTime start, DateTime end, Map<String,String> settings) {
+    final sunrise = settings['solar_operating_sunrise'] ?? '05:00';
+    final sunset = settings['solar_operating_sunset'] ?? '18:30';
+    final sunriseMinutes = _solarTimeMinutes(sunrise);
+    final sunsetMinutes = _solarTimeMinutes(sunset);
+    if (sunriseMinutes == null || sunsetMinutes == null || sunriseMinutes >= sunsetMinutes) return 'إعدادات ساعات التشغيل الشمسية غير صالحة';
+    if (start.year != end.year || start.month != end.month || start.day != end.day) return 'السقاية الشمسية يجب أن تنتهي في اليوم نفسه قبل غروب الشمس';
+    if (start.hour * 60 + start.minute < sunriseMinutes) return 'لا يمكن تسجيل سقاية شمسية قبل بداية السماح ($sunrise)';
+    if (end.hour * 60 + end.minute > sunsetMinutes) return 'لا يمكن تسجيل سقاية شمسية بعد نهاية السماح ($sunset)';
+    return null;
+  }
   Future<Response> _settings(Request r,Map<String,dynamic> c) async => _json(_settingsForStation(_stationId(c)));
   Future<Response> _settingsPut(Request r,Map<String,dynamic> c) async {
     final changes=await _body(r);
@@ -4698,6 +4831,11 @@ void _applyPartyDieselReceipt({
     if (merged['work_price_difference_enabled']=='true' &&
         newMinuteRate<=0) {
       return _json({'error':'يلزم تحديد سعر دقيقة خاص قبل تفعيل فارق العمل'},status:422);
+    }
+    final sunrise = _solarTimeMinutes(merged['solar_operating_sunrise'] ?? '05:00');
+    final sunset = _solarTimeMinutes(merged['solar_operating_sunset'] ?? '18:30');
+    if (sunrise == null || sunset == null || sunrise >= sunset) {
+      return _json({'error':'ساعات تشغيل الطاقة الشمسية غير صالحة؛ يجب أن تكون البداية قبل النهاية'},status:422);
     }
     final now=DateTime.now().toIso8601String();
     db.execute('BEGIN IMMEDIATE');
@@ -5086,7 +5224,7 @@ void _applyPartyDieselReceipt({
     return _json({'id':expenseId});}
   Future<Response> _expenseCreate(Request r,Map<String,dynamic> c) => _atomic(() => _expenseCreateUnsafe(r,c));
   Future<Response> _workers(Request r,Map<String,dynamic> c) async => _json(_rows(db.select('SELECT * FROM workers WHERE active=1 AND station_id=? ORDER BY name',[_stationId(c)])));
-  Future<Response> _workerCreate(Request r,Map<String,dynamic> c) async {final b=await _body(r);final name='${b['name']??''}'.trim();if(name.isEmpty)return _json({'error':'اسم العامل مطلوب'},status:422);db.execute('INSERT INTO workers(station_id,name,phone,job_title,pay_type,source_affiliation,fixed_salary,hourly_rate,percentage_rate,active) VALUES(?,?,?,?,?,?,?,?,?,1)',[_stationId(c),name,b['phone'],b['job_title'],b['pay_type']??'hourly',const {'solar','diesel','shared'}.contains(b['source_affiliation'])?b['source_affiliation']:'shared',b['fixed_salary']??0,b['hourly_rate']??0,b['percentage_rate']??0]);_audit(c['userId'] as int,'create','workers',db.lastInsertRowId);return _json({'id':db.lastInsertRowId});}
+  Future<Response> _workerCreate(Request r,Map<String,dynamic> c) async {final b=await _body(r);final name='${b['name']??''}'.trim();if(name.isEmpty)return _json({'error':'اسم العامل مطلوب'},status:422);db.execute('INSERT INTO workers(station_id,name,phone,job_title,pay_type,source_affiliation,fixed_salary,hourly_rate,percentage_rate,solar_pay_type,solar_fixed_salary,solar_hourly_rate,solar_percentage_rate,diesel_pay_type,diesel_fixed_salary,diesel_hourly_rate,diesel_percentage_rate,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,1)',[_stationId(c),name,b['phone'],b['job_title'],b['pay_type']??'hourly',const {'solar','diesel','shared'}.contains(b['source_affiliation'])?b['source_affiliation']:'shared',b['fixed_salary']??0,b['hourly_rate']??0,b['percentage_rate']??0,b['solar_pay_type']??b['pay_type']??'hourly',b['solar_fixed_salary']??b['fixed_salary']??0,b['solar_hourly_rate']??b['hourly_rate']??0,b['solar_percentage_rate']??b['percentage_rate']??0,b['diesel_pay_type']??b['pay_type']??'hourly',b['diesel_fixed_salary']??b['fixed_salary']??0,b['diesel_hourly_rate']??b['hourly_rate']??0,b['diesel_percentage_rate']??b['percentage_rate']??0]);_audit(c['userId'] as int,'create','workers',db.lastInsertRowId);return _json({'id':db.lastInsertRowId});}
   Future<Response> _workerTransactionUnsafe(Request r,Map<String,dynamic> c) async {final id=int.parse(r.params['id']!);_requireOwn('workers',id,_stationId(c),'العامل');final b=await _body(r);final type='${b['type']??'accrual'}';final amount=(b['amount'] as num?)?.round()??0;if(!const{'accrual','salary','payment'}.contains(type))throw StateError('نوع الحركة غير مدعوم');if(amount<=0)throw StateError('المبلغ يجب أن يكون أكبر من صفر');final now=DateTime.now().toIso8601String();db.execute('INSERT INTO worker_transactions(station_id,worker_id,date,type,hours,rate_snapshot,percentage_snapshot,amount,cashbox_id,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)',[_stationId(c),id,now,type,b['hours']??0,b['rate_snapshot']??0,b['percentage_snapshot']??0,b['amount'],b['cashbox_id'],b['notes'],c['userId']]);final txId=db.lastInsertRowId;if(type=='payment'){final cb=(b['cashbox_id'] as num?)?.toInt()??1;_requireOwn('cashboxes',cb,_stationId(c),'الصندوق');final bal=(db.select('SELECT current_balance FROM cashboxes WHERE id=?',[cb]).first['current_balance'] as num).round();/* الصندوق حساب للصراف ويُسمح بأن يصبح رصيده سالبًا؛ لا نمنع الصرف بسبب الرصيد. */db.execute('UPDATE cashboxes SET current_balance=current_balance-? WHERE id=?',[amount,cb]);_journal(description:'دفع عامل',referenceType:'worker_payment',referenceId:txId,lines:[{'account_id':_accountId('2100'),'worker_id':id,'debit':amount,'credit':0},{'account_id':_accountId('1000'),'debit':0,'credit':amount}],userId:c['userId']);}else{_journal(description:'استحقاق عامل',referenceType:'worker',referenceId:txId,lines:[{'account_id':_accountId(_workerExpenseCode(_stationId(c),id)),'worker_id':id,'debit':amount,'credit':0},{'account_id':_accountId('2100'),'worker_id':id,'debit':0,'credit':amount}],userId:c['userId']);}return _json({'id':txId});}
   Future<Response> _workerTransaction(Request r,Map<String,dynamic> c) => _atomic(() => _workerTransactionUnsafe(r,c));
   Future<Response> _partners(Request r,Map<String,dynamic> c) async => _json(_rows(db.select('SELECT * FROM partners WHERE active=1 AND station_id=? ORDER BY name',[_stationId(c)])));
@@ -5215,7 +5353,7 @@ void _applyPartyDieselReceipt({
       COALESCE((SELECT SUM(amount) FROM diesel_movements WHERE beneficiary_id=b.id AND station_id=? AND kind='delivery'),0) diesel_credit
       FROM beneficiaries b WHERE b.id=? AND b.station_id=?''',[station,station,station,station,id,station])).first;
     final displayDue = _beneficiaryDisplayIrrigationAmounts(id,station)
-        .values.fold<int>(0,(total,amount)=>total+amount);
+        .values.fold<int>(0,(int total, int amount)=>total+amount);
     final balance=(x['opening_balance'] as num)+(x['carried_balance'] as num)+displayDue+(x['advances'] as num)-(x['paid'] as num)-(includeDiesel?(x['diesel_credit'] as num):0);
     return _json({...x,'due':displayDue,'balance':balance,'label':balance>0?'عليه $balance ريال':balance<0?'له ${-balance} ريال':'متوازن'});
   }

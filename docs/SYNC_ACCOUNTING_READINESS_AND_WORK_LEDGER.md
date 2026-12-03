@@ -1,3 +1,13 @@
+## سجل إصلاح إيقاع صوت وقت السقاية — 2026-11-27
+
+- الفرع: `feature/app-audio-system` (دون إنشاء فرع جديد أو تبديل).
+- المشكلة حسب المستخدم: مقاطع «من/و/إلى» مستعجلة، ونطق الساعة والدقيقة ثقيل؛ المطلوب إيقاع بشري متوسط وسلس.
+- التعديل: قص بداية المقاطع 70ms بدلاً من 120ms؛ الوصلات إلى 1.0x؛ الساعة والأرقام إلى 1.08x؛ هامش نهاية الكلام 35ms بدلاً من 70ms. ملفات MP3 الأصلية دون تعديل.
+- الهدف استعادة بدايات الكلمات وتخفيف ثقل الأرقام دون رفع سرعة كبيرة. يلزم استماع فعلي على Android للتأكد.
+- CI والتحليل والبناء: **بانتظار التحقق**.
+
+---
+
 # سجل جاهزية ومتبقيات المزامنة والمحاسبة — بوابة إلزامية قبل أي تطوير
 
 > **اقرأ هذه الوثيقة كاملة قبل تعديل أي ملف في المشروع.**
@@ -1375,3 +1385,90 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - **PDF الديزل:** `party_diesel_statement.dart` و`ReportService.printPartyDieselPdf` تجمعان اللترات الموقعة من `diesel_movements` كما في `DieselDeliveryService.balanceOn` بما يشمل حركات العكس والفترة، وتحفظان الرصيد الافتتاحي المرحل. السلفة التابعة للسقاية معلومة فقط ولا تعد لترات مسلمة ثانية. لا تغيير مخزون أو قيد مالي أو قاعدة.
 - **ملفات الكود:** `lib/features/app.dart`, `lib/features/party_quick_actions.dart`, `lib/features/beneficiary_irrigation_menu.dart`, `lib/domain/accounting/beneficiary_irrigation_actions.dart`, `lib/domain/accounting/party_diesel_statement.dart`, `lib/data/repositories/repositories.dart`, `lib/services/beneficiary_irrigation_message_service.dart`, `lib/services/report_service.dart`. **اختبارات جديدة:** `test/party_diesel_statement_test.dart`, `test/party_irrigation_actions_test.dart`, `test/party_pdf_choices_test.dart`.
 - **آخر SHA للكود قبل توثيق الحالة:** `25e60843d37d573021f4dd1ca234c8465a11515d`. الفحوص وAndroid Release غير متحققة بعد على هذا العمل. لا ادعاء النجاح أو APK أو الدمج قبل اكتمال CI وقبول أي أخطاء تظهر. لا مساس ببيانات الإنتاج أو ترحيل Schema/SQLite/Shelf/Outbox/Inbox.
+
+
+## دفعة دمج الصوتيات الأصلية — feature/app-audio-system (2026-11-27)
+- HEAD قبل الدفعة: 61d0b272826018961fe8057f8b40aaba4548b147; رفع ZIP الأصلي تأكد على commit 61d0b272826018961fe8057f8b40aaba4548b147.
+- التغيير: ZIP كـ Flutter asset، تشغيل MP3 native Android بالتسلسل عبر MediaPlayer/cache extraction، TTS fallback، اختبارات ترتيب الصوت، وتوثيق.
+- ملفات التغيير: pubspec.yaml، lib/services/irrigation_time_voice_service.dart، android/app/src/main/kotlin/com/saqia/saqia_station/MainActivity.kt، test/irrigation_time_voice_service_test.dart، docs/irrigation-time-voice.md، هذا السجل.
+- Flutter Analyze/Test/Build وCI: **غير متحقق** حتى تنفيذ Actions على commit التغيير. لا تُعلن الدفعة مكتملة دون نجاح نهائي.
+
+- Commits تنفيذ الصوتيات: `ddf4097d82a40fb19ae73eeee9871437a49513b1` (integration) ثم `b4291110e8c62f361387f6c79c553f5977690527` (حماية callback).
+- Actions على commit b4291110: Flutter Analyze run 45900657535 وBuild Flutter APK run 45900657521؛ الحالة عند تسجيلها: **in_progress**. Runs commit ddf4097: 45900584509 (Analyze) و45900584527 (Build) أيضًا in_progress. روابطها في GitHub Actions، ولا توجد نتائج نهائية بعد.
+
+
+### 2026-11-27 — تحسين إيقاع المقاطع الصوتية (متابعة الصوتيات)
+- ملاحظة المستخدم: النطق صحيح وجميل لكنه يسرع في المقاطع القصيرة (from/to/and) ويبدو ثقيلًا عند الساعة والدقائق؛ المطلوب سرعة بشرية سلسة متوازنة.
+- فحص ملفات MP3 الأصلية بـFFmpeg/ffprobe كشف ذيل صمت طويل جدًا في معظم المقاطع (قرابة 0.8–1.5 ثانية وأكثر لبعضها)، وهو سبب رئيسي لثقل الإيقاع بين المقاطع. لا يتم تغيير ملفات MP3 المصدر.
+- Android يجاوز مقدمة الصمت القصيرة (170ms)، ويقص ذيل الصمت حسب نقاط نهاية الكلام المقدرة لكل ملف من الـ76، ثم ينتقل مباشرة إلى المقطع التالي. سرعات التشغيل متواضعة: المقاطع القصيرة 0.94x، أرقام الساعة/الدقيقة 1.05x، صباح/مساء 1.0x. بداية التشغيل تنتظر اكتمال seek؛ callback مؤمن لإيقاف التوقيت عند تغيير الإعلان/اكتماله.
+- Commits على نفس الفرع `feature/app-audio-system`: `d74df202ad5c499e69b4fd6312a7c96fab1ac611` (pacing/trim) و`e7f731006e188df8bbb4fb53c52a0a3704ed940f` (انتظار seek قبل start)، ثم `0b5b00b1e6adb161576dc3bb55bb89302c2b6e59` (تحديث توثيق النطق).
+- ملفات: `MainActivity.kt` و`docs/irrigation-time-voice.md` وهذا السجل. لا تغيير بالترتيب أو الحساب أو البيانات أو قاعدة البيانات.
+- **CI/الاستماع الفعلي:** لا نتائج نهائية بعد لهذه التعديلات. يلزم Flutter Analyze/Tests/Android build على SHA الأحدث، وتجربة الجهاز للتأكد من عدم قص نهاية الكلام وأن الإيقاع طبيعي؛ لا اعتماد قبلها.
+
+- ضبط إضافي بعد مراجعة مقدمة المقاطع: خفض تجاوز البداية إلى 120ms (بدل 170ms) لتجنب قص بداية النطق، والتشغيل يبدأ بعد callback إكمال seek. Commit: `a3def53828ef050bdb3f9dc2d8d87dfd707a308e`; توثيق ذلك commit `8896c61561cf177b2e633f2ab4924aaed387df1a`. CI ما زال ينتظر SHA الأخير.
+
+
+### قبول CI لتعديل إيقاع الصوت — 2026-11-27
+- SHA الكود/التوثيق الذي اكتملت عليه الفحوص: `d4acd0d6d4fb3fdb64591ae01e4b3b6182cf02f8`.
+- Flutter Analyze `45904483682`: SUCCESS. Build Flutter APK `45904483637`: SUCCESS؛ سجل البناء يثبت Flutter tests ناجحة، Android Release build ناجح، ورفع artifact.
+- Artifact `Saqia-App-Release-ZIP` رقم `15157712435`، الحجم 37,824,775 bytes، SHA-256 `48908611d149c0e4e666890978bc147f5511f2103432f4563b8e3261c77c9065`، مرتبط بنفس head SHA `d4acd0d6...`، الاحتفاظ حتى 2027-02-24.
+- القبول البرمجي/CI: نجاح. الاستماع على جهاز Android غير منفذ بعد، لذا يجب أن يراجع المستخدم طبيعية الإيقاع وعدم قص نهايات المقاطع على الهاتف قبل اعتماد جودة الصوت نهائيًا. لا بيانات مالية أو إعدادات أو قاعدة بيانات تغيرت.
+
+
+## 2026-11-29 — تخطيط النسخ السحابي التلقائي والاستعادة (وثيقة فقط)
+
+- أضيفت `docs/AUTOMATIC_CLOUD_BACKUP_RESTORE_PLAN.md` لتحديد التصميم الكامل: Google Drive المستخدم + Drive مركزي للمالك، الهوية ونوع المنظومة immutable، snapshot SQLite متسق، manifest وبصمات، تشفير envelope، جدولة/طابور offline، فحص integrity، repair للنسخة التالفة في نفس اليوم ضمن شروط الاتصال والجهاز، الاستعادة التلقائية لجهاز جديد مع fallback وrollback، retention، APIs، المراحل والاختبارات والقبول.
+- الحالة: **خطة معمارية فقط؛ لم تنفذ أي cloud backup/restore أو OAuth أو scheduler أو backend في هذا التوثيق.** لا تعلن هذه الوثيقة اكتمال أو نجاح CI.
+- نقطة بدء التنفيذ التالية: Phase 0 audit المذكورة في الوثيقة، مع فحص أحدث كود backup/identity/auth/isolation على الفرع قبل أي تغيير.
+- الفرع: `feature/app-audio-system`; لا فرع جديد ولا تعديل `main`.
+
+
+## 2026-11-29 — إصلاح طابور صوت وقت السقاية بعد دمج تنبيهات ERP
+
+- الفرع: `feature/app-audio-system`; تم فحص HEAD قبل التغيير، ولم يُنشأ فرع جديد ولم يُعدل `main`.
+- السبب المرصود: مسار تشغيل وقت جديد كان يوقف/يستبدل إعلان الوقت الجاري، كما كان التداخل مع تنبيهات ERP يعتمد على خانة pending واحدة؛ هذا يعرّض إعلان «من» و«إلى» للقطع أو فقد الطلب.
+- إصلاح Android في `MainActivity.kt`: FIFO مستقل لطلبات الوقت (MP3 وTTS)، لا يبدأ إعلان وقت آخر قبل اكتمال الحالي، وإذا بدأ ERP يُعاد إعلان الوقت الجاري كاملاً إلى مقدمة الطابور ويُستكمل بعد تنبيهات ERP، مع حماية callbacks TTS المتأخرة وتنظيف الطوابير عند الإغلاق.
+- اختبار Flutter جديد في `test/irrigation_time_voice_service_test.dart` يثبت أن إعلان البداية والنهاية كلاهما يرسل تسلسل المقاطع إلى القناة.
+- commits: `492d32afe68604bd1a12f1955eba617e3ecedded` (إصلاح الطابور)، `99c67682257edd57dbed201797856d7a6aa08ac2` (حماية callbacks/teardown)، `f75f684b0b13a791c7ff512c127cb97a680020b2` (اختبار)، `448c56e97a85dee34c163ea3e1ff25e576e36af4` و`478026996eae6d47975fa04e53db5c945a8bce2f` (التوثيق).
+- الملفات: `android/app/src/main/kotlin/com/saqia/saqia_station/MainActivity.kt`, `test/irrigation_time_voice_service_test.dart`, `docs/audio-system.md`, `docs/irrigation-time-voice.md`.
+- CI Flutter Analyze / tests / Android build: **بانتظار التحقق على HEAD الجديد**. تجربة استماع فعلية على الهاتف: **غير متحققة**. لا تغيير في قاعدة البيانات أو المحاسبة.
+
+
+### استكمال الإصلاح — fallback TTS وحماية callback (2026-11-29)
+- SHA الكود الأخير: `12c170a712f821b026d83af6e6520f065bca98c0`؛ إضافة تحويل تسلسل المقاطع إلى نص عربي عند تعذر استخراج/تشغيل MP3، ثم TTS، ومعالجة callback Android الذي قد يرجع utterance ID null. إلغاء إيقاف TTS عند استلام طلب MP3 جديد حتى يلتزم الطابور.
+- CI على SHA الأخير: استعلام combined status **لا يعرض statuses**؛ أداة workflow-runs المتاحة لا تُرجع runs لهذا commit (وتقتصر على PR-triggered runs). **CI غير متحقق**، ولا Flutter SDK متوفر في بيئة التنفيذ الحالية؛ لم يتم تشغيل analyze/tests/build محليًا.
+- اختبار الاستماع على هاتف Android: **غير متحقق**. لا إصدار APK جديد معتمد حتى تظهر نتائج Actions.
+
+
+### الحالة النهائية للكود — 2026-11-29
+- آخر commit كود: `91b0d91135d219c9fc5026839f085db85c38eb94`. أضيف generation token لتجاهل callbacks القديمة/المتأخرة من Android TTS، وتجنب إنهاء إعلان أحدث عند callback قديم أو ID null. حذف parameter غير مستخدم من مشغل الوقت.
+- HEAD الحالي للفرع وقت التوثيق: `91b0d91135d219c9fc5026839f085db85c38eb94`. لا PR مفتوح للفرع؛ لا merge أو main تعديل.
+- CI: GitHub combined status فارغ وworkflow-runs connector لا يعرض runs لهذا SHA. لا Flutter SDK محلي؛ **Flutter Analyze/Tests/Android Release Build غير متحقق**. استماع على الهاتف غير متحقق.
+
+
+## 2026-11-29 — إصلاح دورة حياة مشغل صوت وقت السقاية (generation guard)
+
+- الفرع: `feature/app-audio-system`; لم يُنشأ فرع ولم يحدث تبديل أو تعديل/دمج إلى `main`.
+- سبب الخلل المرجح من source review: callbacks غير المتزامنة لـ MediaPlayer (prepare/seek/completion/error) ومؤقت قص الصمت لم تكن جميعها تتحقق من صلاحية المشغل/الإعلان؛ callback متأخرة بعد إيقاف أو مقاطعة كان يمكن أن تدفع queue أو fallback على إعلان أحدث.
+- إصلاح Android في `MainActivity.kt`: generation token يُبطل callbacks عند stop/interruption/fallback؛ تحقق من generation وهوية player في prepare/seek/completion/error/trim runnable؛ تحرير آمن للمشغل stale؛ وتطبيق fallback TTS فقط على الخطأ الخاص بالمشغل الحالي.
+- تم تغيير cache marker للمقاطع الخمسة البديلة إلى `.replacement_audio_v2` حتى تُستخرج النسخة المحدثة على الأجهزة ذات cache القديم.
+- Commits: الكود `d7831a9aa514d04d9d6b525cd5be289de291a661`; docs/audio-system `86d53d4776fc9895efc442ca6df2e5898db7bc7a`; docs/irrigation-time-voice `878b9692ef3037cab364bedb2cfa4c003081f206`.
+- الملفات: `android/app/src/main/kotlin/com/saqia/saqia_station/MainActivity.kt`, `docs/audio-system.md`, `docs/irrigation-time-voice.md`, وهذا السجل.
+- Flutter Analyze/Tests/Android Release Build ونتائج Actions على الكود الجديد: **غير متحقق حتى ظهور نتائج فعلية**. تجربة الصوت على هاتف Android: **غير متحقق**. لا تغيير في المحاسبة أو SQLite أو بيانات المستخدم.
+
+
+## 2026-11-29 — إصلاح تأكيد تشغيل صوت الوقت والتحقق من الأصول
+- الفرع: `feature/app-audio-system` فقط. لا فرع جديد، ولا تبديل، ولا merge/main.
+- السبب الجذري المحدد من مراجعة الكود: Android كان يرد `true` بمجرد إدراج إعلان MP3/TTS في الطابور، قبل extraction وprepare/start واكتمال الصوت. Flutter بذلك يعتبر الطلب ناجحًا حتى عند فشل التشغيل؛ fallback لا ينطلق. CI كان يتحقق من ERP bundle فقط، لا حزمة وقت السقاية ولا overlay. Cache وقت السقاية يكتفي سابقًا بعدد 76 وmarker دون التحقق من أسماء الملفات/حجمها.
+- الإصلاح: MethodChannel result يحمل مع FIFO ويُرد بعد إكمال التشغيل الفعلي؛ MP3/TTS success يرد true، وفشل TTS setup/language/speak/callback يرد false، ثم Flutter يطلق fallback عند الحاجة. طلبات الوقت تحت ERP تحتفظ بنتيجة callback أثناء إعادة التشغيل. عند teardown تُرد false لكل pending/active result.
+- Cache: marker `.replacement_audio_v3`; فحص أسماء 76 بالضبط (from/to/and/am/pm + h_1..12 + n_1..59) وملفات غير فارغة؛ cache غير صالح يعاد استخراجه.
+- CI: فحص ZIP الأصلي 76، replacement overlay 5 بأسماء محددة، تطبيق overlay وإعادة فحص 76 اسمًا، ffprobe لكل الملف النهائي.
+- الملفات: `MainActivity.kt`, `.github/workflows/build-apk.yml`, `docs/audio-system.md`, `docs/irrigation-time-voice.md`.
+- لا تغيير للمحاسبة أو SQLite أو بيانات المستخدم. لم يتم اختبار تشغيل الصوت على جهاز فعلي؛ CI بعد هذا commit مطلوب قبل اعتماد البناء.
+
+
+## متابعة إصلاح TTS — 2026-11-29
+- إصلاح إضافي: LANG_MISSING_DATA/LANG_NOT_SUPPORTED كان يُنهِي الإعلان افتراضيًا بنجاح؛ أصبح false لتفعيل fallback في Flutter.
+- callbacks TTS تتطلب utteranceId مطابقًا، وترفض null/المعرفات القديمة.
+
+- متابعة: callback TTS بلا ID يعيد false للطلب الحالي لتفادي hang، أما ID غير مطابق فيُتجاهل.

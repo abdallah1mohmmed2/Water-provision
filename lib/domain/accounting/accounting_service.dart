@@ -10,6 +10,7 @@ import 'report_minute_pricing.dart';
 import '../../data/local/database.dart';
 import '../../data/local/queue_rotation.dart';
 import 'balance_sql.dart';
+import '../../services/solar_operating_hours.dart';
 
 /// رصيد ديزل المستفيد (لترات) = افتتاحي + مرحّل + تسليم + سلف − استهلاك.
 /// السلف داخلة في الرصيد حتى لا يبقى الرصيد سالبًا فتتضاعف السلفة التالية.
@@ -940,10 +941,12 @@ class AccountingService {
       [stationId, endExclusive.toIso8601String()],
     );
     final warnings = <String>[
+      'تقييم مخزون الديزل ماليًا غير مشمول بالإقفال؛ راجع قيمة المخزون وطريقة التقييم المعتمدة يدويًا قبل الاعتماد.',
       'توزيع أرباح الشركاء لا يتم تلقائيًا عند الإقفال؛ راجع سياسة التوزيع ونفّذها قبل إغلاق السنة إذا لزم.',
     ];
     final salaryWorkers = await tx.rawQuery(
-      "SELECT COUNT(*) n FROM workers WHERE active=1 AND pay_type='fixed' AND fixed_salary>0",
+      "SELECT COUNT(*) n FROM workers WHERE station_id=? AND active=1 AND pay_type='fixed' AND fixed_salary>0",
+      [stationId],
     );
     final fixedSalaryWorkers = (salaryWorkers.first['n'] as num).toInt();
     if (fixedSalaryWorkers > 0) {
@@ -1248,8 +1251,33 @@ class AccountingService {
     final endDt = (allowMidnight && !end.isAfter(start))
         ? end.add(const Duration(days: 1))
         : end;
+    if (SolarOperatingHours.shouldEnforce(
+      systemType: effectiveType,
+      hybridSource: hybridSource,
+    )) {
+      final solarError = SolarOperatingHours.validateIrrigation(
+        start: start,
+        end: endDt.add(Duration(minutes: minuteDiscount)),
+        sunrise: set[SolarOperatingHours.sunriseKey] ??
+            SolarOperatingHours.defaultSunrise,
+        sunset: set[SolarOperatingHours.sunsetKey] ??
+            SolarOperatingHours.defaultSunset,
+      );
+      if (solarError != null) throw ArgumentError(solarError);
+    }
     if (minuteDiscount < 0) throw ArgumentError('خصم الدقائق لا يمكن أن يكون سالبًا');
     final runtimeEndDt = endDt.add(Duration(minutes: minuteDiscount));
+    final solarOperation = effectiveType == 'solar' ||
+        (effectiveType == 'equivalent_hybrid' && hybridSource == 'solar');
+    if (solarOperation) {
+      final solarError = SolarOperatingHours.validateIrrigation(
+        start: start,
+        end: endDt,
+        sunrise: set[SolarOperatingHours.sunriseKey] ?? SolarOperatingHours.defaultSunrise,
+        sunset: set[SolarOperatingHours.sunsetKey] ?? SolarOperatingHours.defaultSunset,
+      );
+      if (solarError != null) throw ArgumentError(solarError);
+    }
     final runtimeMinutes = actualRuntimeMinutes ?? AccountingCalculations.minutesBetween(start, runtimeEndDt, allowMidnightCrossing: allowMidnight);
     if (runtimeMinutes <= 0 || minuteDiscount >= runtimeMinutes) throw ArgumentError('مدة السقاية بعد الخصم يجب أن تبقى أكبر من صفر');
     final normalizedCloudPeriods = <Map<String, Object?>>[];
@@ -1711,6 +1739,9 @@ class AccountingService {
       await _assertCashboxCanSpend(tx, cashboxId, amount);
     }
     final id = await tx.insert('payments', {
+      // Always stamp the owning station. The global financial report and all
+      // station-scoped payment queries rely on this value.
+      'station_id': station,
       'beneficiary_id': beneficiaryId,
       'partner_id': partnerId,
       'worker_id': workerId,
@@ -2030,6 +2061,8 @@ class AccountingService {
         ? await _partnerAccountIdTx(tx, partnerId)
         : workerId != null
         ? await _workerAccountIdTx(tx, workerId)
+        : beneficiaryId != null
+        ? await _accountIdTx(tx, '1200')
         : await _accountIdTx(tx, _expenseAccount(category));
     await _entry(
       tx,
@@ -2040,6 +2073,7 @@ class AccountingService {
         {
           'account_id': debitAccount,
           if (partnerId != null) 'partner_id': partnerId,
+          if (beneficiaryId != null) 'beneficiary_id': beneficiaryId,
           'debit': amount,
           'credit': 0,
         },
@@ -2496,7 +2530,7 @@ class AccountingService {
 
   Future<int> _accrueWorkerIrrigationTx(Transaction tx, {required int workerId, required int irrigationId,
     required int amount, required double hours, required DateTime date, int? userId}) async {
-    final w = await tx.query('workers', columns: ['pay_type','hourly_rate','percentage_rate','source_affiliation'], where: 'id=?', whereArgs: [workerId], limit: 1);
+    final w = await tx.query('workers', columns: ['pay_type','hourly_rate','percentage_rate','source_affiliation','solar_pay_type','solar_hourly_rate','solar_percentage_rate','diesel_pay_type','diesel_hourly_rate','diesel_percentage_rate'], where: 'id=?', whereArgs: [workerId], limit: 1);
     if (w.isEmpty) throw StateError('العامل المنفّذ غير موجود');
     final system = await tx.rawQuery("SELECT value FROM settings WHERE key='system_type' LIMIT 1");
     if (system.isNotEmpty && '${system.first['value']}' == 'equivalent_hybrid') {
@@ -2505,16 +2539,25 @@ class AccountingService {
       final source = irrigation.isEmpty ? '' : '${irrigation.first['hybrid_source'] ?? ''}';
       if ((affiliation == 'solar' && source != 'solar') || (affiliation == 'diesel' && source != 'diesel')) return 0;
     }
-    final payType = '${w.first['pay_type']}';
+    var payType = '${w.first['pay_type']}';
+    var hourlyRate = (w.first['hourly_rate'] as num?)?.round() ?? 0;
+    var percentageRate = (w.first['percentage_rate'] as num?)?.toDouble() ?? 0;
+    if (system.isNotEmpty && '${system.first['value']}' == 'equivalent_hybrid') {
+      final sourceRows = await tx.query('irrigations', columns: ['hybrid_source'], where: 'id=?', whereArgs: [irrigationId], limit: 1);
+      final diesel = sourceRows.isNotEmpty && '${sourceRows.first['hybrid_source']}' == 'diesel';
+      payType = '${w.first[diesel ? 'diesel_pay_type' : 'solar_pay_type'] ?? payType}';
+      hourlyRate = (w.first[diesel ? 'diesel_hourly_rate' : 'solar_hourly_rate'] as num?)?.round() ?? hourlyRate;
+      percentageRate = (w.first[diesel ? 'diesel_percentage_rate' : 'solar_percentage_rate'] as num?)?.toDouble() ?? percentageRate;
+      if (payType == 'fixed') payType = 'hybrid_fixed';
+    }
     final entitlement = AccountingCalculations.workerIrrigationEntitlement(payType: payType,
-      irrigationAmount: amount, hours: hours, hourlyRate: (w.first['hourly_rate'] as num?)?.round() ?? 0,
-      percentageRate: (w.first['percentage_rate'] as num?)?.toDouble() ?? 0);
+      irrigationAmount: amount, hours: hours, hourlyRate: hourlyRate, percentageRate: percentageRate);
     // لا يجوز أن يتجاوز أجر العامل قيمة السقاية أو يجعل حصة الشركاء سالبة.
     final payableEntitlement = entitlement.clamp(0, amount).toInt();
     if (payableEntitlement <= 0) return 0;
     final id = await tx.insert('worker_transactions', {'worker_id': workerId, 'date': date.toIso8601String(),
-      'type': 'irrigation', 'hours': hours, 'rate_snapshot': w.first['hourly_rate'],
-      'percentage_snapshot': w.first['percentage_rate'], 'amount': payableEntitlement, 'reference_type': 'irrigation',
+      'type': 'irrigation', 'hours': hours, 'rate_snapshot': hourlyRate,
+      'percentage_snapshot': percentageRate, 'amount': payableEntitlement, 'reference_type': 'irrigation',
       'reference_id': irrigationId, 'notes': payType == 'hourly' ? 'استحقاق بالساعة من السقاية' : 'استحقاق نسبة من السقاية', 'created_by': userId});
     final exp = await _accountIdTx(tx, await _workerExpenseCodeTx(tx, workerId)), payable = await _workerAccountIdTx(tx, workerId);
     await _entry(tx, description: 'أجر العامل عن السقاية $irrigationId', referenceType: 'worker', referenceId: id,
@@ -2579,7 +2622,7 @@ class AccountingService {
       var count = 0;
       final workers = await tx.query(
         'workers',
-        where: "station_id=? AND active=1 AND pay_type='fixed' AND fixed_salary>0",
+        where: "station_id=? AND active=1 AND ((pay_type='fixed' AND fixed_salary>0) OR (solar_pay_type LIKE '%fixed%' AND solar_fixed_salary>0) OR (diesel_pay_type LIKE '%fixed%' AND diesel_fixed_salary>0))",
         whereArgs: [stationId],
       );
       for (final w in workers) {
@@ -2626,7 +2669,21 @@ class AccountingService {
         final exists = await tx.rawQuery("SELECT 1 FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE je.station_id=? AND je.reference_type='worker' AND je.description='راتب العامل الشهري' AND jl.worker_id=? AND je.date>=? AND je.date<? LIMIT 1", [stationId, wid, start.toIso8601String(), end.toIso8601String()]);
         if (exists.isNotEmpty) continue;
         // حفظ نسخة الراتب وقت الاستحقاق؛ تعديل راتب العامل لاحقًا لا يغيّر التاريخ.
-        final amount = (w['fixed_salary'] as num).round();
+        final systemRows = await tx.query('settings', columns:['value'], where:"key='system_type'", limit:1);
+        final hybrid = systemRows.isNotEmpty && '${systemRows.first['value']}' == 'equivalent_hybrid';
+        final amount = hybrid
+          ? switch ('${w['source_affiliation'] ?? 'shared'}') {
+              'solar' => '${w['solar_pay_type']}'.contains('fixed')
+                  ? (w['solar_fixed_salary'] as num? ?? 0).round() : 0,
+              'diesel' => '${w['diesel_pay_type']}'.contains('fixed')
+                  ? (w['diesel_fixed_salary'] as num? ?? 0).round() : 0,
+              _ => (('${w['solar_pay_type']}'.contains('fixed')
+                      ? (w['solar_fixed_salary'] as num? ?? 0).round() : 0) +
+                  ('${w['diesel_pay_type']}'.contains('fixed')
+                      ? (w['diesel_fixed_salary'] as num? ?? 0).round() : 0)),
+            }
+          : (w['fixed_salary'] as num).round();
+        if (amount <= 0) continue;
         final id = await tx.insert('worker_transactions', {
           'worker_id': wid,
           'date': accrualDate.toIso8601String(),
@@ -2650,6 +2707,91 @@ class AccountingService {
        captureSyncRecordIds: rootIds);
   }
 
+  /// Preview the exact partner eligibility segments used by the posting command.
+  /// This prevents the preview from allocating revenue dated before a partner's
+  /// registration audit event to that partner.
+  Future<Map<int, int>> previewPartnerProfitAllocations({
+    required DateTime from,
+    required DateTime to,
+  }) async {
+    final start = DateTime(from.year, from.month, from.day);
+    final endExclusive = DateTime(to.year, to.month, to.day + 1);
+    if (!endExclusive.isAfter(start)) {
+      throw ArgumentError('نهاية فترة التوزيع يجب أن تكون بعد بدايتها');
+    }
+    return database.transaction((tx) async {
+      final stationId = await _selectedStationIdTx(tx);
+      final partners = await tx.query(
+        'partners',
+        where: 'station_id=? AND active=1',
+        whereArgs: [stationId],
+      );
+      final creationRows = await tx.rawQuery(
+        """SELECT p.id,
+          COALESCE((SELECT MIN(al.created_at) FROM audit_logs al
+            WHERE al.table_name='partners' AND al.record_id=p.id
+              AND al.operation='create'),?) partner_created_at
+          FROM partners p WHERE p.station_id=?""",
+        [start.toIso8601String(), stationId],
+      );
+      final createdAt = <int, DateTime>{
+        for (final row in creationRows)
+          (row['id'] as num).toInt():
+              (DateTime.tryParse(row['partner_created_at']?.toString() ?? '') ?? start),
+      };
+      final boundaries = <DateTime>{start};
+      for (final date in createdAt.values) {
+        if (date.isAfter(start) && date.isBefore(endExclusive)) boundaries.add(date);
+      }
+      final sorted = boundaries.toList()..sort();
+      final result = <int, int>{};
+      Future<int> sum(String sql, List<Object?> args) async {
+        final rows = await tx.rawQuery(sql, args);
+        return (rows.first['n'] as num?)?.round() ?? 0;
+      }
+      for (var index = 0; index < sorted.length; index++) {
+        final segmentStart = sorted[index];
+        final segmentEnd = index + 1 < sorted.length ? sorted[index + 1] : endExclusive;
+        if (!segmentEnd.isAfter(segmentStart)) continue;
+        final args = [stationId, segmentStart.toIso8601String(), segmentEnd.toIso8601String()];
+        final revenue = await sum(
+          "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          args,
+        );
+        final expenses = await sum(
+          "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          args,
+        );
+        final wages = await sum(
+          "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          args,
+        );
+        final difference = await sum(
+          "SELECT COALESCE(SUM(work_difference_snapshot),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
+          args,
+        );
+        final distributable = AccountingCalculations.distributableProfit(
+          totalRevenue: revenue - difference,
+          generalExpenses: expenses,
+          workerEntitlements: wages,
+        );
+        if (distributable <= 0) continue;
+        final eligible = partners.where((partner) {
+          final id = (partner['id'] as num).toInt();
+          return !(createdAt[id] ?? start).isAfter(segmentStart);
+        }).toList();
+        final amounts = AccountingCalculations.partnerDistributionAmounts(
+          distributable: distributable,
+          partners: eligible,
+        );
+        for (final entry in amounts.entries) {
+          result[entry.key] = (result[entry.key] ?? 0) + entry.value;
+        }
+      }
+      return result;
+    }, captureSync: false);
+  }
+
   Future<int> distributePartnerProfits({required DateTime from, required DateTime to, int? userId}) async {
     final start = DateTime(from.year, from.month, from.day);
     final endExclusive = DateTime(to.year, to.month, to.day + 1);
@@ -2659,36 +2801,110 @@ class AccountingService {
       final stationId = await _selectedStationIdTx(tx);
       await _assertPeriodRangeOpen(tx, start, endExclusive, stationId: stationId);
       final args = [stationId, start.toIso8601String(), endExclusive.toIso8601String()];
-      final rev = await tx.rawQuery(
+      // Calculate each time segment against partners registered by that
+      // segment. The immutable create audit event provides the registration
+      // timestamp; legacy partners without one remain eligible from period start.
+      final ps = await tx.query(
+        'partners', where: 'station_id=? AND active=1', whereArgs: [stationId],
+      );
+      final partnerCreationRows = await tx.rawQuery(
+        """SELECT p.id,
+          COALESCE((SELECT MIN(al.created_at) FROM audit_logs al
+            WHERE al.table_name='partners' AND al.record_id=p.id
+              AND al.operation='create'),?) partner_created_at
+          FROM partners p WHERE p.station_id=?""",
+        [start.toIso8601String(), stationId],
+      );
+      final createdAtByPartner = <int, DateTime>{
+        for (final row in partnerCreationRows)
+          (row['id'] as num).toInt():
+            (DateTime.tryParse(row['partner_created_at']?.toString() ?? '') ?? start),
+      };
+      final boundaries = <DateTime>{start};
+      for (final created in createdAtByPartner.values) {
+        if (created.isAfter(start) && created.isBefore(endExclusive)) {
+          boundaries.add(created);
+        }
+      }
+      final orderedBoundaries = boundaries.toList()..sort();
+      var profit = 0;
+      final segmentAllocations = <int, int>{};
+      Future<int> totalFor(String sql, List<Object?> args) async {
+        final result = await tx.rawQuery(sql, args);
+        return (result.first['n'] as num?)?.round() ?? 0;
+      }
+      for (var index = 0; index < orderedBoundaries.length; index++) {
+        final segmentStart = orderedBoundaries[index];
+        final segmentEnd = index + 1 < orderedBoundaries.length
+            ? orderedBoundaries[index + 1] : endExclusive;
+        if (!segmentEnd.isAfter(segmentStart)) continue;
+        final segmentArgs = [
+          stationId, segmentStart.toIso8601String(),
+          segmentEnd.toIso8601String(),
+        ];
+        final revenue = await totalFor(
+          "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          segmentArgs,
+        );
+        final expenses = await totalFor(
+          "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          segmentArgs,
+        );
+        final wages = await totalFor(
+          "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
+          segmentArgs,
+        );
+        final workDifference = await totalFor(
+          "SELECT COALESCE(SUM(work_difference_snapshot),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
+          segmentArgs,
+        );
+        final segmentProfit = AccountingCalculations.distributableProfit(
+          totalRevenue: revenue - workDifference,
+          generalExpenses: expenses,
+          workerEntitlements: wages,
+        );
+        profit += segmentProfit;
+        if (segmentProfit <= 0) continue;
+        final eligible = ps.where((partner) {
+          final id = (partner['id'] as num).toInt();
+          final registered = createdAtByPartner[id] ?? start;
+          return !registered.isAfter(segmentStart);
+        }).toList();
+        final segmentShares = AccountingCalculations.partnerDistributionAmounts(
+          distributable: segmentProfit,
+          partners: eligible,
+        );
+        for (final entry in segmentShares.entries) {
+          segmentAllocations[entry.key] =
+              (segmentAllocations[entry.key] ?? 0) + entry.value;
+        }
+      }
+      // Use the same whole-period profit basis as the financial summary for
+      // the final cap. Segment allocations still preserve partner registration
+      // dates, but they must never make the distributable total differ from
+      // the authoritative period summary (notably work-price differences).
+      final periodRevenue = await totalFor(
         "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
         args,
       );
-      final general = await tx.rawQuery(
+      final periodExpenses = await totalFor(
         "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
         args,
       );
-      final worker = await tx.rawQuery(
+      final periodWages = await totalFor(
         "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
         args,
       );
-      // The work-price surplus is real beneficiary income but NOT part of
-      // the general-hourly basis that partners are entitled to distribute.
-      // Only active irrigation snapshots in this period are excluded, so
-      // reversed/cancelled historical invoices never create another deduction.
-      final differenceRows = await tx.rawQuery(
-        "SELECT COALESCE(SUM(work_difference_snapshot),0) n "
-        "FROM irrigations WHERE station_id=? AND status!='cancelled' "
-        "AND start_datetime>=? AND start_datetime<?",
+      final periodWorkDifference = await totalFor(
+        "SELECT COALESCE(SUM(work_difference_snapshot),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
         args,
       );
-      final operatingDifference = (differenceRows.first['n'] as num).round();
-      final hourlyBaseRevenue =
-          (rev.first['n'] as num).round() - operatingDifference;
-      final profit = AccountingCalculations.distributableProfit(
-        totalRevenue: hourlyBaseRevenue,
-        generalExpenses: (general.first['n'] as num).round(),
-        workerEntitlements: (worker.first['n'] as num).round(),
+      profit = AccountingCalculations.distributableProfit(
+        totalRevenue: periodRevenue - periodWorkDifference,
+        generalExpenses: periodExpenses,
+        workerEntitlements: periodWages,
       );
+
       final distributionRef = start.millisecondsSinceEpoch;
       final already = await tx.rawQuery(
         "SELECT pt.id FROM partner_transactions pt JOIN partners p ON p.id=pt.partner_id WHERE p.station_id=? AND pt.reference_type='profit_distribution' AND pt.reference_id=? LIMIT 1",
@@ -2709,15 +2925,25 @@ class AccountingService {
         directTotal += (original - adjusted).clamp(0, original).toInt();
       }
       if (directTotal > profit) {
-        var excess = directTotal - profit;
+        final excess = directTotal - profit;
         final equity = await _accountIdTx(tx, '3200');
+        final reductionAmounts = AccountingCalculations.proportionalReductions(
+          target: excess,
+          rows: [
+            for (final row in directRows)
+              {
+                'id': (row['id'] as num).toInt(),
+                'amount': ((row['amount'] as num).round() -
+                    (row['adjusted'] as num).round()).clamp(0, (row['amount'] as num).round()),
+              },
+          ],
+        );
         for (final row in directRows) {
-          if (excess <= 0) break;
           final original = (row['amount'] as num).round();
           final adjusted = (row['adjusted'] as num).round();
           final available = (original - adjusted).clamp(0, original).toInt();
-          if (available <= 0) continue;
-          final correction = available < excess ? available : excess;
+          final correction = reductionAmounts[(row['id'] as num).toInt()] ?? 0;
+          if (correction <= 0 || available <= 0) continue;
           final partnerId = (row['partner_id'] as num).toInt();
           final adjustmentId = await tx.insert('partner_transactions', {
             'partner_id': partnerId,
@@ -2746,16 +2972,27 @@ class AccountingService {
               {'account_id': equity, 'partner_id': partnerId, 'debit': 0, 'credit': correction},
             ],
           );
-          excess -= correction;
         }
         directTotal = profit;
       }
-      final remainingProfit = (profit - directTotal).clamp(0, profit).toInt();
-      final ps = await tx.query('partners', where: 'station_id=? AND active=1', whereArgs: [stationId]);
-      final allocations = AccountingCalculations.partnerDistributionAmounts(
-        distributable: remainingProfit,
-        partners: ps,
+      // Remove direct irrigation entitlements from segmented allocations while
+      // preserving each partner's post-registration eligibility window.
+      final allocationTotal = segmentAllocations.values.fold<int>(0, (sum, value) => sum + value);
+      final remainingProfitForAllocations = (profit - directTotal).clamp(0, profit).toInt();
+      final reductionTarget = (allocationTotal - remainingProfitForAllocations)
+          .clamp(0, allocationTotal).toInt();
+      final allocationReductions = AccountingCalculations.proportionalReductions(
+        target: reductionTarget,
+        rows: [
+          for (final entry in segmentAllocations.entries)
+            {'id': entry.key, 'amount': entry.value},
+        ],
       );
+      final allocations = <int, int>{
+        for (final entry in segmentAllocations.entries)
+          entry.key: (entry.value - (allocationReductions[entry.key] ?? 0))
+              .clamp(0, entry.value).toInt(),
+      };
       final distributionDate = endExclusive.subtract(const Duration(microseconds: 1));
       var count = 0;
       for (final p in ps) {
@@ -2838,7 +3075,7 @@ class AccountingService {
       await _assertPeriodOpen(tx, accrualDate, stationId: stationId);
       final workerRows = await tx.query(
         'workers',
-        where: "station_id=? AND active=1 AND pay_type='fixed'",
+        where: "station_id=? AND active=1 AND (pay_type='fixed' OR solar_pay_type LIKE '%fixed%' OR diesel_pay_type LIKE '%fixed%')",
         whereArgs: [stationId],
       );
       final workersById = <int, Map<String, Object?>>{
@@ -2991,6 +3228,8 @@ class AccountingService {
     required int amount,
     required DateTime date,
     double? percentage,
+    double? ownershipSnapshot,
+    String? notes,
     int? userId,
   }) async => database.transaction((tx) async {
     if (amount <= 0) {
@@ -3016,7 +3255,8 @@ class AccountingService {
       'type': 'share_accrual',
       'reference_type': 'standalone_share',
       'amount': amount,
-      'ownership_snapshot': percentage,
+      'ownership_snapshot': ownershipSnapshot ?? percentage,
+      'notes': notes?.trim().isEmpty == true ? null : notes?.trim(),
       'created_by': userId,
     });
     // حصة الشريك من الأرباح توزيع على الملكية (حقوق ملكية 3200) وليست مصروف عمال 5000.
@@ -3266,16 +3506,26 @@ class AccountingService {
       } on StateError {
         throw StateError('لا يمكن تعديل السقاية داخل فترة محاسبية مقفلة. أعد فتح الفترة من شاشة الإقفال مع تسجيل السبب، ثم أعد التعديل؛ لم تُغيّر أي بيانات.');
       }
-      final overlap = await tx.rawQuery(
-        "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND start_datetime<? AND end_datetime>? LIMIT 1",
-        [id, old['pump_id'], end.toIso8601String(), start.toIso8601String()],
-      );
-      if (overlap.isNotEmpty) {
-        final conflict = overlap.first;
-        throw StateError('يتعارض الوقت المحدد مع السقاية رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}. اختر وقتًا لا يتداخل معها.');
-      }
       final cfgRows = await tx.query('settings', columns: ['key','value']);
       final cfg = {for (final row in cfgRows) row['key'] as String: row['value'] as String};
+      final crossSourceOverlapEnabled = type == 'equivalent_hybrid' &&
+          cfg['third_type_cross_source_overlap_enabled'] == 'true';
+      final hybridSource = '${old['hybrid_source'] ?? ''}';
+      final overlap = crossSourceOverlapEnabled
+          ? await tx.rawQuery(
+              "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND system_type='equivalent_hybrid' AND (hybrid_source=? OR hybrid_source IS NULL) AND start_datetime<? AND end_datetime>? LIMIT 1",
+              [id, old['pump_id'], hybridSource, end.toIso8601String(), start.toIso8601String()],
+            )
+          : await tx.rawQuery(
+              "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND start_datetime<? AND end_datetime>? LIMIT 1",
+              [id, old['pump_id'], end.toIso8601String(), start.toIso8601String()],
+            );
+      if (overlap.isNotEmpty) {
+        final conflict = overlap.first;
+        throw StateError(crossSourceOverlapEnabled
+            ? 'يتعارض الوقت المحدد مع سقاية من المصدر نفسه رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}.'
+            : 'يتعارض الوقت المحدد مع السقاية رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}. اختر وقتًا لا يتداخل معها.');
+      }
       final rounding = cfg['rounding'] ?? 'nearest';
       final partialHour = cfg['partial_hour'] != 'false';
       final oldCloudPeriods = await tx.query('cloud_periods',
@@ -3317,7 +3567,6 @@ class AccountingService {
         cloud = cloudMinutesOverride;
       }
       // Cloud stoppage affects standalone solar and hybrid irrigations selected as solar.
-      final hybridSource = '${old['hybrid_source'] ?? ''}';
       final hybridSolar = type == 'equivalent_hybrid' && hybridSource == 'solar';
       final hybridDiesel = type == 'equivalent_hybrid' && hybridSource == 'diesel';
       final effectiveCloud = type == 'solar' || hybridSolar ? cloud : 0;

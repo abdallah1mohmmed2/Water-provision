@@ -6,12 +6,14 @@ import '../core/party_diesel_rate.dart';
 import 'party_diesel_rate_field.dart';
 import '../services/diesel_report_columns.dart';
 import 'party_diesel_balance.dart';
+import 'party_list_summary_card.dart';
 import '../core/diesel_quantity.dart';
 import 'beneficiary_irrigation_menu.dart';
 import '../domain/accounting/beneficiary_irrigation_actions.dart';
 import 'diesel_delivery_page.dart';
 import 'diesel_oil_page.dart';
 import '../domain/maintenance/diesel_oil_service.dart';
+import '../domain/maintenance/diesel_delivery_service.dart';
 import 'beneficiary_statement_card.dart';
 import '../services/party_statement_balance_display.dart';
 import '../domain/accounting/beneficiary_statement_totals.dart';
@@ -21,6 +23,9 @@ import 'dart:async';
 import 'auth/firebase_access_gate.dart';
 import '../core/app_clock.dart';
 import '../core/app_prefs.dart';
+import '../services/audio_feedback_service.dart';
+import '../services/erp_alert_audio_service.dart';
+import '../services/irrigation_time_voice_service.dart';
 import '../core/period_ranges.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
@@ -37,7 +42,10 @@ import '../services/admin_service.dart';
 import '../services/local_security_service.dart';
 import '../services/backup_service.dart';
 import '../services/report_service.dart';
+import '../services/partner_statement_pdf_rows.dart';
+import 'global_financial_report.dart';
 import '../services/automatic_irrigation_period.dart';
+import '../services/solar_operating_hours.dart';
 import '../services/report_file_name_service.dart';
 import '../services/report_pdf_preview_service.dart';
 import '../services/official_report_template.dart';
@@ -91,10 +99,17 @@ String _messageBalanceLabel(
 Future<String> _renderSavedMessageTemplate(
   StationRepository repository,
   String key,
-  Map<String, Object?> values,
-) async {
+  Map<String, Object?> values, {
+  bool? dieselSourceSelected,
+}) async {
   final savedSettings = await repository.settings();
-  return MessageTemplateService.render(savedSettings[key], key, values, systemType: savedSettings['system_type']);
+  return MessageTemplateService.render(
+    savedSettings[key],
+    key,
+    values,
+    systemType: savedSettings['system_type'],
+    dieselSourceSelected: dieselSourceSelected,
+  );
 }
 
 String friendlyError(Object e) {
@@ -120,8 +135,16 @@ Future<bool> runGuarded(
 ) async {
   try {
     await action();
+    await AudioFeedbackService.play(
+      AudioFeedbackEvent.success,
+      enabled: AppPrefs.current.sound,
+    );
     return true;
   } catch (e) {
+    await AudioFeedbackService.play(
+      AudioFeedbackEvent.error,
+      enabled: AppPrefs.current.sound,
+    );
     if (context.mounted) {
       ScaffoldMessenger.of(
         context,
@@ -400,18 +423,67 @@ class SaqiaApp extends StatefulWidget {
   State<SaqiaApp> createState() => _SaqiaAppState();
 }
 
-class _SaqiaAppState extends State<SaqiaApp> {
+class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
+  Timer? _oilReminderTimer;
+  bool _oilReminderCheckInProgress = false;
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadPrefs();
   }
 
-  /// يقرأ الإعدادات المؤثرة على الواجهة (اسم التطبيق، تقليل الحركة، التنبيهات، مصدر الوقت).
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _oilReminderTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound && AppPrefs.current.welcomeVoice));
+      unawaited(_checkOilReminder());
+    }
+  }
+
+  /// يقرأ الإعدادات ثم يشغل الإعلان الترويجي مرة واحدة على الجهاز،
+  /// ويتحقق من تنبيه الزيت أثناء وجود التطبيق نشطاً.
   Future<void> _loadPrefs() async {
     try {
       await AppPrefs.apply(await StationRepository().settings());
     } catch (_) {}
+    if (!mounted) return;
+    unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound && AppPrefs.current.welcomeVoice));
+    unawaited(_checkOilReminder());
+    _oilReminderTimer ??= Timer.periodic(
+      const Duration(minutes: 15),
+      (_) => unawaited(_checkOilReminder()),
+    );
+  }
+
+  Future<void> _checkOilReminder() async {
+    if (!AppPrefs.current.sound || !AppPrefs.current.oilChangeVoice || _oilReminderCheckInProgress) return;
+    _oilReminderCheckInProgress = true;
+    try {
+      final repository = StationRepository();
+      final settings = await repository.settings();
+      final systemType = settings['system_type'] ?? 'diesel';
+      if (systemType != 'diesel' && systemType != 'equivalent_hybrid') return;
+      final stationId = await repository.accounting.currentStationId();
+      final oil = await DieselOilService(repository.db).load(stationId);
+      if (oil.state != 'warning' && oil.state != 'due') return;
+      if (!await ErpAlertAudioService.oilReminderDue(stationId: stationId)) return;
+      if (await ErpAlertAudioService.oilChangeAlert(enabled: AppPrefs.current.sound && AppPrefs.current.oilChangeVoice)) {
+        await ErpAlertAudioService.markOilReminder(stationId: stationId);
+      }
+    } catch (_) {
+      // Oil reminder remains optional; never block app startup or business screens.
+    } finally {
+      _oilReminderCheckInProgress = false;
+    }
   }
 
   @override
@@ -2275,7 +2347,6 @@ class _DashboardState extends State<DashboardPage> {
       ('تقرير الشركاء العام', 'partner_profit_distribution', Icons.groups_rounded),
       ('تقرير العمال', 'worker_transactions', Icons.engineering_rounded),
       ('تقرير الفواتير', 'invoices', Icons.receipt_long_rounded),
-      ('تقرير المستفيدين', 'beneficiary_statement', Icons.people_alt_rounded),
       ('تقرير المديونيات', 'debts', Icons.account_balance_wallet_rounded),
     ];
     final scheme = Theme.of(context).colorScheme;
@@ -2305,7 +2376,7 @@ class _DashboardState extends State<DashboardPage> {
                 style: TextStyle(color: scheme.onSurface, fontSize: 17, fontWeight: FontWeight.w900),
               ),
             ),
-            Text('6 تقارير', style: TextStyle(color: cyan.withValues(alpha: .8), fontSize: 10)),
+            Text('5 تقارير', style: TextStyle(color: cyan.withValues(alpha: .8), fontSize: 10)),
           ]),
           const SizedBox(height: 8),
           Text(
@@ -2669,7 +2740,6 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
   bool _irrigationActionBusy = false;
   String? loadError;
   DateTime? filterFrom, filterTo;
-  bool _detailPeriodEdited = false;
   String paymentMovementFilter = 'all';
   DateTime? paymentFrom, paymentTo;
   List<Map<String, Object?>> paymentReceipts = [], paymentDisbursements = [];
@@ -2678,29 +2748,9 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
   @override
   void initState() {
     super.initState();
-    if (const ['beneficiary', 'worker', 'partner'].contains(widget.kind)) {
-      _initializeIrrigationDetailPeriod();
-    } else {
-      load();
-    }
-  }
-
-  Future<void> _initializeIrrigationDetailPeriod() async {
-    try {
-      final period = await AutomaticIrrigationPeriod.forRepository(
-        widget.r,
-        beneficiaryId: widget.kind == 'beneficiary' ? widget.id : null,
-        workerId: widget.kind == 'worker' ? widget.id : null,
-        partnerId: widget.kind == 'partner' ? widget.id : null,
-      );
-      if (!mounted) return;
-      if (!_detailPeriodEdited) {
-        setState(() { filterFrom = period.from; filterTo = period.to; });
-      }
-    } catch (_) {
-      // Keep the preexisting unfiltered view if the default probe fails.
-    }
-    if (mounted) await load();
+    // Start with the complete history. Date filters are optional refinements,
+    // not an automatically selected recent irrigation period.
+    load();
   }
 
   @override
@@ -3029,6 +3079,24 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
             'partner',
             widget.id,
           );
+          // Partner detail must show the same net share as the existing
+          // distributable-profit report, not the gross personal accrual ledger.
+          // That report already deducts station expenses and worker costs
+          // (including fixed-salary accruals) before allocating partner shares.
+          final profitPeriodFrom = filterFrom ?? DateTime(2020, 1, 1);
+          final profitPeriodTo = filterTo ?? AppClock.now();
+          final partnerProfitRows = await widget.r.report(
+            'partner_profit_distribution',
+            from: profitPeriodFrom,
+            to: profitPeriodTo,
+          );
+          final partnerProfitRow = partnerProfitRows
+              .where((row) => (row['id'] as num?)?.toInt() == widget.id)
+              .firstOrNull;
+          financial = {
+            ...financial,
+            'earnings': (partnerProfitRow?['net_amount'] as num?)?.round() ?? 0,
+          };
           irrigations = await widget.r.partyIrrigations('partner', widget.id);
           break;
         case 'cashbox':
@@ -3658,7 +3726,6 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
     );
     if (!mounted || picked == null) return;
     setState(() {
-      _detailPeriodEdited = true;
       if (fromDate) {
         filterFrom = picked;
       } else {
@@ -3685,7 +3752,9 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
     return true;
   }).toList();
 
-  Future<void> printPersonReport() async {
+  Future<void> printPersonReport({DateTime? from, DateTime? to}) async {
+    final selectedFrom = from;
+    final selectedTo = to;
     final key = widget.kind == 'worker'
         ? 'worker_transactions'
         : widget.kind == 'partner'
@@ -3700,13 +3769,13 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                 return true;
               }
               final rawDate = DateTime.tryParse('${row['date'] ?? ''}');
-              if (rawDate == null) return filterFrom == null && filterTo == null;
-              if (filterFrom != null &&
-                  rawDate.isBefore(DateTime(filterFrom!.year, filterFrom!.month, filterFrom!.day))) {
+              if (rawDate == null) return selectedFrom == null && selectedTo == null;
+              if (selectedFrom != null &&
+                  rawDate.isBefore(DateTime(selectedFrom.year, selectedFrom.month, selectedFrom.day))) {
                 return false;
               }
-              if (filterTo != null &&
-                  rawDate.isAfter(DateTime(filterTo!.year, filterTo!.month, filterTo!.day, 23, 59, 59))) {
+              if (selectedTo != null &&
+                  rawDate.isAfter(DateTime(selectedTo.year, selectedTo.month, selectedTo.day, 23, 59, 59))) {
                 return false;
               }
               return true;
@@ -3714,8 +3783,8 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
           : null;
       await ReportService(widget.r).printPdf(
         key,
-        from: filterFrom,
-        to: filterTo,
+        from: selectedFrom,
+        to: selectedTo,
         beneficiaryId: widget.kind == 'beneficiary' ? widget.id : null,
         workerId: widget.kind == 'worker' ? widget.id : null,
         partnerId: widget.kind == 'partner' ? widget.id : null,
@@ -3908,7 +3977,6 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
               if (filterFrom != null || filterTo != null)
                 TextButton(
                   onPressed: () => setState(() {
-                    _detailPeriodEdited = true;
                     filterFrom = null;
                     filterTo = null;
                   }),
@@ -3953,7 +4021,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                         DataCell(Text('${x['date'] ?? '-'}'.split('T').first)),
                         DataCell(
                           Text(
-                            '${systemName('${x['system_type']}')} • ${x['notes'] ?? 'جلسة سقي'}',
+                            '${x['system_type'] == 'equivalent_hybrid' ? (x['hybrid_source'] == 'diesel' ? 'ديزل' : x['hybrid_source'] == 'solar' ? 'شمسي' : 'النوع الثالث') : systemName('${x['system_type']}')} • ${x['notes'] ?? 'جلسة سقي'}',
                             key: ValueKey('beneficiary-irrigation-table-${x['id']}'),
                           ),
                         ),
@@ -4126,26 +4194,26 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                     dieselEnabled: const {'diesel', 'equivalent_hybrid'}
                         .contains(currentSettings['system_type'] ?? 'diesel'),
                     hybridSystem: currentSettings['system_type'] == 'equivalent_hybrid',
-                    generate: (report) => report == 'cash_movements'
+                    generate: (report, from, to) => report == 'cash_movements'
                       ? ReportService(widget.r).printPartyCashMovementsPdf(
                           partyType: widget.kind, partyId: widget.id,
-                          from: filterFrom, to: filterTo)
+                          from: from, to: to)
                       : report == 'diesel'
                       ? ReportService(widget.r).printPartyDieselPdf(
                           partyType: widget.kind, partyId: widget.id,
-                          from: filterFrom, to: filterTo)
+                          from: from, to: to)
                       : report == 'solar_irrigations' || report == 'diesel_irrigations'
                         ? ReportService(widget.r).printHybridPartyIrrigationsPdf(
                             partyType: widget.kind, partyId: widget.id,
                             source: report == 'solar_irrigations' ? 'solar' : 'diesel',
-                            from: filterFrom, to: filterTo)
+                            from: from, to: to)
                       : report == 'irrigations'
                         ? ReportService(widget.r).printPdf('irrigations',
                             beneficiaryId: widget.kind == 'beneficiary' ? widget.id : null,
                             workerId: widget.kind == 'worker' ? widget.id : null,
                             partnerId: widget.kind == 'partner' ? widget.id : null,
-                            from: filterFrom, to: filterTo, systemType: 'all')
-                        : printPersonReport(),
+                            from: from, to: to, systemType: 'all')
+                        : printPersonReport(from: from, to: to),
                   );
                 },
                 icon: const Icon(Icons.picture_as_pdf_rounded),
@@ -4942,6 +5010,12 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
                                         name: '${x['name']}',
                                         dieselEnabled: dieselDeliveryEnabled,
                                         hybridSystem: hybridSystem,
+                                        onPayments: () async {
+                                          await Navigator.of(context).push(MaterialPageRoute<void>(
+                                            builder: (_) => PaymentsPage(widget.r, userId: widget.userId, initialTarget: 'beneficiary', initialPartyId: x['id'] as int, partyOnly: true),
+                                          ));
+                                          if (mounted) await load();
+                                        },
                                         onDieselDelivery: () async {
                                           await Navigator.of(context).push(
                                             MaterialPageRoute<void>(
@@ -5040,6 +5114,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
                   },
                 ),
         ),
+        PartyListSummaryCard(rows: rows, partyType: 'beneficiary', title: 'ملخص المستفيدين', showDiesel: dieselDeliveryEnabled),
       ],
     ),
   );
@@ -5065,6 +5140,9 @@ class NewIrrigationPage extends StatefulWidget {
 }
 
 class _NewIrrigationState extends State<NewIrrigationPage> {
+  // فتح النموذج من بطاقة شخص يعني تثبيت الطرف وإخفاء أدوات البحث فقط.
+  bool get _hasLockedPartySelection =>
+      widget.initialPartyType != null && widget.initialPartyId != null;
   List<Map<String, Object?>> beneficiaries = [],
       workers = [],
       partners = [],
@@ -5105,7 +5183,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
       loading = true,
       saved = false,
       useSession = false;
-  double beneficiaryDiesel = 0;
+  double partyDieselBalance = 0;
   // رصيد صاحب الحساب الحالي (مستفيد: الموجب عليه، عامل/شريك: الموجب له).
   int partyBalance = 0;
   Map<String, String> settings = {};
@@ -5258,11 +5336,36 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     if (mounted) setState(() => partyBalance = v);
   }
 
+  Future<void> _announceSelectedPartyDieselIfNeeded() async {
+    final dieselSelected = type == 'diesel' ||
+        (type == 'equivalent_hybrid' && hybridSource == 'diesel');
+    if (!dieselSelected || !AppPrefs.current.sound) return;
+    final selectedId = partyType == 'beneficiary'
+        ? bid
+        : partyType == 'worker'
+            ? workerId
+            : partyType == 'partner'
+                ? partnerId
+                : null;
+    if (selectedId == null) return;
+    final station = await widget.r.accounting.currentStationId();
+    final balance = await DieselDeliveryService(widget.r.db).balance(
+      station, partyType, selectedId,
+    );
+    if (!mounted) return;
+    setState(() => partyDieselBalance = balance);
+    if (balance > 0) {
+      unawaited(ErpAlertAudioService.announceDieselRemaining(
+        balance, enabled: AppPrefs.current.sound && AppPrefs.current.dieselAlertVoice,
+      ));
+    }
+  }
+
   Future<void> selectBeneficiary(int id) async {
     final h = await widget.r.irrigations(beneficiaryId: id);
-    final d = await widget.r.db.query(
-      "SELECT COALESCE(b.opening_diesel_liters, 0)+COALESCE(b.carried_diesel_liters,0)+COALESCE((SELECT SUM(liters) FROM diesel_movements WHERE beneficiary_id=? AND ((kind='delivery' OR (kind='receipt' AND party_receipt=1)) OR (kind='advance' AND irrigation_id IS NULL))),0)-COALESCE((SELECT SUM(liters) FROM diesel_movements WHERE beneficiary_id=? AND kind='consumption'),0) stock FROM beneficiaries b WHERE b.id=?",
-      args: [id, id, id],
+    final station = await widget.r.accounting.currentStationId();
+    final dieselBalance = await DieselDeliveryService(widget.r.db).balance(
+      station, 'beneficiary', id,
     );
     final bal = await widget.r.accounting.beneficiaryBalance(id);
     if (!mounted) return;
@@ -5273,11 +5376,12 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
       partnerId = null;
       partyBalance = bal['balance'] ?? 0;
       history = h;
-      beneficiaryDiesel = d.isEmpty
-          ? 0
-          : (d.first['stock'] as num?)?.toDouble() ?? 0;
+      partyDieselBalance = dieselBalance;
       _dropStaleLinks();
     });
+    // توحيد مسار تنبيه الديزل؛ يتحقق من النوع/المصدر الحالي ويحدّث الرصيد
+    // ثم يشغّل الصوت عند وجود رصيد، بدلاً من الاعتماد على قيمة قديمة.
+    unawaited(_announceSelectedPartyDieselIfNeeded());
   }
 
   /// اختيار صاحب الحساب من نتائج البحث الموحد دون مطالبة المستخدم بتحديد الفئة.
@@ -5293,7 +5397,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         workerId = id;
         partnerId = null;
         history = [];
-        beneficiaryDiesel = 0;
+        partyDieselBalance = 0;
         _dropStaleLinks();
       });
     } else if (selectedType == 'partner') {
@@ -5303,13 +5407,22 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         workerId = null;
         partnerId = id;
         history = [];
-        beneficiaryDiesel = 0;
+        partyDieselBalance = 0;
         _dropStaleLinks();
       });
     } else {
       return;
     }
     await _loadPartyBalance();
+    final station = await widget.r.accounting.currentStationId();
+    final dieselBalance = await DieselDeliveryService(widget.r.db).balance(
+      station, selectedType, id,
+    );
+    if (!mounted) return;
+    setState(() => partyDieselBalance = dieselBalance);
+    // بعد اختيار عامل/شريك نستخدم المسار الموحد حتى لا يفوت التنبيه
+    // عند اختلاف ترتيب اختيار الشخص ومصدر التشغيل.
+    unawaited(_announceSelectedPartyDieselIfNeeded());
   }
 
   // ---- الدور/الحجز/الجلسة: تخص المستفيد المختار فقط ----
@@ -5454,7 +5567,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     final isBeneficiary = partyType == 'beneficiary';
     final usedFuel = (type == 'diesel' || (type == 'equivalent_hybrid' && hybridSource == 'diesel')) ? c.dieselLiters : 0.0;
     final coveredFuel = isBeneficiary && (type == 'diesel' || (type == 'equivalent_hybrid' && hybridSource == 'diesel'))
-        ? beneficiaryDiesel.clamp(0.0, usedFuel).toDouble()
+        ? partyDieselBalance.clamp(0.0, usedFuel).toDouble()
         : 0.0;
     final borrowedFuel = isBeneficiary && (type == 'diesel' || (type == 'equivalent_hybrid' && hybridSource == 'diesel'))
         ? usedFuel - coveredFuel : 0.0;
@@ -6064,7 +6177,10 @@ int? parseClock(String raw) {
         minuteDiscount = 0;
         if (minutes > 0) timeStep = 2;
       });
-      if (minutes <= 0) msg('وقت النهاية يجب أن يكون بعد وقت البداية');
+      if (minutes <= 0) {
+        msg('وقت النهاية يجب أن يكون بعد وقت البداية');
+        unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
+      }
     } else {
       setState(() => timeStep = 0);
     }
@@ -6118,8 +6234,23 @@ int? parseClock(String raw) {
     if (type == 'equivalent_hybrid') {
       hybridSource = await _requireHybridSource();
       if (!mounted || hybridSource == null) return;
+      await _announceSelectedPartyDieselIfNeeded();
     }
 
+    var quickMode = 'irrigation';
+    var downtimeStart = start;
+    var downtimeEnd = end;
+    final downtimeNotesController = TextEditingController();
+    Future<DateTime?> pickDowntimeDateTime(DateTime current, String label) async {
+      final date = await showDatePicker(context: context, firstDate: DateTime(2020),
+        lastDate: DateTime(2100), initialDate: current, locale: const Locale('ar'),
+        helpText: 'تاريخ $label');
+      if (date == null || !mounted) return null;
+      final time = await showTimePicker(context: context, initialTime: TimeOfDay.fromDateTime(current),
+        helpText: 'وقت $label');
+      if (time == null || !mounted) return null;
+      return DateTime(date.year,date.month,date.day,time.hour,time.minute);
+    }
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
@@ -6163,7 +6294,14 @@ int? parseClock(String raw) {
               minuteDiscount = 0; // تغيير أوقات التشغيل يلغي خصم الدقائق السابق.
               cloudPeriods.removeWhere((p) => p['start']!.isBefore(start) || p['end']!.isAfter(end));
             });
-            dialogSetState(() {});
+                        dialogSetState(() {});
+            // Voice confirmation is queued in the background so it never delays
+            // the transition from the start picker to the end picker.
+            IrrigationTimeVoiceService.announce(
+              isStart ? start : end,
+              isStart: isStart,
+              enabled: AppPrefs.current.sound && AppPrefs.current.irrigationTimeVoice,
+            );
             if (isStart) {
               // Keep the quick form open and continue immediately to its existing end picker.
               await chooseTime(false);
@@ -6174,7 +6312,7 @@ int? parseClock(String raw) {
             }
           }
           return AlertDialog(
-            title: const Text('سقاية جديدة'),
+            title: const Text('إضافة سجل'),
             content: SizedBox(
               width: 420,
               child: SingleChildScrollView(
@@ -6182,6 +6320,31 @@ int? parseClock(String raw) {
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    Wrap(spacing: 8, children: [
+                      ChoiceChip(label: const Text('سقاية'), selected: quickMode == 'irrigation',
+                        onSelected: (_) { quickMode='irrigation'; dialogSetState(() {}); }),
+                      ChoiceChip(label: const Text('طفّي'), selected: quickMode == 'downtime',
+                        onSelected: (_) { quickMode='downtime'; dialogSetState(() {}); }),
+                    ]),
+                    const SizedBox(height: 10),
+                    if (quickMode == 'downtime') ...[
+                      const Text('تسجيل فترة طافية', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                      OutlinedButton.icon(onPressed: () async {
+                        final value=await pickDowntimeDateTime(downtimeStart,'بداية الطفّي');
+                        if(value==null||!dialogContext.mounted)return;
+                        downtimeStart=value;
+                        if(!downtimeEnd.isAfter(downtimeStart))downtimeEnd=downtimeStart.add(const Duration(hours:1));
+                        dialogSetState(() {});
+                      }, icon: const Icon(Icons.schedule), label: Text('من: ${DateFormat('yyyy/MM/dd').format(downtimeStart)} • ${_hm12Label(downtimeStart)}')),
+                      OutlinedButton.icon(onPressed: () async {
+                        final value=await pickDowntimeDateTime(downtimeEnd,'نهاية الطفّي');
+                        if(value==null||!dialogContext.mounted)return;
+                        downtimeEnd=value;
+                        dialogSetState(() {});
+                      }, icon: const Icon(Icons.av_timer), label: Text('إلى: ${DateFormat('yyyy/MM/dd').format(downtimeEnd)} • ${_hm12Label(downtimeEnd)}')),
+                      TextField(controller: downtimeNotesController, maxLines: 2,
+                        decoration: const InputDecoration(labelText: 'ملاحظات (اختياري)', border: OutlineInputBorder())),
+                    ] else ...[
                     const Text('بطاقة وقت التشغيل', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
                     if (type == 'equivalent_hybrid') ...[
                       const SizedBox(height: 10),
@@ -6220,6 +6383,7 @@ int? parseClock(String raw) {
                       label: Text('تاريخ السقاية: ${DateFormat('yyyy/MM/dd', 'ar').format(selectedDate)}'),
                     ),
                     const SizedBox(height: 8),
+                    if (!_hasLockedPartySelection)
                     TextField(
                       controller: searchController,
                       focusNode: quickFormSearchFocusNode,
@@ -6235,7 +6399,7 @@ int? parseClock(String raw) {
                         border: OutlineInputBorder(),
                       ),
                     ),
-                    if (matches.isNotEmpty)
+                    if (!_hasLockedPartySelection && matches.isNotEmpty)
                       Container(
                         constraints: const BoxConstraints(maxHeight: 150),
                         margin: const EdgeInsets.only(top: 6),
@@ -6295,7 +6459,8 @@ int? parseClock(String raw) {
                           );
                           final label = partyType == 'beneficiary'
                               ? 'مستفيد' : partyType == 'worker' ? 'عامل' : 'شريك';
-                          return 'المحدد: ${selected['name'] ?? 'غير معروف'} • $label';
+                          final prefix = _hasLockedPartySelection ? 'الشخص' : 'المحدد';
+                          return '$prefix: ${selected['name'] ?? 'غير معروف'} • $label';
                         }()),
                       ),
                     const SizedBox(height: 12),
@@ -6331,6 +6496,7 @@ int? parseClock(String raw) {
                       if (!quickCloudMode && cloudPeriods.isNotEmpty)
                         ...cloudPeriods.map((p) => Text('الغيم: ${_hm12Label(p['start']!)} – ${_hm12Label(p['end']!)}')),
                     ],
+                    ],
                   ],
                 ),
               ),
@@ -6340,6 +6506,24 @@ int? parseClock(String raw) {
                 onPressed: () => Navigator.of(dialogContext).pop(),
                 child: const Text('إغلاق'),
               ),
+              if (quickMode == 'downtime')
+                FilledButton.icon(onPressed: loading ? null : () async {
+                  if(!downtimeEnd.isAfter(downtimeStart)){msg('وقت النهاية يجب أن يكون بعد وقت البداية');return;}
+                  try {
+                    final pump=int.tryParse(settings['selected_pump_id']??'');
+                    final pumpRows=pump==null? <Map<String,Object?>>[]:await widget.r.db.rawQuery('SELECT station_id FROM pumps WHERE id=? AND active=1 LIMIT 1',[pump]);
+                    final stationId=pumpRows.isEmpty?1:((pumpRows.first['station_id'] as num?)?.toInt()??1);
+                    await widget.r.db.insert('downtime_records',{
+                      'station_id':stationId,'start_datetime':downtimeStart.toIso8601String(),
+                      'end_datetime':downtimeEnd.toIso8601String(),
+                      'notes':downtimeNotesController.text.trim().isEmpty?null:downtimeNotesController.text.trim(),
+                      'created_at':AppClock.now().toIso8601String(),'updated_at':AppClock.now().toIso8601String(),
+                    });
+                    if(dialogContext.mounted)Navigator.of(dialogContext).pop();
+                    msg('تم حفظ فترة الطفّي');
+                  } catch(e) {msg('تعذر حفظ الطفّي: ${friendlyError(e)}');}
+                }, icon: const Icon(Icons.save_rounded), label: const Text('حفظ الطفّي')),
+              if (quickMode == 'irrigation')
               FilledButton.icon(
                 onPressed: loading ? null : () async {
                   final savedEnd = discountedEnd;
@@ -6353,6 +6537,7 @@ int? parseClock(String raw) {
                   }
                   if (!end.isAfter(start)) {
                     msg('وقت النهاية يجب أن يكون بعد وقت البداية');
+                    unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
                     return;
                   }
                   setState(() => timeStep = 2);
@@ -6368,14 +6553,16 @@ int? parseClock(String raw) {
                     minuteDiscount = 0;
                     startTimeController.text = _hm12(start);
                     endTimeController.text = _hm12(end);
-                    bid = null;
-                    workerId = null;
+                    if (!_hasLockedPartySelection) {
+                      bid = null;
+                      workerId = null;
+                      partnerId = null;
+                      partyType = 'beneficiary';
+                    }
                     operatorWorkerId = null;
-                    partnerId = null;
                     queueId = null;
                     bookingId = null;
                     sessionId = null;
-                    partyType = 'beneficiary';
                     search = '';
                     searchController.clear();
                     paid.text = '0';
@@ -6406,6 +6593,7 @@ int? parseClock(String raw) {
         },
       ),
     );
+    downtimeNotesController.dispose();
   }
 
   Future<void> _setMinuteDiscount() async {
@@ -6453,6 +6641,7 @@ int? parseClock(String raw) {
     }
     if (runtimeMinutes <= 0 || minutes <= 0) {
       msg('وقت النهاية يجب أن يكون بعد وقت البداية، والخصم لا يجوز أن يلغي المدة');
+      unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
       return;
     }
     if (type == 'equivalent_hybrid' && hybridSource == null) {
@@ -6480,6 +6669,25 @@ int? parseClock(String raw) {
     }
     final currentSettings = await widget.r.settings();
     type = currentSettings['system_type'] ?? type;
+    if (SolarOperatingHours.shouldEnforce(
+      systemType: type,
+      hybridSource: hybridSource,
+    )) {
+      final sunrise = currentSettings[SolarOperatingHours.sunriseKey] ??
+          SolarOperatingHours.defaultSunrise;
+      final sunset = currentSettings[SolarOperatingHours.sunsetKey] ??
+          SolarOperatingHours.defaultSunset;
+      final solarError = SolarOperatingHours.validateIrrigation(
+        start: start,
+        end: end,
+        sunrise: sunrise,
+        sunset: sunset,
+      );
+      if (solarError != null) {
+        msg(solarError);
+        return;
+      }
+    }
     if (type == 'solar') cloudPeriods.removeWhere((p) => p['end']!.isAfter(end));
     setState(() => loading = true);
     try {
@@ -6553,6 +6761,16 @@ int? parseClock(String raw) {
       // لا ننقل الوقت إلا بعد نجاح حفظ السقاية والقيد المحاسبي.
       nextStartFromPreviousEnd = effectiveEnd;
       if (mounted) setState(() => saved = true);
+      // Speak actual elapsed operation time; minute discounts/cloud billing
+      // adjustments affect the charge, not the real irrigation duration.
+      unawaited(ErpAlertAudioService.announceDuration(
+        runtimeMinutes,
+        enabled: AppPrefs.current.sound && AppPrefs.current.irrigationDurationVoice,
+      ));
+      final irrigationReceipt = partyType == 'beneficiary' ? (int.tryParse(paid.text) ?? 0) : 0;
+      if (irrigationReceipt > 0) {
+        unawaited(ErpAlertAudioService.announceReceipt(irrigationReceipt, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
+      }
       msg('تم حفظ السقاية والقيد المحاسبي بنجاح');
       await _refreshAfterSave();
       if (partyType == 'beneficiary') {
@@ -6657,6 +6875,9 @@ int? parseClock(String raw) {
             'رقم العملية': '$irrigationId',
             ...fuelFields,
           },
+          dieselSourceSelected: irrigationRow['system_type'] == 'diesel' ||
+              (irrigationRow['system_type'] == 'equivalent_hybrid' &&
+                  irrigationRow['hybrid_source'] == 'diesel'),
         );
         if (!mounted) return;
         await ManualMessageService.offerChoices(
@@ -6671,7 +6892,15 @@ int? parseClock(String raw) {
       // يعيد تهيئة حقوله داخل الحوار حتى لا يغيّر وقت النهاية المحفوظة.
       if (mounted && !keepQuickForm) await newOperation();
     } catch (e) {
-      msg(friendlyError(e));
+      final errorText = friendlyError(e);
+      if (errorText.contains('تعارض') || errorText.contains('يتعارض') ||
+          errorText.contains('متداخل') || errorText.contains('تداخل') ||
+          errorText.toLowerCase().contains('overlap')) {
+        unawaited(ErpAlertAudioService.conflictOwner(enabled: AppPrefs.current.sound && AppPrefs.current.conflictOwnerVoice));
+      } else if (errorText.contains('وقت النهاية') || errorText.contains('منتصف الليل')) {
+        unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
+      }
+      msg(errorText);
     } finally {
       if (mounted) setState(() => loading = false);
     }
@@ -9095,6 +9324,7 @@ class PaymentsPage extends StatefulWidget {
   final String initialTarget;
   final int? initialPartyId;
   final bool openDebt;
+  final bool partyOnly;
   const PaymentsPage(
     this.r, {
     required this.userId,
@@ -9102,6 +9332,7 @@ class PaymentsPage extends StatefulWidget {
     this.initialTarget = 'beneficiary',
     this.initialPartyId,
     this.openDebt = false,
+    this.partyOnly = false,
     super.key,
   });
   @override
@@ -9392,6 +9623,13 @@ class _PaymentsState extends State<PaymentsPage> {
         }
         await load();
         if (!mounted) return;
+        if (existing == null) {
+          if (target == 'beneficiary') {
+            unawaited(ErpAlertAudioService.announceReceipt(a, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
+          } else {
+            unawaited(ErpAlertAudioService.announceDisbursement(a, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
+          }
+        }
         if (existing != null) {
           msg('تم تعديل السند بنجاح. رقم السند الجديد: $paymentId');
           return;
@@ -9611,8 +9849,8 @@ class _PaymentsState extends State<PaymentsPage> {
           body: const SizedBox.shrink(),
         )
       : PageFrame(
-    title: 'المدفوعات',
-    subtitle: 'قبض المستفيدين ودفع مستحقات العمال والشركاء',
+    title: widget.partyOnly ? 'سندات ${targetName(target)}' : 'المدفوعات',
+    subtitle: widget.partyOnly ? 'قبض وصرف هذا الطرف فقط' : 'قبض المستفيدين ودفع مستحقات العمال والشركاء',
     actions: [
       OutlinedButton.icon(
         onPressed: addPreviousDebt,
@@ -9638,7 +9876,7 @@ class _PaymentsState extends State<PaymentsPage> {
               ChoiceChip(
                 selected: target == x.$1,
                 label: Text(x.$2),
-                onSelected: (_) => setState(() => target = x.$1),
+                onSelected: widget.partyOnly ? null : (_) => setState(() => target = x.$1),
               ),
           ],
         ),
@@ -9677,6 +9915,7 @@ class _PaymentsState extends State<PaymentsPage> {
                   statusName(x['status']),
                 ].map((value) => value?.toString() ?? '').join(' ').toLowerCase();
                 return partyId != null &&
+                    (!widget.partyOnly || partyId == widget.initialPartyId) &&
                     searchText.contains(q.trim().toLowerCase());
               }))
                 Card(
@@ -10471,6 +10710,7 @@ class _ExpensesState extends State<ExpensesPage> {
           notes: note.text,
           expenseSystemType: hybridSystem ? expenseSystemType : 'shared',
         );
+        unawaited(ErpAlertAudioService.announceExpense(int.parse(amount.text), enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
         await load();
       } catch (e) {
         msg(friendlyError(e));
@@ -10650,8 +10890,9 @@ class _WorkersState extends State<WorkersPage> {
     final rate = TextEditingController(),
         salary = TextEditingController(),
         percent = TextEditingController();
-    String type = 'hourly';
-    String sourceAffiliation = 'shared';
+    String type = 'hourly', solarType = 'hourly', dieselType = 'hourly';
+    final solarRate=TextEditingController(), solarSalary=TextEditingController(), solarPercent=TextEditingController();
+    final dieselRate=TextEditingController(), dieselSalary=TextEditingController(), dieselPercent=TextEditingController();
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -10667,7 +10908,19 @@ class _WorkersState extends State<WorkersPage> {
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-              if (hybridSystem) DropdownButtonFormField<String>(initialValue: sourceAffiliation, items: const [DropdownMenuItem(value: 'solar', child: Text('شمسي فقط')), DropdownMenuItem(value: 'diesel', child: Text('ديزل فقط')), DropdownMenuItem(value: 'shared', child: Text('مشترك — من الدخل العام'))], onChanged: (v) => s(() => sourceAffiliation = v ?? 'shared'), decoration: const InputDecoration(labelText: 'مصدر استحقاق العامل')),
+              if (hybridSystem) ...[
+                const ListTile(title:Text('أجر العامل — الشمس')),
+                DropdownButtonFormField<String>(initialValue:solarType,items:const [DropdownMenuItem(value:'fixed',child:Text('راتب ثابت')),DropdownMenuItem(value:'hourly',child:Text('بالساعة')),DropdownMenuItem(value:'percentage',child:Text('بالنسبة')),DropdownMenuItem(value:'hourly_percentage',child:Text('ساعة + نسبة')),DropdownMenuItem(value:'hourly_fixed',child:Text('ساعة + ثابت')),DropdownMenuItem(value:'percentage_fixed',child:Text('نسبة + ثابت'))],onChanged:(v)=>s(()=>solarType=v??'hourly'),decoration:const InputDecoration(labelText:'طريقة أجر الشمس')),
+                if(solarType.contains('hourly')) TextField(controller:solarRate,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'سعر الساعة الشمسية')),
+                if(solarType.contains('percentage')) TextField(controller:solarPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الشمس %')),
+                if(solarType.contains('fixed')) TextField(controller:solarSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت الشمسي')),
+                const ListTile(title:Text('أجر العامل — الديزل')),
+                DropdownButtonFormField<String>(initialValue:dieselType,items:const [DropdownMenuItem(value:'fixed',child:Text('راتب ثابت')),DropdownMenuItem(value:'hourly',child:Text('بالساعة')),DropdownMenuItem(value:'percentage',child:Text('بالنسبة')),DropdownMenuItem(value:'hourly_percentage',child:Text('ساعة + نسبة')),DropdownMenuItem(value:'hourly_fixed',child:Text('ساعة + ثابت')),DropdownMenuItem(value:'percentage_fixed',child:Text('نسبة + ثابت'))],onChanged:(v)=>s(()=>dieselType=v??'hourly'),decoration:const InputDecoration(labelText:'طريقة أجر الديزل')),
+                if(dieselType.contains('hourly')) TextField(controller:dieselRate,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'سعر ساعة الديزل')),
+                if(dieselType.contains('percentage')) TextField(controller:dieselPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الديزل %')),
+                if(dieselType.contains('fixed')) TextField(controller:dieselSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت للديزل')),
+              ],
+              if (!hybridSystem) ...[
               TextField(
                 controller: open,
                 keyboardType: const TextInputType.numberWithOptions(
@@ -10700,12 +10953,8 @@ class _WorkersState extends State<WorkersPage> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'أجر الساعة'),
                 ),
-              if (type == 'percentage')
-                TextField(
-                  controller: percent,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'النسبة %'),
-                ),
+              if (type == 'percentage') TextField(controller:percent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'النسبة %')),
+              ],
             ],
           ),
           actions: [
@@ -10716,13 +10965,17 @@ class _WorkersState extends State<WorkersPage> {
             FilledButton(
               onPressed: () {
                 final openingOk = open.text.trim().isEmpty || int.tryParse(open.text.trim()) != null;
-                final percentage = double.tryParse(percent.text.trim()) ?? -1;
-                final methodOk = type == 'percentage'
-                    ? percentage >= 0 && percentage <= 100
+                final percentage = double.tryParse(percent.text.trim()) ?? 0;
+                final methodOk = hybridSystem ? true : type == 'percentage'
+                    ? percentage > 0 && percentage <= 100
                     : type == 'fixed'
                         ? (int.tryParse(salary.text.trim()) ?? 0) > 0
                         : (double.tryParse(rate.text.trim()) ?? 0) > 0;
-                Navigator.pop(c, n.text.trim().isNotEmpty && openingOk && methodOk);
+                if (!methodOk) {
+                  unawaited(ErpAlertAudioService.workerSalaryRequired(enabled: AppPrefs.current.sound && AppPrefs.current.workerSalaryVoice));
+                  return;
+                }
+                Navigator.pop(c, n.text.trim().isNotEmpty && openingOk);
               },
               child: const Text('حفظ'),
             ),
@@ -10743,7 +10996,9 @@ class _WorkersState extends State<WorkersPage> {
           fixedSalary: int.tryParse(salary.text) ?? 0,
           hourlyRate: int.tryParse(rate.text) ?? 0,
           percentageRate: double.tryParse(percent.text) ?? 0,
-          sourceAffiliation: hybridSystem ? sourceAffiliation : 'shared',
+          sourceAffiliation: 'shared',
+          solarPayType: hybridSystem ? solarType : null, solarHourlyRate: hybridSystem ? (int.tryParse(solarRate.text) ?? 0) : null, solarFixedSalary: hybridSystem ? (int.tryParse(solarSalary.text) ?? 0) : null, solarPercentageRate: hybridSystem ? (double.tryParse(solarPercent.text) ?? 0) : null,
+          dieselPayType: hybridSystem ? dieselType : null, dieselHourlyRate: hybridSystem ? (int.tryParse(dieselRate.text) ?? 0) : null, dieselFixedSalary: hybridSystem ? (int.tryParse(dieselSalary.text) ?? 0) : null, dieselPercentageRate: hybridSystem ? (double.tryParse(dieselPercent.text) ?? 0) : null,
           userId: widget.userId,
         ),
       )) {
@@ -10763,6 +11018,9 @@ class _WorkersState extends State<WorkersPage> {
         phone = TextEditingController(text: '${x['phone'] ?? ''}');
     String type = '${x['pay_type'] ?? 'hourly'}';
     String sourceAffiliation = '${x['source_affiliation'] ?? 'shared'}';
+    String solarType='${x['solar_pay_type'] ?? x['pay_type'] ?? 'hourly'}',dieselType='${x['diesel_pay_type'] ?? x['pay_type'] ?? 'hourly'}';
+    final solarRate=TextEditingController(text:'${x['solar_hourly_rate'] ?? x['hourly_rate'] ?? 0}'),solarSalary=TextEditingController(text:'${x['solar_fixed_salary'] ?? x['fixed_salary'] ?? 0}'),solarPercent=TextEditingController(text:'${x['solar_percentage_rate'] ?? x['percentage_rate'] ?? 0}');
+    final dieselRate=TextEditingController(text:'${x['diesel_hourly_rate'] ?? x['hourly_rate'] ?? 0}'),dieselSalary=TextEditingController(text:'${x['diesel_fixed_salary'] ?? x['fixed_salary'] ?? 0}'),dieselPercent=TextEditingController(text:'${x['diesel_percentage_rate'] ?? x['percentage_rate'] ?? 0}');
     final rate = TextEditingController(text: '${x['hourly_rate'] ?? 0}'),
         salary = TextEditingController(text: '${x['fixed_salary'] ?? 0}'),
         pct = TextEditingController(text: '${x['percentage_rate'] ?? 0}');
@@ -10781,7 +11039,19 @@ class _WorkersState extends State<WorkersPage> {
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-              if (hybridSystem) DropdownButtonFormField<String>(initialValue: sourceAffiliation, items: const [DropdownMenuItem(value: 'solar', child: Text('شمسي فقط')), DropdownMenuItem(value: 'diesel', child: Text('ديزل فقط')), DropdownMenuItem(value: 'shared', child: Text('مشترك — من الدخل العام'))], onChanged: (v) => s(() => sourceAffiliation = v ?? 'shared'), decoration: const InputDecoration(labelText: 'مصدر استحقاق العامل')),
+              if (hybridSystem) ...[
+                const ListTile(title:Text('أجر العامل — الشمس')),
+                DropdownButtonFormField<String>(initialValue:solarType,items:const [DropdownMenuItem(value:'fixed',child:Text('راتب ثابت')),DropdownMenuItem(value:'hourly',child:Text('بالساعة')),DropdownMenuItem(value:'percentage',child:Text('بالنسبة')),DropdownMenuItem(value:'hourly_percentage',child:Text('ساعة + نسبة')),DropdownMenuItem(value:'hourly_fixed',child:Text('ساعة + ثابت')),DropdownMenuItem(value:'percentage_fixed',child:Text('نسبة + ثابت'))],onChanged:(v)=>s(()=>solarType=v??'hourly'),decoration:const InputDecoration(labelText:'طريقة أجر الشمس')),
+                if(solarType.contains('hourly')) TextField(controller:solarRate,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'سعر الساعة الشمسية')),
+                if(solarType.contains('percentage')) TextField(controller:solarPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الشمس %')),
+                if(solarType.contains('fixed')) TextField(controller:solarSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت الشمسي')),
+                const ListTile(title:Text('أجر العامل — الديزل')),
+                DropdownButtonFormField<String>(initialValue:dieselType,items:const [DropdownMenuItem(value:'fixed',child:Text('راتب ثابت')),DropdownMenuItem(value:'hourly',child:Text('بالساعة')),DropdownMenuItem(value:'percentage',child:Text('بالنسبة')),DropdownMenuItem(value:'hourly_percentage',child:Text('ساعة + نسبة')),DropdownMenuItem(value:'hourly_fixed',child:Text('ساعة + ثابت')),DropdownMenuItem(value:'percentage_fixed',child:Text('نسبة + ثابت'))],onChanged:(v)=>s(()=>dieselType=v??'hourly'),decoration:const InputDecoration(labelText:'طريقة أجر الديزل')),
+                if(dieselType.contains('hourly')) TextField(controller:dieselRate,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'سعر ساعة الديزل')),
+                if(dieselType.contains('percentage')) TextField(controller:dieselPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الديزل %')),
+                if(dieselType.contains('fixed')) TextField(controller:dieselSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت للديزل')),
+              ],
+              if (!hybridSystem) ...[
               DropdownButtonFormField<String>(
                 initialValue: type,
                 items: const [
@@ -10804,12 +11074,8 @@ class _WorkersState extends State<WorkersPage> {
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'أجر الساعة'),
                 ),
-              if (type == 'percentage')
-                TextField(
-                  controller: pct,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'النسبة %'),
-                ),
+              if (type == 'percentage') TextField(controller:pct,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'النسبة %')),
+              ],
             ],
           ),
           actions: [
@@ -10844,6 +11110,8 @@ class _WorkersState extends State<WorkersPage> {
         'hourly_rate': int.tryParse(rate.text) ?? 0,
         'percentage_rate': double.tryParse(pct.text) ?? 0,
         if (hybridSystem) 'source_affiliation': sourceAffiliation,
+        if (hybridSystem) 'solar_pay_type': solarType, if (hybridSystem) 'solar_hourly_rate': int.tryParse(solarRate.text) ?? 0, if (hybridSystem) 'solar_fixed_salary': int.tryParse(solarSalary.text) ?? 0, if (hybridSystem) 'solar_percentage_rate': double.tryParse(solarPercent.text) ?? 0,
+        if (hybridSystem) 'diesel_pay_type': dieselType, if (hybridSystem) 'diesel_hourly_rate': int.tryParse(dieselRate.text) ?? 0, if (hybridSystem) 'diesel_fixed_salary': int.tryParse(dieselSalary.text) ?? 0, if (hybridSystem) 'diesel_percentage_rate': double.tryParse(dieselPercent.text) ?? 0,
       }, widget.userId))) {
         return;
       }
@@ -11203,6 +11471,12 @@ class _WorkersState extends State<WorkersPage> {
                                             name: '${x['name']}',
                                              dieselEnabled: dieselDeliveryEnabled,
                                              hybridSystem: hybridSystem,
+                                        onPayments: () async {
+                                          await Navigator.of(context).push(MaterialPageRoute<void>(
+                                            builder: (_) => PaymentsPage(widget.r, userId: widget.userId, initialTarget: 'worker', initialPartyId: x['id'] as int, partyOnly: true),
+                                          ));
+                                          if (mounted) await load();
+                                        },
                                              onDieselDelivery: () async {
                                                await Navigator.of(context).push(
                                                  MaterialPageRoute<void>(
@@ -11298,6 +11572,7 @@ style: TextStyle(
                     },
                   ),
           ),
+          PartyListSummaryCard(rows: rows, partyType: 'worker', title: 'ملخص العمال', showDiesel: dieselDeliveryEnabled),
         ],
       ),
     );
@@ -11429,12 +11704,24 @@ class _PartnersState extends State<PartnersPage> {
               child: const Text('إلغاء'),
             ),
             FilledButton(
-              onPressed: () => Navigator.pop(
-                c,
-                n.text.trim().isNotEmpty &&
-                    (open.text.trim().isEmpty ||
-                        int.tryParse(open.text.trim()) != null),
-              ),
+              onPressed: () {
+                final ownershipValue = mode == 'percentage'
+                    ? (double.tryParse(pc.text.trim()) ?? 0)
+                    : (double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0);
+                final ownershipValid = mode == 'percentage'
+                    ? ownershipValue > 0 && ownershipValue <= 100
+                    : ownershipValue > 0;
+                if (!ownershipValid) {
+                  unawaited(ErpAlertAudioService.partnerShareRequired(enabled: AppPrefs.current.sound && AppPrefs.current.partnerShareVoice));
+                  return;
+                }
+                Navigator.pop(
+                  c,
+                  n.text.trim().isNotEmpty &&
+                      (open.text.trim().isEmpty ||
+                          int.tryParse(open.text.trim()) != null),
+                );
+              },
               child: const Text('حفظ'),
             ),
           ],
@@ -11463,14 +11750,20 @@ class _PartnersState extends State<PartnersPage> {
   }
 
   Future<void> share(Map<String, Object?> x) async {
+    final partnerRows = await widget.r.partners();
     final amount = TextEditingController();
+    final note = TextEditingController();
     final isPercentage = '${x['ownership_mode']}' == 'percentage';
     final pct = TextEditingController(
       text: '${x['ownership_percentage'] ?? 0}',
     );
+    final partnerShares = (x['shares_count'] as num?)?.toDouble() ?? 0;
+    final totalShares = partnerRows.where((p) => '${p['ownership_mode']}' == 'shares').fold<double>(0, (sum, p) => sum + ((p['shares_count'] as num?)?.toDouble() ?? 0));
+    final sharePercent = totalShares > 0 ? partnerShares * 100 / totalShares : 0.0;
+    final ownershipSnapshot = isPercentage ? ((x['ownership_percentage'] as num?)?.toDouble() ?? 0) : partnerShares;
     final basis = isPercentage
-        ? 'نسبة ملكية مثبتة: ${x['ownership_percentage'] ?? 0}%'
-        : 'توزيع بالحِصص: ${x['shares_count'] ?? 0} حصص';
+        ? 'ملكية الشريك: ${x['ownership_percentage'] ?? 0}%'
+        : 'حصص الشريك: ${partnerShares.toStringAsFixed(partnerShares == partnerShares.roundToDouble() ? 0 : 2)} من ${totalShares.toStringAsFixed(totalShares == totalShares.roundToDouble() ? 0 : 2)} حصة (${sharePercent.toStringAsFixed(2)}%)';
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => FormDialog(
@@ -11501,10 +11794,16 @@ class _PartnersState extends State<PartnersPage> {
             decoration: const InputDecoration(labelText: 'أساس التوزيع', border: OutlineInputBorder()),
             child: Text(basis),
           ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: note,
+            maxLines: 2,
+            decoration: const InputDecoration(labelText: 'بيان الاستحقاق (مطلوب)', hintText: 'مثال: استحقاق بدل صرف بعد إلغاء العملية'),
+          ),
         ],
         onSave: () => Navigator.pop(
           context,
-          int.tryParse(amount.text) != null && int.parse(amount.text) > 0,
+          int.tryParse(amount.text) != null && int.parse(amount.text) > 0 && note.text.trim().isNotEmpty,
         ),
       ),
     );
@@ -11515,6 +11814,8 @@ class _PartnersState extends State<PartnersPage> {
           amount: int.parse(amount.text),
           date: AppClock.now(),
           percentage: double.tryParse(pct.text),
+          ownershipSnapshot: ownershipSnapshot,
+          notes: '${note.text.trim()} — أساس الملكية: $basis',
           userId: widget.userId,
         );
         await load();
@@ -11788,6 +12089,12 @@ class _PartnersState extends State<PartnersPage> {
                                             name: '${x['name']}',
                                              dieselEnabled: dieselDeliveryEnabled,
                                              hybridSystem: hybridSystem,
+                                        onPayments: () async {
+                                          await Navigator.of(context).push(MaterialPageRoute<void>(
+                                            builder: (_) => PaymentsPage(widget.r, userId: widget.userId, initialTarget: 'partner', initialPartyId: x['id'] as int, partyOnly: true),
+                                          ));
+                                          if (mounted) await load();
+                                        },
                                              onDieselDelivery: () async {
                                                await Navigator.of(context).push(
                                                  MaterialPageRoute<void>(
@@ -11896,6 +12203,7 @@ style: TextStyle(
                     },
                   ),
           ),
+          PartyListSummaryCard(rows: rows, partyType: 'partner', title: 'ملخص الشركاء', showDiesel: dieselDeliveryEnabled),
         ],
       ),
     );
@@ -12864,8 +13172,8 @@ class ReportsPage extends StatefulWidget {
   final String? initialReportKey;
   const ReportsPage(this.r, {this.initialReportKey, super.key});
   static const keys = [
-    'invoices','irrigations','time_comparison','monthly_financial','income',
-    'payment_methods','payment_log','expenses','cashboxes','queue_bookings',
+    'invoices','irrigations','time_comparison','monthly_financial','global_financial','income',
+    'payment_methods','payment_log','expenses_diesel','expenses_solar','expenses_combined','cashboxes','queue_bookings',
     'beneficiary_statement','beneficiary_detailed','beneficiary_stats','needy',
     'diesel_inventory','activity_overview','oil_status','debts','beneficiary_list',
     'revenue_comparison','system_comparison','journal','ledger',
@@ -12929,6 +13237,11 @@ class _ReportsState extends State<ReportsPage> {
       Navigator.push(context, MaterialPageRoute(builder: (_) => RevenueComparisonsPage(widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to)));
       return;
     }
+    if (k == 'global_financial') {
+      if (!mounted) return;
+      Navigator.push(context, MaterialPageRoute(builder: (_) => GlobalFinancialReportPage(widget.r, initialFrom: from, initialTo: to)));
+      return;
+    }
     if (k == 'monthly_financial') {
       if (!mounted) return;
       Navigator.push(context, MaterialPageRoute(builder: (_) => MonthlyFinancialReportPage(widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to)));
@@ -12954,9 +13267,20 @@ class _ReportsState extends State<ReportsPage> {
       Navigator.push(context, MaterialPageRoute(builder: (_) => InventoryMovementReportPage(widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to)));
       return;
     }
-    if (k == 'expenses') {
+    if (const ['expenses_diesel','expenses_solar','expenses_combined'].contains(k)) {
       if (!mounted) return;
-      Navigator.push(context, MaterialPageRoute(builder: (_) => ExpensesDetailedReportPage(widget.r, autoSelectPeriod: !_dateFilterEdited, initialFrom: from, initialTo: to, initialCategory: category, initialStatus: status)));
+      final source = k == 'expenses_diesel' ? 'diesel' : k == 'expenses_solar' ? 'solar' : 'all';
+      // Expense reports default to the complete stored history. The generic
+      // reports dashboard may carry an automatic current-period range, which
+      // can hide older expense records and make every summary card appear 0.
+      // Preserve a date range only when the user explicitly selected it.
+      Navigator.push(context, MaterialPageRoute(builder: (_) => ExpensesDetailedReportPage(
+        widget.r, autoSelectPeriod: false,
+        initialFrom: _dateFilterEdited ? from : null,
+        initialTo: _dateFilterEdited ? to : null,
+        initialCategory: category, initialStatus: status,
+        initialExpenseSystemType: source, allowSourceSwitch: currentType == 'equivalent_hybrid',
+      )));
       return;
     }
     if (k == 'invoices') {
@@ -13037,12 +13361,12 @@ class _ReportsState extends State<ReportsPage> {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر إنشاء التقرير: $e')));
     }
   }
-  Future<void> printR(String k) async {try{if(k=='invoices'){final invoiceRows=await widget.r.report('invoices',from:from,to:to,systemType:'all');if(!mounted)return;await ReportService(widget.r).printInvoicesPdf(rows:invoiceRows,from:from,to:to);return;}final rows = await _rows(k);if(!mounted)return;await ReportService(widget.r).printPdf(k,from:from,to:to,beneficiaryId:bid,workerId:wid,partnerId:pid,systemType:type,cashboxId:cid,paymentMethodId:mid,category:category,status:status,sourceRows:rows);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}
+  Future<void> printR(String k) async {try{if(const ['expenses_diesel','expenses_solar','expenses_combined'].contains(k)){final source=k=='expenses_diesel'?'diesel':k=='expenses_solar'?'solar':'all';final title=source=='diesel'?'تقرير مصروفات تشغيل الديزل':source=='solar'?'تقرير مصروفات المنظومة الشمسية':'تقرير مصروفات التشغيل مجتمعة';await ReportService(widget.r).printPdf('expenses',from:from,to:to,category:category,status:status,expenseSystemType:source,reportTitleOverride:title,fileNameOverride:title);return;}if(k=='invoices'){final invoiceRows=await widget.r.report('invoices',from:from,to:to,systemType:'all');if(!mounted)return;await ReportService(widget.r).printInvoicesPdf(rows:invoiceRows,from:from,to:to);return;}if(k=='global_financial'){if(!mounted)return;final data=await GlobalFinancialReportService(widget.r).load(from:from,to:to);await GlobalFinancialReportService(widget.r).pdf(data);return;}final rows = await _rows(k);if(!mounted)return;await ReportService(widget.r).printPdf(k,from:from,to:to,beneficiaryId:bid,workerId:wid,partnerId:pid,systemType:type,cashboxId:cid,paymentMethodId:mid,category:category,status:status,sourceRows:rows);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('$e')));}}
   Widget sel<T>(String label,T? v,List<DropdownMenuItem<T>> items,ValueChanged<T?> f)=>SizedBox(width:205,child:DropdownButtonFormField<T>(initialValue:v,items:items,onChanged:f,decoration:InputDecoration(labelText:label,filled:true,fillColor:_reportSurface,border:OutlineInputBorder(borderRadius:BorderRadius.circular(14),borderSide:BorderSide.none))));
   IconData _icon(String k)=>switch(k){'invoices'=>Icons.receipt_long_rounded,'irrigations'=>Icons.water_drop_rounded,'payment_log'=>Icons.payments_rounded,'expenses'=>Icons.receipt_long_rounded,'journal'=>Icons.menu_book_rounded,'ledger'=>Icons.account_balance_rounded,'worker_transactions'=>Icons.engineering_rounded,'partner_accounts'=>Icons.groups_rounded,'beneficiary_statement'=>Icons.person_pin_rounded,'monthly_financial'=>Icons.insights_rounded,'cashboxes'=>Icons.account_balance_wallet_rounded,_=>Icons.analytics_rounded};
   String _group(String k)=>switch(k){
-    'invoices'||'irrigations'||'time_comparison'||'income'||'monthly_financial'||'revenue_comparison'||'system_comparison'=>'السقايات والإيرادات',
-    'expenses'||'cashboxes'||'payment_methods'||'payment_log'||'oil_status'||'diesel_inventory'=>'المالية والحركة',
+    'invoices'||'irrigations'||'time_comparison'||'income'||'monthly_financial'||'global_financial'||'revenue_comparison'||'system_comparison'=>'السقايات والإيرادات',
+    'expenses_diesel'||'expenses_solar'||'expenses_combined'||'cashboxes'||'payment_methods'||'payment_log'||'oil_status'||'diesel_inventory'=>'المالية والحركة',
     'beneficiary_statement'||'beneficiary_detailed'||'beneficiary_stats'||'beneficiary_list'||'needy'||'debts'=>'كشوف الحساب',
     'journal'||'ledger'=>'دفتر الأستاذ',
     'worker_transactions'||'partner_accounts'||'partner_profit_distribution'||'queue_bookings'||'activity_overview'=>'التشغيل والمتابعة',
@@ -13053,10 +13377,13 @@ class _ReportsState extends State<ReportsPage> {
     'irrigations'=>'تفاصيل كل سقاية ومدتها ومبلغها والمدفوع منها',
     'time_comparison'=>'مقارنة الدقائق والعمليات بين الأشهر والمنظومات',
     'monthly_financial'=>'الدخل والمصروفات شهرياً بصورة مختصرة',
+    'global_financial'=>'إيراد السقايات والقبوضات والمصروفات وأرصدة المستفيدين وحصص الشركاء',
     'income'=>'مصادر الدخل حسب نوع المنظومة',
     'payment_methods'=>'إجمالي الاستخدام لكل طريقة دفع',
     'payment_log'=>'سجل عمليات القبض والصرف مع الطرف وطريقة الدفع والصندوق والتاريخ، وفلاتر الفترة وطريقة الدفع والصندوق',
-    'expenses'=>'توزيع المصروفات حسب التصنيف',
+    'expenses_diesel'=>'مصروفات مضخة الديزل فقط، مع معاينة مستقلة وPDF مخصص',
+    'expenses_solar'=>'مصروفات المنظومة الشمسية فقط، مع معاينة مستقلة وPDF مخصص',
+    'expenses_combined'=>'مصروفات الديزل والشمس معًا (للمحطة الهجينة) مع معاينة وPDF',
     'cashboxes'=>'الوارد والمنصرف والرصيد الحالي لكل صندوق',
     'queue_bookings'=>'حالة الطابور وطلبات الحجز',
     'beneficiary_statement'=>'كشف له وعليه للمستفيد مع الرصيد الجاري',
@@ -13077,9 +13404,13 @@ class _ReportsState extends State<ReportsPage> {
     'partner_profit_distribution'=>'صافي الربح بعد المصروفات والعمال وتوزيعه على الشركاء',
     _=>'معاينة البيانات والفلاتر والطباعة',
   };
-  bool _allowedReport(String k) => k == 'diesel_inventory'
-      ? const ['diesel', 'equivalent_hybrid'].contains(currentType)
-      : currentType == 'diesel' || k != 'oil_status';
+  bool _allowedReport(String k) {
+    if (k == 'diesel_inventory') return const ['diesel','equivalent_hybrid'].contains(currentType);
+    if (k == 'expenses_diesel') return const ['diesel','equivalent_hybrid'].contains(currentType);
+    if (k == 'expenses_solar') return const ['solar','equivalent_hybrid'].contains(currentType);
+    if (k == 'expenses_combined') return currentType == 'equivalent_hybrid';
+    return currentType == 'diesel' || k != 'oil_status';
+  }
   Widget _reportCard(String k){final title=ReportService.titles[k]??'تقرير';return Container(padding:EdgeInsets.all(18),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(22),border:Border.all(color:_reportLine),boxShadow:[BoxShadow(color:_reportOlive.withValues(alpha: .08),blurRadius:18,offset:Offset(0,7))]),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Row(children:[Container(width:44,height:44,decoration:BoxDecoration(color:_reportCream,borderRadius:BorderRadius.circular(14)),child:Icon(_icon(k),color:_reportOliveDark)),SizedBox(width:12),Expanded(child:Text(title,softWrap:true,style:TextStyle(fontWeight:FontWeight.w900,fontSize:16,color:_reportInk))),Icon(Icons.swipe_rounded,size:20,color:_reportOlive)]),SizedBox(height:14),Expanded(child:Align(alignment:Alignment.topRight,child:Text(_description(k),softWrap:true,style:TextStyle(color:_reportInk.withValues(alpha: .72),fontSize:13,height:1.5)))),SizedBox(height:10),Row(children:[Expanded(child:OutlinedButton.icon(onPressed:()=>previewR(k),style:OutlinedButton.styleFrom(foregroundColor:_reportOliveDark,side:BorderSide(color:_reportLine),shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(12))),icon:Icon(Icons.visibility_outlined,size:18),label:Text('معاينة كاملة'))),SizedBox(width:10),ReportPdfLongPress(
   enabled: true,
   onLongPress: () => ReportPdfPreviewService.shareOnLongPress(() => printR(k)),
@@ -13585,7 +13916,7 @@ class _RevenueComparisonsState extends State<RevenueComparisonsPage>{
   Future<void> _print()async{try{await ReportService(widget.r).printPdf('time_comparison',from:from,to:to,systemType:'all');}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}}
   int _n(Object? v)=>(v as num?)?.round()??0;
   String _month(Object? v){final s='$v';final p=s.split('-');const n=['','يناير','فبراير','مارس','أبريل','مايو','يونيو','يوليو','أغسطس','سبتمبر','أكتوبر','نوفمبر','ديسمبر'];final m=int.tryParse(p.length>1?p[1]:'')??0;return m>0&&m<13?'${n[m]} ${p.first}':s;}
-  Widget _kpi(String label,String value,IconData icon,Color color)=>Expanded(child:Container(padding:EdgeInsets.all(14),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(19),border:Border.all(color:_reportLine)),child:Row(children:[Icon(icon,color:color,size:21),SizedBox(width:8),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:TextStyle(color:_reportInk.withValues(alpha: .55),fontSize:10)),SizedBox(height:3),Text(value,style:TextStyle(color:_reportInk,fontWeight:FontWeight.w900,fontSize:15))]))])));
+  Widget _kpi(String label,String value,IconData icon,Color color)=>Expanded(child:Container(padding:EdgeInsets.all(15),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20),border:Border.all(color:_reportLine)),child:Row(children:[Container(width:42,height:42,decoration:BoxDecoration(color:color.withValues(alpha: .12),borderRadius:BorderRadius.circular(13)),child:Icon(icon,color:color)),SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:TextStyle(color:_reportInk.withValues(alpha: .55),fontSize:10)),SizedBox(height:4),Text(value,style:TextStyle(color:_reportInk,fontSize:16,fontWeight:FontWeight.w900))]))])));
   Widget _monthCard(String m,Map<String,int> a,Map<String,int>? previous,int maxMonth,int index){final old=previous?['total']??0;final change=old<=0?0:((a['total']!-old)*100/old);final color=change>=0?_reportGreen:_reportOrange;return Container(margin:EdgeInsets.only(bottom:10),padding:EdgeInsets.all(15),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(19),border:Border.all(color:_reportLine)),child:Column(children:[Row(children:[Icon(Icons.calendar_today_rounded,color:_reportOliveDark,size:20),SizedBox(width:8),Expanded(child:Text(_month(m),style:TextStyle(fontWeight:FontWeight.w900,color:_reportInk,fontSize:15))),Text(money(a['total']??0),style:TextStyle(color:_reportGreen,fontWeight:FontWeight.w900,fontSize:16))]),SizedBox(height:10),ClipRRect(borderRadius:BorderRadius.circular(5),child:LinearProgressIndicator(value:maxMonth<=0?0:(a['total']??0)/maxMonth,minHeight:9,backgroundColor:_reportCream,color:_reportGreen)),SizedBox(height:8),Row(children:[Text('${a['operations']} عملية • ${a['minutes']} دقيقة',style:TextStyle(color:_reportInk.withValues(alpha: .58),fontSize:10)),Spacer(),Text(index==0?'بداية المقارنة':'${change>=0?'+':''}${change.toStringAsFixed(1)}% عن الشهر السابق',style:TextStyle(color:color,fontWeight:FontWeight.w900,fontSize:10))])]));}
   @override Widget build(BuildContext context){final total=rows.fold<int>(0,(s,x)=>s+_n(x['total']));final ops=rows.fold<int>(0,(s,x)=>s+_n(x['operations']));final minutes=rows.fold<int>(0,(s,x)=>s+_n(x['minutes']));final months=<String,Map<String,int>>{};final systems=<String,Map<String,int>>{};for(final x in rows){final m='${x['month']}';final st='${x['system_type']}';final a=months.putIfAbsent(m,()=>{'total':0,'operations':0,'minutes':0});a['total']=(a['total']??0)+_n(x['total']);a['operations']=(a['operations']??0)+_n(x['operations']);a['minutes']=(a['minutes']??0)+_n(x['minutes']);final b=systems.putIfAbsent(st,()=>{'total':0,'operations':0,'minutes':0});b['total']=(b['total']??0)+_n(x['total']);b['operations']=(b['operations']??0)+_n(x['operations']);b['minutes']=(b['minutes']??0)+_n(x['minutes']);}final maxMonth=months.values.fold<int>(0,(m,x)=>(x['total']??0)>m?(x['total']??0):m);final maxSystem=systems.values.fold<int>(0,(m,x)=>(x['total']??0)>m?(x['total']??0):m);final monthKeys=months.keys.toList()..sort();return Directionality(textDirection:TextDirection.rtl,child:Scaffold(backgroundColor:_reportCream,appBar:AppBar(backgroundColor:_reportCream,elevation:0,foregroundColor:_reportInk,title:Text('مقارنات الإيرادات',style:TextStyle(fontWeight:FontWeight.w900)),actions:[IconButton(onPressed:_load,tooltip:'تحديث',icon:Icon(Icons.refresh_rounded)),Padding(padding:EdgeInsetsDirectional.only(end:10),child:ReportPdfLongPress(
   onLongPress: () => ReportPdfPreviewService.shareOnLongPress(_print),
@@ -13730,7 +14061,6 @@ class _DebtsReportState extends State<DebtsReportPage>{
   Future<void> _print()async{try{await ReportService(widget.r).printPdf('all_party_debts',from:month,to:DateTime(month.year,month.month+1,0),sourceRows:visible);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}}
   int _n(Object? v)=>(v as num?)?.round()??0;
   List<Map<String,Object?>> get visible{final q=search.trim().toLowerCase();return rows.where((x){final b=_n(x['balance']);final okView=view=='all'||(view=='alayh'&&b>0)||(view=='lah'&&b<0)||(view=='balanced'&&b==0);final okSearch=q.isEmpty||'${x['name']??''} ${x['phone']??''} ${x['party_type']??''}'.toLowerCase().contains(q);return okView&&okSearch;}).toList();}
-  Widget _kpi(String label,String value,IconData icon,Color color)=>Expanded(child:Container(padding:EdgeInsets.all(15),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20),border:Border.all(color:_reportLine)),child:Row(children:[Container(width:42,height:42,decoration:BoxDecoration(color:color.withValues(alpha: .12),borderRadius:BorderRadius.circular(13)),child:Icon(icon,color:color)),SizedBox(width:10),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:TextStyle(color:_reportInk.withValues(alpha: .55),fontSize:11)),SizedBox(height:4),Text(value,style:TextStyle(color:_reportInk,fontSize:16,fontWeight:FontWeight.w900))]))])));
   Widget _card(Map<String,Object?> x) {
     final balance = _n(x['balance']);
     final positive = balance > 0;
@@ -13818,7 +14148,6 @@ class _DebtsReportState extends State<DebtsReportPage>{
     final totals = DebtReportTotals.fromRows(visible);
     final totalAlayh = totals.totalAlayh;
     final totalLah = totals.totalLah;
-    final onCount = visible.where((x) => _n(x['balance']) > 0).length;
     return Directionality(textDirection:TextDirection.rtl,child:Scaffold(backgroundColor:_reportCream,appBar:AppBar(backgroundColor:_reportCream,elevation:0,foregroundColor:_reportInk,title:Text('تقرير المديونيات',style:TextStyle(fontWeight:FontWeight.w900)),actions:[IconButton(onPressed:_load,tooltip:'تحديث',icon:Icon(Icons.refresh_rounded)),Padding(padding:EdgeInsetsDirectional.only(end:10),child:ReportPdfLongPress(
   onLongPress: () => ReportPdfPreviewService.shareOnLongPress(_print),
   child: FilledButton.icon(onPressed:_print,style:FilledButton.styleFrom(backgroundColor:_reportOliveDark,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(13))),icon:Icon(Icons.picture_as_pdf_rounded,size:18),label:Text('PDF')),
@@ -13831,18 +14160,40 @@ class _DebtsReportState extends State<DebtsReportPage>{
           ]))),
           IconButton(onPressed:()=>_setDebtMonth(DateTime(month.year,month.month+1,1)),tooltip:'الشهر التالي',icon:const Icon(Icons.chevron_left_rounded)),
         ]),
-        TextField(onChanged:(v)=>setState(()=>search=v),decoration:InputDecoration(labelText:'بحث باسم الحساب أو الهاتف',prefixIcon:Icon(Icons.search_rounded),border:OutlineInputBorder())),SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[ChoiceChip(label:Text('الكل'),selected:view=='all',onSelected:(_)=>setState(()=>view='all')),ChoiceChip(label:Text('عليه'),selected:view=='alayh',selectedColor:_reportOrange.withValues(alpha: .18),onSelected:(_)=>setState(()=>view='alayh')),ChoiceChip(label:Text('له'),selected:view=='lah',selectedColor:_reportGreen.withValues(alpha: .18),onSelected:(_)=>setState(()=>view='lah')),ChoiceChip(label:Text('متوازن'),selected:view=='balanced',onSelected:(_)=>setState(()=>view='balanced'))])])),SizedBox(height:12),Row(children:[_kpi('عدد الحسابات','${visible.length}',Icons.groups_rounded,_reportOliveDark),SizedBox(width:8),_kpi('إجمالي عليه',money(totalAlayh),Icons.arrow_upward_rounded,_reportOrange),SizedBox(width:8),_kpi('إجمالي له',money(totalLah),Icons.arrow_downward_rounded,_reportGreen)]),
-const SizedBox(height:10),
-Row(children:[
-  _kpi(
-    'صافي المتبقي (له / عليه)',
-    totals.netLabel((amount) => money(amount)),
-    Icons.account_balance_rounded,
-    totals.net > 0 ? _reportOrange
-        : totals.net < 0 ? _reportGreen : _reportOliveDark,
+        TextField(onChanged:(v)=>setState(()=>search=v),decoration:InputDecoration(labelText:'بحث باسم الحساب أو الهاتف',prefixIcon:Icon(Icons.search_rounded),border:OutlineInputBorder())),SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[ChoiceChip(label:Text('الكل'),selected:view=='all',onSelected:(_)=>setState(()=>view='all')),ChoiceChip(label:Text('عليه'),selected:view=='alayh',selectedColor:_reportOrange.withValues(alpha: .18),onSelected:(_)=>setState(()=>view='alayh')),ChoiceChip(label:Text('له'),selected:view=='lah',selectedColor:_reportGreen.withValues(alpha: .18),onSelected:(_)=>setState(()=>view='lah')),ChoiceChip(label:Text('متوازن'),selected:view=='balanced',onSelected:(_)=>setState(()=>view='balanced'))])])),SizedBox(height:14),
+Container(
+  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
+  decoration: BoxDecoration(
+    color: _reportSurface,
+    borderRadius: BorderRadius.circular(22),
+    border: Border.all(color: _reportLine),
+    boxShadow: [
+      BoxShadow(color: _reportOlive.withValues(alpha: .16), blurRadius: 22, offset: const Offset(0, 8)),
+    ],
   ),
-]),
-SizedBox(height:10),Container(padding:EdgeInsets.all(15),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(19),border:Border.all(color:_reportLine)),child:Row(children:[Icon(Icons.warning_amber_rounded,color:_reportOrange),SizedBox(width:8),Text('حسابات عليها مبالغ',style:TextStyle(fontWeight:FontWeight.w800)),Spacer(),Text('$onCount حساب',style:TextStyle(color:_reportOrange,fontWeight:FontWeight.w900))])),SizedBox(height:18),Row(children:[Icon(Icons.view_list_rounded,color:_reportOliveDark),SizedBox(width:8),Text('كشف الحسابات',style:TextStyle(fontWeight:FontWeight.w900,fontSize:19,color:_reportInk)),Spacer(),Text('${visible.length} نتيجة',style:TextStyle(color:_reportInk.withValues(alpha: .55),fontSize:12))]),SizedBox(height:10),if(visible.isEmpty)Container(padding:EdgeInsets.all(30),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20)),child:Column(children:[Icon(Icons.inbox_rounded,size:42,color:_reportOlive),SizedBox(height:8),Text('لا توجد حسابات مطابقة للفلاتر')]))else ...[for(final x in visible.take(300))_card(x)]])));}
+  child: Row(children: [
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('عدد الحسابات', style: TextStyle(color: _reportInk.withValues(alpha: .58), fontSize: 11)),
+      const SizedBox(height: 5),
+      Text('${visible.length}', style: TextStyle(color: _reportInk, fontSize: 21, fontWeight: FontWeight.w900)),
+    ])),
+    Container(width: 1, height: 42, color: _reportLine),
+    const SizedBox(width: 12),
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('إجمالي له', style: TextStyle(color: _reportGreen, fontSize: 11, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 5),
+      Text(money(totalLah), style: TextStyle(color: _reportGreen, fontSize: 16, fontWeight: FontWeight.w900)),
+    ])),
+    Container(width: 1, height: 42, color: _reportLine),
+    const SizedBox(width: 12),
+    Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text('إجمالي عليه', style: TextStyle(color: _reportOrange, fontSize: 11, fontWeight: FontWeight.w800)),
+      const SizedBox(height: 5),
+      Text(money(totalAlayh), style: TextStyle(color: _reportOrange, fontSize: 16, fontWeight: FontWeight.w900)),
+    ])),
+  ]),
+),
+SizedBox(height:18),Row(children:[Icon(Icons.view_list_rounded,color:_reportOliveDark),SizedBox(width:8),Text('كشف الحسابات',style:TextStyle(fontWeight:FontWeight.w900,fontSize:19,color:_reportInk)),Spacer(),Text('${visible.length} نتيجة',style:TextStyle(color:_reportInk.withValues(alpha: .55),fontSize:12))]),SizedBox(height:10),if(visible.isEmpty)Container(padding:EdgeInsets.all(30),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20)),child:Column(children:[Icon(Icons.inbox_rounded,size:42,color:_reportOlive),SizedBox(height:8),Text('لا توجد حسابات مطابقة للفلاتر')]))else ...[for(final x in visible.take(300))_card(x)]])));}
 }
 
 class RevenueCollectionsReportPage extends StatefulWidget {
@@ -13961,18 +14312,18 @@ class _InventoryMovementReportState extends State<InventoryMovementReportPage>{
 
 class ExpensesDetailedReportPage extends StatefulWidget {
   final StationRepository r;
-  final bool autoSelectPeriod;final DateTime? initialFrom,initialTo;final String? initialCategory,initialStatus;
-  const ExpensesDetailedReportPage(this.r,{this.initialFrom,this.initialTo,this.initialCategory,this.initialStatus,this.autoSelectPeriod = true, super.key});
+  final bool autoSelectPeriod;final DateTime? initialFrom,initialTo;final String? initialCategory,initialStatus;final String? initialExpenseSystemType;final bool allowSourceSwitch;
+  const ExpensesDetailedReportPage(this.r,{this.initialFrom,this.initialTo,this.initialCategory,this.initialStatus,this.initialExpenseSystemType,this.allowSourceSwitch=false,this.autoSelectPeriod = true, super.key});
   @override State<ExpensesDetailedReportPage> createState()=>_ExpensesDetailedReportState();
 }
 class _ExpensesDetailedReportState extends State<ExpensesDetailedReportPage>{
-  List<Map<String,Object?>> rows=[];DateTime? from,to;String? category,status;String search='';bool loading=true;String? error;
+  List<Map<String,Object?>> rows=[];DateTime? from,to;String? category,status;String expenseSystemType='all';String search='';bool loading=true;String? error;
   @override void initState(){
     super.initState();
     from=widget.initialFrom;
     to=widget.initialTo;
     
-    category=widget.initialCategory;status=widget.initialStatus;
+    category=widget.initialCategory;status=widget.initialStatus;expenseSystemType=widget.initialExpenseSystemType??'all';
     
     _initializeAutomaticReportRange(
       repository: widget.r,
@@ -13987,13 +14338,13 @@ class _ExpensesDetailedReportState extends State<ExpensesDetailedReportPage>{
     );
   }
   DateTime? get initialFrom=>widget.initialFrom;DateTime? get initialTo=>widget.initialTo;
-  Future<void> _load()async{if(mounted)setState((){loading=true;error=null;});try{final x=await widget.r.expenseDetails(from:from,to:to,category:category,status:status);if(mounted)setState((){rows=x;loading=false;});}catch(e){if(mounted)setState((){error=friendlyError(e);loading=false;});}}
+  Future<void> _load()async{if(mounted)setState((){loading=true;error=null;});try{final x=await widget.r.expenseDetails(from:from,to:to,category:category,status:status,expenseSystemType:expenseSystemType);if(mounted)setState((){rows=x;loading=false;});}catch(e){if(mounted)setState((){error=friendlyError(e);loading=false;});}}
   Future<void> _pick(bool start)async{final d=await showDatePicker(context:context,firstDate:DateTime(2020),lastDate:DateTime(2100),initialDate:(start?from:to)??AppClock.now(),locale:const Locale('ar'));if(d!=null){setState((){if(start) {
     from=d;
   } else {
     to=d;
   }});await _load();}}
-  Future<void> _print()async{try{await ReportService(widget.r).printPdf('expenses',from:from,to:to,category:category,status:status);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}}
+  Future<void> _print()async{try{const reportTitle='تقرير المصروفات التفصيلي — جميع الأنواع';await ReportService(widget.r).printPdf('expenses',from:from,to:to,category:category,status:status,expenseSystemType:expenseSystemType,sourceRows:rows,reportTitleOverride:reportTitle,fileNameOverride:reportTitle);}catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}}
   int _n(Object? v)=>(v as num?)?.round()??0;
   String _date(Object? v){final d=DateTime.tryParse('$v');return d==null?'—':'${d.day}/${d.month}/${d.year}';}
   String _time(Object? v){final d=DateTime.tryParse('$v');return d==null?'':'${d.hour.toString().padLeft(2,'0')}:${d.minute.toString().padLeft(2,'0')}';}
@@ -14003,10 +14354,14 @@ class _ExpensesDetailedReportState extends State<ExpensesDetailedReportPage>{
   Widget _card(Map<String,Object?> x){final id=x['id'];final color=_statusColor(x['status']);return InkWell(onTap:id is int?()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>RecordDetailsPage(widget.r,kind:'expense',id:id,title:'تفاصيل المصروف'))):null,borderRadius:BorderRadius.circular(21),child:Container(margin:EdgeInsets.only(bottom:11),padding:EdgeInsets.all(16),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(21),border:Border.all(color:_reportLine)),child:Column(children:[Row(children:[Container(width:46,height:46,decoration:BoxDecoration(color:_reportCream,borderRadius:BorderRadius.circular(14)),child:Icon(_expenseIcon('${x['category']}'),color:_reportOliveDark)),SizedBox(width:11),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${x['title']??'مصروف تشغيلي'}',maxLines:1,overflow:TextOverflow.ellipsis,style:TextStyle(color:_reportInk,fontWeight:FontWeight.w900,fontSize:16)),SizedBox(height:4),Text('${categoryName('${x['category']}')} • ${_date(x['date'])} ${_time(x['date'])}',style:TextStyle(color:_reportInk.withValues(alpha: .58),fontSize:11))])),Text(money(_n(x['amount'])),style:TextStyle(color:_reportOrange,fontWeight:FontWeight.w900,fontSize:17))]),SizedBox(height:11),Row(children:[_tag(Icons.category_outlined,categoryName('${x['category']}')),_tag(Icons.payments_outlined,'${x['method_name']??'طريقة غير محددة'}'),_tag(Icons.account_balance_wallet_outlined,'${x['cashbox_name']??'صندوق غير محدد'}'),Spacer(),Container(padding:EdgeInsets.symmetric(horizontal:9,vertical:5),decoration:BoxDecoration(color:color.withValues(alpha: .12),borderRadius:BorderRadius.circular(9)),child:Text(statusName(x['status']),style:TextStyle(color:color,fontWeight:FontWeight.w900,fontSize:10)))])])));}
   IconData _expenseIcon(String k)=>switch(k){'fuel'=>Icons.local_gas_station_rounded,'maintenance'=>Icons.build_rounded,'parts'=>Icons.settings_rounded,'oil'||'grease'=>Icons.opacity_rounded,'transport'=>Icons.local_shipping_rounded,'workers'||'partners'=>Icons.groups_rounded,_=>Icons.receipt_long_rounded};
   Widget _tag(IconData icon,String text)=>Padding(padding:EdgeInsetsDirectional.only(end:9),child:Row(mainAxisSize:MainAxisSize.min,children:[Icon(icon,size:14,color:_reportOlive),SizedBox(width:4),Text(text,style:TextStyle(color:_reportInk.withValues(alpha: .62),fontSize:10))]));
-  @override Widget build(BuildContext context){final total=rows.fold<int>(0,(s,x)=>s+_n(x['amount']));final posted=rows.where((x)=>x['status']=='posted').fold<int>(0,(s,x)=>s+_n(x['amount']));final cancelled=rows.where((x)=>x['status']=='cancelled').length;return Directionality(textDirection:TextDirection.rtl,child:Scaffold(backgroundColor:_reportCream,appBar:AppBar(backgroundColor:_reportCream,elevation:0,foregroundColor:_reportInk,title:Text('المصروفات النثرية والتشغيلية',style:TextStyle(fontWeight:FontWeight.w900)),actions:[IconButton(onPressed:_load,tooltip:'تحديث',icon:Icon(Icons.refresh_rounded)),Padding(padding:EdgeInsetsDirectional.only(end:10),child:ReportPdfLongPress(
+  @override Widget build(BuildContext context){final total=rows.fold<int>(0,(s,x)=>s+_n(x['amount']));final posted=rows.where((x)=>x['status']=='posted').fold<int>(0,(s,x)=>s+_n(x['amount']));final cancelled=rows.where((x)=>x['status']=='cancelled').length;return Directionality(textDirection:TextDirection.rtl,child:Scaffold(backgroundColor:_reportCream,appBar:AppBar(backgroundColor:_reportCream,elevation:0,foregroundColor:_reportInk,title:Text(expenseSystemType=='diesel'?'مصروفات تشغيل الديزل':expenseSystemType=='solar'?'مصروفات المنظومة الشمسية':'مصروفات الديزل والشمس معًا',style:TextStyle(fontWeight:FontWeight.w900)),actions:[IconButton(onPressed:_load,tooltip:'تحديث',icon:Icon(Icons.refresh_rounded)),Padding(padding:EdgeInsetsDirectional.only(end:10),child:ReportPdfLongPress(
   onLongPress: () => ReportPdfPreviewService.shareOnLongPress(_print),
   child: FilledButton.icon(onPressed:_print,style:FilledButton.styleFrom(backgroundColor:_reportOliveDark,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(13))),icon:Icon(Icons.picture_as_pdf_rounded,size:18),label:Text('PDF')),
-))]),body:loading?Center(child:CircularProgressIndicator()):error!=null?ErrorBox(error!):ListView(padding:EdgeInsets.fromLTRB(18,4,18,30),children:[Container(padding:EdgeInsets.all(21),decoration:BoxDecoration(gradient:LinearGradient(colors:[_reportOliveDark,_reportOlive]),borderRadius:BorderRadius.circular(27)),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('لوحة المصروفات',style:TextStyle(color:Colors.white.withValues(alpha: .72),fontSize:12)),SizedBox(height:6),Text('النثرية والتشغيلية',style:TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w900)),SizedBox(height:7),Text('التصنيف والمبلغ والصندوق وطريقة الدفع لكل عملية',style:TextStyle(color:Colors.white.withValues(alpha: .82),fontSize:11))]),),Icon(Icons.receipt_long_rounded,color:Colors.white,size:46)])),SizedBox(height:14),Container(padding:EdgeInsets.all(14),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20),border:Border.all(color:_reportLine)),child:Column(children:[TextField(onChanged:(v)=>setState(()=>search=v),decoration:InputDecoration(labelText:'بحث في البيان أو التصنيف أو الصندوق',prefixIcon:Icon(Icons.search_rounded),border:OutlineInputBorder())),SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[DropdownButtonFormField<String>(initialValue:category,items:[DropdownMenuItem<String>(value:null,child:Text('كل التصنيفات')),for(final v in ['workers','partners','fuel','oil','grease','maintenance','parts','transport','admin','other'])DropdownMenuItem(value:v,child:Text(categoryName(v)))],onChanged:(v){setState(()=>category=v);_load();},decoration:InputDecoration(labelText:'التصنيف',border:OutlineInputBorder())),DropdownButtonFormField<String>(initialValue:status,items:[DropdownMenuItem<String>(value:null,child:Text('كل الحالات')),for(final v in ['posted','cancelled','new','scheduled'])DropdownMenuItem(value:v,child:Text(statusName(v)))],onChanged:(v){setState(()=>status=v);_load();},decoration:InputDecoration(labelText:'الحالة',border:OutlineInputBorder())),OutlinedButton.icon(onPressed:()=>_pick(true),icon:Icon(Icons.calendar_today_rounded,size:16),label:Text(from==null?'من تاريخ':'من ${_date(from)}')),OutlinedButton.icon(onPressed:()=>_pick(false),icon:Icon(Icons.event_rounded,size:16),label:Text(to==null?'إلى تاريخ':'إلى ${_date(to)}')),
+))]),body:loading?Center(child:CircularProgressIndicator()):error!=null?ErrorBox(error!):ListView(padding:EdgeInsets.fromLTRB(18,4,18,30),children:[Container(padding:EdgeInsets.all(21),decoration:BoxDecoration(gradient:LinearGradient(colors:[_reportOliveDark,_reportOlive]),borderRadius:BorderRadius.circular(27)),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('لوحة المصروفات',style:TextStyle(color:Colors.white.withValues(alpha: .72),fontSize:12)),SizedBox(height:6),Text(expenseSystemType=='diesel'?'مصروفات تشغيل الديزل':expenseSystemType=='solar'?'مصروفات المنظومة الشمسية':'مصروفات الديزل والشمس معًا',style:TextStyle(color:Colors.white,fontSize:23,fontWeight:FontWeight.w900)),SizedBox(height:7),Text('التصنيف والمبلغ والصندوق وطريقة الدفع لكل عملية',style:TextStyle(color:Colors.white.withValues(alpha: .82),fontSize:11))]),),Icon(Icons.receipt_long_rounded,color:Colors.white,size:46)])),SizedBox(height:14),Container(padding:EdgeInsets.all(14),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20),border:Border.all(color:_reportLine)),child:Column(children:[TextField(onChanged:(v)=>setState(()=>search=v),decoration:InputDecoration(labelText:'بحث في البيان أو التصنيف أو الصندوق',prefixIcon:Icon(Icons.search_rounded),border:OutlineInputBorder())),SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[if(widget.allowSourceSwitch)Wrap(spacing:7,runSpacing:7,children:[
+ChoiceChip(label:Text('ديزل فقط'),selected:expenseSystemType=='diesel',onSelected:(v){if(v){setState(()=>expenseSystemType='diesel');_load();}}),
+ChoiceChip(label:Text('شمسي فقط'),selected:expenseSystemType=='solar',onSelected:(v){if(v){setState(()=>expenseSystemType='solar');_load();}}),
+ChoiceChip(label:Text('الاثنان معًا'),selected:expenseSystemType=='all',onSelected:(v){if(v){setState(()=>expenseSystemType='all');_load();}}),
+]),DropdownButtonFormField<String>(initialValue:category,items:[DropdownMenuItem<String>(value:null,child:Text('كل التصنيفات')),for(final v in ['workers','partners','fuel','oil','grease','maintenance','parts','transport','admin','other'])DropdownMenuItem(value:v,child:Text(categoryName(v)))],onChanged:(v){setState(()=>category=v);_load();},decoration:InputDecoration(labelText:'التصنيف',border:OutlineInputBorder())),DropdownButtonFormField<String>(initialValue:status,items:[DropdownMenuItem<String>(value:null,child:Text('كل الحالات')),for(final v in ['posted','cancelled','new','scheduled'])DropdownMenuItem(value:v,child:Text(statusName(v)))],onChanged:(v){setState(()=>status=v);_load();},decoration:InputDecoration(labelText:'الحالة',border:OutlineInputBorder())),OutlinedButton.icon(onPressed:()=>_pick(true),icon:Icon(Icons.calendar_today_rounded,size:16),label:Text(from==null?'من تاريخ':'من ${_date(from)}')),OutlinedButton.icon(onPressed:()=>_pick(false),icon:Icon(Icons.event_rounded,size:16),label:Text(to==null?'إلى تاريخ':'إلى ${_date(to)}')),
         ...reportQuickRangeButtons(
           context,
           onSelected: (rangeFrom, rangeTo) {
@@ -14027,6 +14382,7 @@ class InvoicesReportPage extends StatefulWidget {
 
 class _InvoicesReportPageState extends State<InvoicesReportPage> {
   List<Map<String, Object?>> rows = [];
+  List<Map<String, Object?>> downtimeRows = [];
   DateTime? from, to;
   String search = '';
   String hybridSourceFilter = 'all';
@@ -14075,13 +14431,11 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     return (minutes - _n(row['cloud_minutes'])).clamp(0, 100000000).toInt();
   }
 
-  String _duration(Object? value) =>
-      _n(value).clamp(0, 100000000).toString();
-
   String _hoursMinutes(Object? value) {
     final minutes = _n(value).clamp(0, 100000000);
     return '${minutes ~/ 60} ساعة و ${minutes % 60} دقيقة';
   }
+  String _duration(Object? value) => _hoursMinutes(value);
   String _money(Object? value) => NumberFormat('#,##0').format(_n(value));
 
   Future<void> _load() async {
@@ -14089,9 +14443,22 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     try {
       final settings = await widget.r.settings();
       final result = await widget.r.report('invoices', from: from, to: to, systemType: 'all');
+      List<Map<String,Object?>> downtimeResult = [];
+      try {
+        final stationId = await widget.r.accounting.currentStationId();
+        final downtimeClauses = <String>['station_id=?'];
+        final downtimeArgs = <Object?>[stationId];
+        if (from != null) { downtimeClauses.add('start_datetime>=?'); downtimeArgs.add(from!.toIso8601String()); }
+        if (to != null) { downtimeClauses.add('start_datetime<?'); downtimeArgs.add(to!.add(const Duration(days:1)).toIso8601String()); }
+        downtimeResult = await widget.r.db.rawQuery(
+          'SELECT * FROM downtime_records WHERE ${downtimeClauses.join(' AND ')} ORDER BY start_datetime,id',
+          downtimeArgs,
+        );
+      } catch (_) { downtimeResult = []; }
       if (mounted) {
         setState(() {
           rows = result;
+          downtimeRows = downtimeResult;
           _reportSystemType = settings['system_type'] ?? 'diesel';
           partialHour = settings['partial_hour'] != 'false';
           useSpecialMinuteRateReports =
@@ -14289,6 +14656,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('وقت النهاية يجب أن يكون بعد وقت البداية')),
       );
+      unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
       return;
     }
 
@@ -14394,24 +14762,39 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
 
   Widget _summaryCard(String title, String value, IconData icon, Color color, int delay) =>
       AnimatedContainer(
-        duration: Duration(milliseconds: 280 + delay * 80),
+        duration: Duration(milliseconds: 220 + delay * 35),
         curve: Curves.easeOutCubic,
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.all(13),
         decoration: BoxDecoration(
-          color: _reportSurface,
-          borderRadius: BorderRadius.circular(19),
-          border: Border.all(color: _reportLine),
-          boxShadow: [BoxShadow(color: color.withValues(alpha: .08), blurRadius: 15, offset: const Offset(0, 5))],
+          borderRadius: BorderRadius.circular(22),
+          gradient: LinearGradient(
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+            colors: [color.withValues(alpha: .10), _reportSurface, _reportSurface],
+          ),
+          border: Border.all(color: color.withValues(alpha: .18)),
+          boxShadow: [
+            BoxShadow(color: color.withValues(alpha: .10), blurRadius: 18, offset: const Offset(0, 6)),
+            BoxShadow(color: _reportInk.withValues(alpha: .035), blurRadius: 5, offset: const Offset(0, 2)),
+          ],
         ),
         child: Row(children: [
-          Container(width: 40, height: 40, decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(13)),
-            child: Icon(icon, color: color, size: 21)),
-          const SizedBox(width: 9),
+          Container(
+            width: 42, height: 42,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: [color.withValues(alpha: .18), color.withValues(alpha: .08)]),
+              borderRadius: BorderRadius.circular(15),
+              border: Border.all(color: color.withValues(alpha: .12)),
+            ),
+            child: Icon(icon, color: color, size: 21),
+          ),
+          const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(title, style: TextStyle(color: _reportInk.withValues(alpha: .58), fontSize: 10, fontWeight: FontWeight.w700)),
+            Text(title, style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 10, fontWeight: FontWeight.w800), maxLines: 2, overflow: TextOverflow.ellipsis),
             const SizedBox(height: 5),
-            Text(value, style: TextStyle(color: _reportInk, fontSize: 15, fontWeight: FontWeight.w900), maxLines: 2, overflow: TextOverflow.ellipsis),
+            Text(value, style: TextStyle(color: _reportInk, fontSize: 16, fontWeight: FontWeight.w900, letterSpacing: .1), maxLines: 2, overflow: TextOverflow.ellipsis),
           ])),
+          Container(width: 3, height: 32, decoration: BoxDecoration(color: color.withValues(alpha: .65), borderRadius: BorderRadius.circular(8))),
         ]),
       );
 
@@ -14510,13 +14893,17 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                             _summaryCard('الديزل: المسلّمة', '${_money(sourcePaid(dieselRows))} ريال', Icons.payments_rounded, _reportOrange, 7),
                           ],
                           if (isHybridType3) _summaryCard('إجمالي عدد الفواتير', '${visible.length} فاتورة', Icons.receipt_long_rounded, _reportOliveDark, 8),
-                          _summaryCard('الإجمالي: الساعات والدقائق', _hoursMinutes(totalMinutes), Icons.timer_rounded, _reportOliveDark, 9),
-                          _summaryCard('دقائق الغيم المخصومة', _duration(totalCloudMinutes), Icons.cloud_rounded, _reportOliveDark, 9),
+
+
+
+
+
+
+                          _summaryCard('إجمالي الساعات والدقائق', _hoursMinutes(totalMinutes), Icons.timer_rounded, _reportOliveDark, 9),
+                          _summaryCard('دقائق خصم الغيم', _duration(totalCloudMinutes), Icons.cloud_rounded, _reportOliveDark, 9),
                           _summaryCard('الإيرادات قبل خصم الغيم', '${_money(totalAmountBeforeCloud)} ريال', Icons.price_check_rounded, _reportGreen, 10),
                           _summaryCard('قيمة خصم الغيم', '${_money(totalCloudDeduction)} ريال', Icons.remove_circle_outline_rounded, _reportOrange, 3),
                           _summaryCard('الإيرادات بعد خصم الغيم', '${_money(totalAmount)} ريال', Icons.receipt_long_rounded, _reportGreen, 4),
-                          _summaryCard('أساس العمل بسعر الساعة', '${_money(totalWorkBasis)} ريال', Icons.calculate_outlined, _reportOliveDark, 5),
-                          _summaryCard('صافي فارق العمل المسجل', '${_money(totalWorkDifference)} ريال', Icons.trending_up_rounded, _reportOrange, 6),
                           _summaryCard('المسلّمة', '${_money(totalPaid)} ريال', Icons.payments_rounded, _reportOrange, 11),
                           if (isHybridType3) _summaryCard('المتبقي الإجمالي', '${_money(totalAmount - totalPaid)} ريال', Icons.account_balance_wallet_rounded, _reportOrange, 12),
                           if (isHybridType3) _summaryCard('استهلاك الديزل (لتر)', DieselQuantity.format(dieselRows.fold<num>(0, (sum, row) => sum + ((row['diesel_consumption_liters'] as num?) ?? 0))), Icons.local_gas_station, _reportOrange, 13),
@@ -14528,33 +14915,76 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                                     ? cards.skip(4).take(4).toList()
                                     : cards.skip(8).toList())
                             : cards;
-                        return Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (isHybridType3) ...[
-                              SegmentedButton<int>(
-                                segments: const [
-                                  ButtonSegment(value: 0, label: Text('الشمس'), icon: Icon(Icons.sunny)),
-                                  ButtonSegment(value: 1, label: Text('الديزل'), icon: Icon(Icons.local_gas_station)),
-                                  ButtonSegment(value: 2, label: Text('الإجمالي'), icon: Icon(Icons.analytics_outlined)),
-                                ],
-                                selected: {_hybridSummaryTab},
-                                onSelectionChanged: (values) => setState(() => _hybridSummaryTab = values.first),
+                        return Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: _reportSurface,
+                            borderRadius: BorderRadius.circular(24),
+                            border: Border.all(color: _reportLine),
+                            boxShadow: [
+                              BoxShadow(
+                                color: _reportOliveDark.withValues(alpha: .08),
+                                blurRadius: 18,
+                                offset: const Offset(0, 5),
                               ),
-                              const SizedBox(height: 10),
                             ],
-                            Wrap(
-                              spacing: 8,
-                              runSpacing: 8,
-                              children: [
-                                for (var i = 0; i < selectedCards.length; i++)
-                                  SizedBox(
-                                    width: compact ? constraints.maxWidth : (constraints.maxWidth - 16) / 3,
-                                    child: selectedCards[i],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [
+                                  Container(
+                                    padding: const EdgeInsets.all(9),
+                                    decoration: BoxDecoration(
+                                      color: _reportOliveDark.withValues(alpha: .09),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Icon(Icons.analytics_rounded, color: _reportOliveDark),
                                   ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      'ملخص التقرير',
+                                      style: TextStyle(
+                                        color: _reportInk,
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w900,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    '${selectedCards.length} بطاقة',
+                                    style: TextStyle(color: _reportInk.withValues(alpha: .55), fontSize: 11),
+                                  ),
+                                ],
+                              ),
+                              if (isHybridType3) ...[
+                                const SizedBox(height: 12),
+                                SegmentedButton<int>(
+                                  segments: const [
+                                    ButtonSegment(value: 0, label: Text('الشمس'), icon: Icon(Icons.sunny)),
+                                    ButtonSegment(value: 1, label: Text('الديزل'), icon: Icon(Icons.local_gas_station)),
+                                    ButtonSegment(value: 2, label: Text('الإجمالي'), icon: Icon(Icons.analytics_outlined)),
+                                  ],
+                                  selected: {_hybridSummaryTab},
+                                  onSelectionChanged: (values) => setState(() => _hybridSummaryTab = values.first),
+                                ),
                               ],
-                            ),
-                          ],
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                children: [
+                                  for (var i = 0; i < selectedCards.length; i++)
+                                    SizedBox(
+                                      width: compact ? constraints.maxWidth : (constraints.maxWidth - 44) / 3,
+                                      child: selectedCards[i],
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ),
                         );
                       }),
                       const SizedBox(height: 8),
@@ -14651,6 +15081,30 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                             ),
                           ),
                         ),
+                      if (downtimeRows.isNotEmpty) ...[
+                        const SizedBox(height: 12),
+                        Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(18), border: Border.all(color: _reportLine)),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Row(children: [
+                              Icon(Icons.pause_circle_outline_rounded, color: _reportOliveDark),
+                              const SizedBox(width: 8),
+                              Text('فترات الطفّي', style: TextStyle(color: _reportInk, fontSize: 17, fontWeight: FontWeight.w900)),
+                              const Spacer(),
+                              Text('${downtimeRows.length} سجل', style: TextStyle(color: _reportInk.withValues(alpha: .6))),
+                            ]),
+                            const SizedBox(height: 8),
+                            for (final downtime in downtimeRows)
+                              ListTile(
+                                contentPadding: EdgeInsets.zero,
+                                leading: const Icon(Icons.pause_circle_filled),
+                                title: const Text('طافية', style: TextStyle(fontWeight: FontWeight.w800)),
+                                subtitle: Text('${DateFormat('yyyy/MM/dd').format(DateTime.parse('${downtime['start_datetime']}'))} • من ${_time(downtime['start_datetime'])} إلى ${DateFormat('yyyy/MM/dd').format(DateTime.parse('${downtime['end_datetime']}'))} • ${_time(downtime['end_datetime'])}${(downtime['notes']??'').toString().trim().isEmpty?'':'\n${downtime['notes']}'}'),
+                              ),
+                          ]),
+                        ),
+                      ],
                       const SizedBox(height: 14),
                       Wrap(spacing: 10, runSpacing: 10, children: [
                         ReportPdfLongPress(
@@ -15165,7 +15619,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
       ]),
     );
   }
-  @override Widget build(BuildContext context){final revenue=_n(summary['revenue']);final expenses=_n(summary['expenses']);final workers=_n(summary['workers']);final workerDue=_n(summary['worker_due']);final partnerDue=_n(summary['partner_due']);final profit=_n(summary['distributable']);final totalShares=partners.where((p)=>(p['active'] as num?)?.toInt()==1).fold<double>(0.0,(sum,p)=>sum+((p['basis'] as num?)?.toDouble()??0.0));final q=partnerSearch.trim().toLowerCase();final visiblePartners=partners.where((p)=>q.isEmpty||'${p['name']??''}'.toLowerCase().contains(q)).toList();return Directionality(textDirection:TextDirection.rtl,child:Scaffold(backgroundColor:_reportCream,appBar:AppBar(backgroundColor:_reportCream,elevation:0,foregroundColor:_reportInk,title:Text('صافي الأرباح والتوزيعات',style:TextStyle(fontWeight:FontWeight.w900)),actions:[IconButton(onPressed:_load,tooltip:'تحديث',icon:Icon(Icons.refresh_rounded)),FilledButton.icon(onPressed:loading ? null : _postDistribution,style:FilledButton.styleFrom(backgroundColor:_reportGreen,foregroundColor:Colors.white),icon:Icon(Icons.account_balance_rounded,size:18),label:Text('ترحيل التوزيع')),Padding(padding:EdgeInsetsDirectional.only(end:10),child:ReportPdfLongPress(
+  @override Widget build(BuildContext context){final expenses=_n(summary['expenses']);final workers=_n(summary['workers']);final workerDue=_n(summary['worker_due']);final partnerDue=_n(summary['partner_due']);final profit=_n(summary['distributable']);final totalShares=partners.where((p)=>(p['active'] as num?)?.toInt()==1).fold<double>(0.0,(sum,p)=>sum+((p['basis'] as num?)?.toDouble()??0.0));final q=partnerSearch.trim().toLowerCase();final visiblePartners=partners.where((p)=>q.isEmpty||'${p['name']??''}'.toLowerCase().contains(q)).toList();return Directionality(textDirection:TextDirection.rtl,child:Scaffold(backgroundColor:_reportCream,appBar:AppBar(backgroundColor:_reportCream,elevation:0,foregroundColor:_reportInk,title:Text('صافي الأرباح والتوزيعات',style:TextStyle(fontWeight:FontWeight.w900)),actions:[IconButton(onPressed:_load,tooltip:'تحديث',icon:Icon(Icons.refresh_rounded)),FilledButton.icon(onPressed:loading ? null : _postDistribution,style:FilledButton.styleFrom(backgroundColor:_reportGreen,foregroundColor:Colors.white),icon:Icon(Icons.account_balance_rounded,size:18),label:Text('ترحيل التوزيع')),Padding(padding:EdgeInsetsDirectional.only(end:10),child:ReportPdfLongPress(
   onLongPress: () => ReportPdfPreviewService.shareOnLongPress(_print),
   child: FilledButton.icon(onPressed:_print,style:FilledButton.styleFrom(backgroundColor:_reportOliveDark,foregroundColor:Colors.white,shape:RoundedRectangleBorder(borderRadius:BorderRadius.circular(13))),icon:Icon(Icons.picture_as_pdf_rounded,size:18),label:Text('PDF')),
 ))]),body:loading?Center(child:CircularProgressIndicator()):error!=null?ErrorBox(error!):ListView(padding:EdgeInsets.fromLTRB(18,4,18,30),children:[Container(padding:EdgeInsets.all(21),decoration:BoxDecoration(gradient:LinearGradient(colors:[_reportOliveDark,_reportOlive]),borderRadius:BorderRadius.circular(27)),child:Row(children:[Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('لوحة الربح والتوزيع',style:TextStyle(color:Colors.white.withValues(alpha: .72),fontSize:12)),SizedBox(height:6),Text('صافي الأرباح القابل للتوزيع',style:TextStyle(color:Colors.white,fontSize:22,fontWeight:FontWeight.w900)),SizedBox(height:7),Text('الإيرادات − المصروفات العامة − مستحقات العمال',style:TextStyle(color:Colors.white.withValues(alpha: .82),fontSize:11))]),),Icon(Icons.pie_chart_rounded,color:Colors.white,size:46)])),SizedBox(height:14),Container(padding:EdgeInsets.all(14),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(20),border:Border.all(color:_reportLine)),child:Wrap(spacing:8,runSpacing:8,children:[OutlinedButton.icon(onPressed:()=>_pick(true),icon:Icon(Icons.calendar_today_rounded,size:16),label:Text('من ${from.day}/${from.month}/${from.year}')),OutlinedButton.icon(onPressed:()=>_pick(false),icon:Icon(Icons.event_rounded,size:16),label:Text('إلى ${to.day}/${to.month}/${to.year}')),
@@ -15179,7 +15633,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
           spacing: 8,
           runSpacing: 8,
           children: [
-            _kpi('إجمالي الإيرادات',_money(revenue),Icons.trending_up_rounded,_reportGreen),
+            _kpi('إجمالي الإيرادات بعد خصم الغيم',_money(_n(irrigationAudit['irrigation_net_total'])),Icons.trending_up_rounded,_reportGreen),
             _kpi('المصروفات العامة',_money(expenses),Icons.receipt_long_rounded,_reportOrange),
             _kpi('مصروف أجور الفترة',_money(workers),Icons.engineering_rounded,_reportOliveDark),
             _kpi('إجمالي مستحقات العمال',_money(workerDue),Icons.badge_rounded,_reportOliveDark),
@@ -15655,9 +16109,14 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
           ? '${p['ownership_percentage'] ?? 0}%'
           : '${p['shares_count'] ?? 0} حصة';
 
-      final profitTotalRow = rows.where((x) => x['type'] == 'partner_profit_total').firstOrNull;
-      final orderedRows = rows.where((x) => x['type'] != 'partner_profit_total').toList().reversed.toList();
-      if (profitTotalRow != null) orderedRows.add(profitTotalRow);
+      final profitTotalRow = partnerStatementPdfNetProfitSummary(rows);
+      final orderedRows = rows
+          .where((row) => row['type'] != 'partner_profit_total')
+          .toList()
+          .reversed
+          .toList();
+      // Keep the profit summary out of the transaction list; it is rendered
+      // in its own section after the real financial movements.
       // The PDF footer must also ignore informational rows with no balance.
       final closingRow = profitTotalRow ??
           orderedRows.where(PartyStatementBalanceDisplay.hasBalance).lastOrNull;
@@ -15680,6 +16139,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
           balanceText,
         ]);
       }
+      final pdfFinancialRows = partnerStatementPdfFinancialMovements(rows);
       String amountText(Object? value) => NumberFormat('#,##0').format((value as num?)?.round() ?? 0);
       final now = AppClock.now();
       final periodLabel = 'الفترة: ${from == null ? 'البداية' : DateFormat('yyyy/MM/dd').format(from!)} إلى ${to == null ? 'حتى اليوم' : DateFormat('yyyy/MM/dd').format(to!)}';
@@ -15706,8 +16166,8 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
         footerTotalRow: [
           'إجمالي الحركات / الرصيد النهائي',
           '',
-          amountText(rows.where((row) => row['type'] != 'partner_profit_total' && row['type'] != 'partner_irrigation_info').fold<int>(0, (sum, row) => sum + _n(row['lah']))),
-          amountText(rows.where((row) => row['type'] != 'partner_profit_total' && row['type'] != 'partner_irrigation_info').fold<int>(0, (sum, row) => sum + _n(row['alayh']))),
+          amountText(pdfFinancialRows.fold<int>(0, (sum, row) => sum + _n(row['lah']))),
+          amountText(pdfFinancialRows.fold<int>(0, (sum, row) => sum + _n(row['alayh']))),
           closingRow == null
               ? '—'
               : PartyStatementBalanceDisplay.format(
@@ -15715,6 +16175,19 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
                   money: (value) => NumberFormat('#,##0').format(value),
                 ),
         ],
+        additionalSections: profitTotalRow == null
+            ? const []
+            : [
+                OfficialReportTableSection(
+                  title: 'إجمالي أرباح الشريك (مستقل عن الحركات)',
+                  columns: const ['البيان', 'له', 'عليه'],
+                  rows: [[
+                    'إجمالي أرباح الشريك',
+                    amountText(profitTotalRow['lah']),
+                    amountText(profitTotalRow['alayh']),
+                  ]],
+                ),
+              ],
         minTableRows: 8,
       );
     } catch (e) {
@@ -15733,10 +16206,10 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
       final args=<Object?>[station,selectedId];var f='';if(start!=null){f+=' AND date(i.date)>=date(?)';args.add(start.toIso8601String());}if(end!=null){f+=' AND date(i.date)<date(?)';args.add(end.toIso8601String());}
       final ir=await widget.r.db.rawQuery('''SELECT CASE WHEN i.system_type='equivalent_hybrid' THEN COALESCE(i.hybrid_source,'') ELSE i.system_type END source_type,COUNT(*) operations,COALESCE(SUM(i.chargeable_minutes),SUM(i.minutes)) minutes,COALESCE(SUM(i.total_amount),0) amount FROM irrigations i WHERE i.station_id=? AND i.partner_id=? AND i.party_type='partner' AND COALESCE(i.status,'')!='cancelled' $f GROUP BY CASE WHEN i.system_type='equivalent_hybrid' THEN COALESCE(i.hybrid_source,'') ELSE i.system_type END''',args);
       int agg(String source,String field)=>ir.where((x)=>'${x['source_type']}'==source).fold<int>(0,(s,x)=>s+_n(x[field]));
-      final fin=rows.where((x)=>!const {'partner_irrigation_info','opening_balance','carried_balance','current_balance'}.contains(x['type'])).toList().reversed;
+      final fin=partnerStatementPdfFinancialMovements(rows).reversed.toList();
       final lh=fin.fold<int>(0,(s,x)=>s+_n(x['lah']));final ah=fin.fold<int>(0,(s,x)=>s+_n(x['alayh']));
       final table=<List<String>>[];for(final x in fin){table.add([_date(x['date']),'${x['description']??_type(x['type'])}',_n(x['lah'])==0?'—':money(_n(x['lah'])),_n(x['alayh'])==0?'—':money(_n(x['alayh'])),PartyStatementBalanceDisplay.format(x,money:(v)=>NumberFormat('#,##0').format(v))]);}
-      final close=rows.where((x)=>x['type']=='partner_profit_total').firstOrNull;final now=AppClock.now();String fmt(int v)=>NumberFormat('#,##0').format(v);
+      final close=partnerStatementPdfNetProfitSummary(rows);final now=AppClock.now();String fmt(int v)=>NumberFormat('#,##0').format(v);
       await OfficialReportTemplate.preview(rightHeader1:cfg['station_name']??'منظومة السقيا',rightHeader2:cfg['organization_name']??'الإدارة المالية',rightHeader3:'النوع الثالث — شمسي وديزل',date:DateFormat('yyyy/MM/dd').format(now),refNumber:'HP-${DateFormat('yyMMdd-HHmm').format(now)}',attachments:'الفترة: ${from==null?'من البداية':DateFormat('yyyy/MM/dd').format(from!)} إلى ${to==null?'حتى اليوم':DateFormat('yyyy/MM/dd').format(to!)}',reportTitle:'كشف حساب الشريك — ${p['name']??''}',summaryBoxes:[
         StatBoxData(number:'1',title:'سقايات شمسي',value:'${agg('solar','operations')} • ${(agg('solar','minutes')/60).toStringAsFixed(2)} ساعة',isBlueTint:true),
         StatBoxData(number:'2',title:'قيمة شمسي',value:'${fmt(agg('solar','amount'))} ريال'),
@@ -15745,7 +16218,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
         StatBoxData(number:'5',title:'له بالحركات',value:'${fmt(lh)} ريال'),StatBoxData(number:'6',title:'عليه بالحركات',value:'${fmt(ah)} ريال',isBlueTint:true),
         StatBoxData(number:'7',title:'رصيد نهاية الفترة',value:PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round())),isLarge:true),
         StatBoxData(number:'8',title:'الرصيد الحالي',value:PartyStatementBalanceDisplay.format({'balance':_n(summary['balance'])},money:(v)=>fmt(v.round()))),
-      ],columns:const ['التاريخ','البيان','له','عليه','الرصيد'],rows:table,footerTotalRow:['الإجمالي','','${fmt(lh)}','${fmt(ah)}',PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round()))],pageFormat:PdfPageFormat.a4.landscape,minTableRows:6);
+      ],columns:const ['التاريخ','البيان','له','عليه','الرصيد'],rows:table,footerTotalRow:['إجمالي الحركات','','${fmt(lh)}','${fmt(ah)}',PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round()))],additionalSections:close==null?const []:[OfficialReportTableSection(title:'إجمالي أرباح الشريك (مستقل عن الحركات)',columns:const ['البيان','له','عليه'],rows:[['إجمالي أرباح الشريك',fmt(_n(close['lah'])),fmt(_n(close['alayh']))]])],pageFormat:PdfPageFormat.a4.landscape,minTableRows:6);
     }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}
   }
   Map<String,Object?>? get partner=>selectedId==null?null:partners.cast<Map<String,Object?>>().firstWhere((x)=>x['id']==selectedId,orElse:()=>{});
@@ -16909,6 +17382,72 @@ class _SettingsState extends State<SettingsPage> {
     );
   }
 
+  String _solarSettingValue(String key) => s[key] ??
+      (key == SolarOperatingHours.sunriseKey
+          ? SolarOperatingHours.defaultSunrise
+          : SolarOperatingHours.defaultSunset);
+
+  Future<void> _editSolarTime(String key, String label) async {
+    final initial = SolarOperatingHours.parseTime(_solarSettingValue(key));
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: initial.hour, minute: initial.minute),
+      helpText: label,
+      builder: (context, child) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: child ?? const SizedBox.shrink(),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final value = SolarOperatingHours.formatTime(picked.hour, picked.minute);
+    final candidateSunrise = key == SolarOperatingHours.sunriseKey
+        ? value
+        : _solarSettingValue(SolarOperatingHours.sunriseKey);
+    final candidateSunset = key == SolarOperatingHours.sunsetKey
+        ? value
+        : _solarSettingValue(SolarOperatingHours.sunsetKey);
+    final validation = SolarOperatingHours.validateWindow(candidateSunrise, candidateSunset);
+    if (validation != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(validation)));
+      return;
+    }
+    if (!await runGuarded(context, () => widget.r.setSetting(key, value))) return;
+    await load();
+  }
+
+  Widget _solarHoursGroup() => SettingGroup(
+    title: 'ساعات تشغيل الطاقة الشمسية',
+    children: [
+      ListTile(
+        leading: const Icon(Icons.wb_sunny_outlined),
+        title: const Text('بداية السماح (الشروق)'),
+        subtitle: Text(_solarSettingValue(SolarOperatingHours.sunriseKey)),
+        trailing: const Icon(Icons.edit),
+        onTap: () => _editSolarTime(
+          SolarOperatingHours.sunriseKey,
+          'تحديد بداية السماح بالسقاية الشمسية',
+        ),
+      ),
+      ListTile(
+        leading: const Icon(Icons.nights_stay_outlined),
+        title: const Text('نهاية السماح (الغروب)'),
+        subtitle: Text(_solarSettingValue(SolarOperatingHours.sunsetKey)),
+        trailing: const Icon(Icons.edit),
+        onTap: () => _editSolarTime(
+          SolarOperatingHours.sunsetKey,
+          'تحديد نهاية السماح بالسقاية الشمسية',
+        ),
+      ),
+      const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+        child: Text(
+          'تمنع السقايات الشمسية قبل بداية السماح أو بعد نهايته. يجب أن تكون بداية التشغيل قبل نهاية التشغيل في اليوم نفسه. النوع الثالث يطبق هذا القيد عند اختيار شمسي فقط، ولا يؤثر على الديزل.',
+          style: TextStyle(fontSize: 12, height: 1.5),
+        ),
+      ),
+    ],
+  );
+
   Widget _pumpSettingTile() => ListTile(
     title: const Text('المضخة المستخدمة في السقي'),
     subtitle: Text(s['pump_name'] ?? 'غير محددة'),
@@ -17026,8 +17565,34 @@ class _SettingsState extends State<SettingsPage> {
 
   Widget boolTile(String k, String label, {bool defaultValue = false}) => SwitchListTile.adaptive(
     title: Text(label),
+    subtitle: k == 'sound_notifications'
+        ? Text((s[k] ?? 'true') == 'true'
+            ? 'الأصوات القصيرة مفعّلة للأحداث المهمة فقط. يمكنك إيقافها نهائيًا من هنا.'
+            : 'كل الأصوات داخل التطبيق متوقفة؛ لن تُفعّل تلقائيًا.')
+        : null,
     value: (s[k] ?? (defaultValue ? 'true' : 'false')) == 'true',
     onChanged: (v) async {
+      if (k == 'sound_notifications') {
+        try {
+          await widget.r.setSetting(k, v ? 'true' : 'false');
+          await load(); // Apply the persisted mute state before any feedback.
+          if (v) {
+            await AudioFeedbackService.play(
+              AudioFeedbackEvent.success,
+              enabled: AppPrefs.current.sound,
+            );
+          }
+        } catch (e) {
+          await AudioFeedbackService.play(
+            AudioFeedbackEvent.error,
+            enabled: AppPrefs.current.sound,
+          );
+          if (mounted) ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text('تعذر حفظ إعداد الصوت: ${friendlyError(e)}')),
+          );
+        }
+        return;
+      }
       if (!await runGuarded(
         context,
         () => widget.r.setSetting(k, v ? 'true' : 'false'),
@@ -17172,6 +17737,7 @@ class _SettingsState extends State<SettingsPage> {
             title: 'بيانات المحطة',
             children: [
               setTile('station_name', 'اسم المحطة'),
+              setTile('organization_name', 'اسم المؤسسة / الإدارة'),
               _pumpSettingTile(),
               setTile('address', 'العنوان'),
               setTile('phone', 'الهاتف'),
@@ -17229,6 +17795,9 @@ class _SettingsState extends State<SettingsPage> {
               ]),
             ],
           ),
+          if ((s['system_type'] ?? 'diesel') == 'solar' ||
+              (s['system_type'] ?? 'diesel') == 'equivalent_hybrid')
+            _solarHoursGroup(),
           SettingGroup(
             title: 'الطابور والجلسات',
             children: [
@@ -17267,6 +17836,17 @@ class _SettingsState extends State<SettingsPage> {
             title: 'قنوات الإشعارات وقوالبها',
             children: [
               boolTile('sound_notifications', 'التنبيهات الصوتية'),
+              boolTile('irrigation_time_voice', 'إعلان وقت السقاية (من إلى)', defaultValue: true),
+              const Divider(height: 8),
+              boolTile('welcome_voice', 'إعلان الترحيب عند أول تشغيل', defaultValue: true),
+              boolTile('diesel_alert_voice', 'تنبيه الديزل', defaultValue: true),
+              boolTile('irrigation_duration_voice', 'إعلان مدة السقاية', defaultValue: true),
+              boolTile('conflict_owner_voice', 'تنبيه تعارض اسم السقاية', defaultValue: true),
+              boolTile('end_before_start_voice', 'تنبيه وقت النهاية قبل البداية', defaultValue: true),
+              boolTile('money_voice', 'إعلان القبض والصرف والمصروفات', defaultValue: true),
+              boolTile('worker_salary_voice', 'تنبيه استحقاق راتب العامل', defaultValue: true),
+              boolTile('partner_share_voice', 'تنبيه استحقاق حصة الشريك', defaultValue: true),
+              boolTile('oil_change_voice', 'تنبيه تغيير الزيت', defaultValue: true),
               boolTile('popup_notifications', 'النوافذ المنبثقة'),
               FilledButton.tonalIcon(
                 onPressed: () async {

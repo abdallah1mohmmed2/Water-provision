@@ -83,7 +83,7 @@ void main() {
       testWidgets('PDF choice report=$report share=$share uses same callback', (tester) async {
         final calls = <(String, bool)>[];
         await tester.pumpWidget(MaterialApp(home: Scaffold(body: Builder(builder: (context) => TextButton(
-          onPressed: () => showPartyPdfChoices(context, name: 'الشخص المحدد', dieselEnabled: true, hybridSystem: false, generate: (water) async {
+          onPressed: () => showPartyPdfChoices(context, name: 'الشخص المحدد', dieselEnabled: true, hybridSystem: false, generate: (water, from, to) async {
             calls.add((water, ReportPdfPreviewService.sharingFromLongPress));
           }),
           child: const Text('PDF'),
@@ -99,6 +99,10 @@ void main() {
           'diesel' => 'المسلّم والمستهلك والمتبقي من الديزل',
           _ => 'كشف حساب هذا الشخص',
         });
+        // Date-range controls increase the sheet height; bring the report
+        // action into the scrollable viewport before interacting with it.
+        await tester.ensureVisible(button);
+        await tester.pumpAndSettle();
         if (share) {
           await tester.longPress(button);
         } else {
@@ -110,6 +114,21 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  }
+
+  for (final partyType in ['beneficiary', 'partner', 'worker']) {
+    testWidgets('$partyType card hides the top cash movement button only', (tester) async {
+      var opened = 0;
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: PartyQuickActions(
+        repository: StationRepository(), partyType: partyType, partyId: 12, name: 'الشخص',
+        onNewIrrigation: () {}, onPayments: () { opened++; },
+      ))));
+      expect(find.text('قبض وصرف'), findsNothing);
+      expect(find.text('سقاية جديدة'), findsOneWidget);
+      expect(find.text('PDF'), findsOneWidget);
+      expect(opened, 0);
+      expect(tester.takeException(), isNull);
+    });
   }
 
   testWidgets('party action buttons wrap at 320 pixels and new irrigation invokes once', (tester) async {
@@ -160,17 +179,81 @@ void main() {
     });
 
     Future<void> waitFor(WidgetTester tester, bool Function() ready) async {
-      for (var n = 0; n < 160 && !ready(); n++) {
-        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      // SQLite FFI and page initialization perform real asynchronous work.
+      // Fake-clock pumps alone never yield to that work, causing false readiness
+      // timeouts across all shortcut cases. Alternate bounded real-time yields
+      // with frame pumps while keeping a finite ~6-second wait.
+      for (var n = 0; n < 150 && !ready(); n++) {
+        await tester.runAsync(() => Future<void>.delayed(
+          const Duration(milliseconds: 40),
+        ));
         await tester.pump(const Duration(milliseconds: 50));
       }
-      expect(ready(), isTrue);
+      expect(ready(), isTrue, reason: 'Widget state did not become ready within 6 seconds.');
+    }
+    Future<void> pumpDialogFrames(WidgetTester tester) async {
+      // PaymentsPage contains recurring timers/animations; avoid unbounded settle.
+      for (var frame = 0; frame < 6; frame++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
     }
     Future<List<Map<String, Object?>>> counts() => app.query('''
       SELECT (SELECT COUNT(*) FROM irrigations) AS irrigations,
              (SELECT COUNT(*) FROM journal_entries) AS journals,
              (SELECT COUNT(*) FROM sync_queue) AS outbox
     ''');
+
+    testWidgets('party cash history shows only selected party and opens edit form', (tester) async {
+      print('PARTY_HISTORY_STAGE: start');
+      final beneficiaries = (await tester.runAsync(repo.beneficiaries))!;
+      print('PARTY_HISTORY_STAGE: beneficiaries loaded');
+      expect(beneficiaries.length, greaterThanOrEqualTo(2));
+      final first = beneficiaries.first;
+      final selected = beneficiaries.last;
+      final methods = (await tester.runAsync(repo.paymentMethods))!;
+      final boxes = (await tester.runAsync(repo.cashboxes))!;
+      print('PARTY_HISTORY_STAGE: methods and boxes loaded');
+      expect(methods, isNotEmpty);
+      expect(boxes, isNotEmpty);
+      final methodId = methods.first['id'] as int;
+      final cashboxId = cashboxForMethod(methods, boxes, methodId, null)!;
+      await tester.runAsync(() => repo.accounting.receivePayment(
+        beneficiaryId: first['id'] as int, amount: 111,
+        paymentMethodId: methodId, cashboxId: cashboxId, userId: 1,
+        referenceNumber: 'HISTORY-OTHER',
+      ));
+      await tester.runAsync(() => repo.accounting.receivePayment(
+        beneficiaryId: selected['id'] as int, amount: 222,
+        paymentMethodId: methodId, cashboxId: cashboxId, userId: 1,
+        referenceNumber: 'HISTORY-SELECTED',
+      ));
+      print('PARTY_HISTORY_STAGE: payments inserted');
+      await tester.pumpWidget(MaterialApp(home: Scaffold(body: PaymentsPage(
+        repo, userId: 1, initialTarget: 'beneficiary',
+        initialPartyId: selected['id'] as int, partyOnly: true,
+      ))));
+      print('PARTY_HISTORY_STAGE: page pumped');
+      // Reference numbers are searchable but intentionally not displayed in the list.
+      // Wait for the selected party's visible row, then verify the amount and isolation.
+      await waitFor(tester, () => find.text('${selected['name']}').evaluate().isNotEmpty);
+      print('PARTY_HISTORY_STAGE: history visible');
+      expect(find.text('111 ريال'), findsNothing);
+      expect(find.text('222 ريال'), findsOneWidget);
+      final edit = find.byTooltip('تعديل سند القبض/الصرف');
+      expect(edit, findsOneWidget);
+      await tester.ensureVisible(edit);
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(edit);
+      print('PARTY_HISTORY_STAGE: edit tapped');
+      await pumpDialogFrames(tester);
+      print('PARTY_HISTORY_STAGE: dialog frames pumped');
+      expect(find.text('تعديل سند قبض/صرف'), findsOneWidget);
+      expect(find.text('222'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.tap(find.text('إلغاء'));
+      await pumpDialogFrames(tester);
+      await tester.pumpWidget(const SizedBox());
+    });
 
     for (final system in ['diesel', 'solar', 'third']) {
       for (final kind in ['beneficiary', 'worker', 'partner']) {

@@ -52,39 +52,60 @@ class MessageTemplateService {
   };
 
   static const dieselFields = [
-    'الديزل المستهلك', 'رصيد الديزل المتبقي', 'ديزل له', 'ديزل عليه',
+    'رصيد الديزل السابق', 'الديزل المستهلك', 'رصيد الديزل المتبقي', 'ديزل له', 'ديزل عليه',
   ];
+
+  static bool _dieselCapable(String? systemType) =>
+      systemType == 'diesel' || systemType == 'equivalent_hybrid';
 
   static List<String> availableFields(String key, {String? systemType}) => [
     ...(fields[key] ?? const <String>[]),
-    if (key == irrigationKey && systemType == 'diesel') ...dieselFields,
+    if (key == irrigationKey && _dieselCapable(systemType)) ...dieselFields,
   ];
 
-  static String defaultFor(String key, {String? systemType}) =>
-      '${defaults[key] ?? ''}${key == irrigationKey && systemType == 'diesel' ? '\nالديزل المستهلك: {الديزل المستهلك}\nرصيد الديزل المتبقي: {رصيد الديزل المتبقي}' : ''}';
-
+  static String defaultFor(String key, {String? systemType}) {
+    final base = defaults[key] ?? '';
+    if (key == irrigationKey && _dieselCapable(systemType)) {
+      final newline = String.fromCharCode(10);
+      return '$base${newline}رصيد الديزل السابق: {رصيد الديزل السابق}${newline}الديزل المستهلك: {الديزل المستهلك}${newline}رصيد الديزل المتبقي: {رصيد الديزل المتبقي}';
+    }
+    return base;
+  }
   static String render(
     Object? savedTemplate,
     String key,
     Map<String, Object?> values, {
     String? systemType,
+    bool? dieselSourceSelected,
   }) {
     // A saved empty template is an explicit deletion, not a request to restore.
     var template = savedTemplate == null
         ? defaultFor(key, systemType: systemType)
         : savedTemplate.toString();
     final knownFields = availableFields(key, systemType: systemType);
-    // Hide fuel-only lines in a template copied from a diesel station. Keep
-    // mixed lines' ordinary fields; unavailable fuel tokens render empty.
-    if (systemType != 'diesel') {
+    final fuelSelected = dieselSourceSelected ?? systemType == 'diesel';
+    // Remove fuel-specific rows for solar-only operation and hybrid solar source.
+    if (key == irrigationKey && !fuelSelected) {
       template = template.split('\n').where((line) {
         final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line).map((m) => m.group(1)!.trim()).toList();
-        return !tokens.any(dieselFields.contains) || tokens.any(knownFields.contains);
+        return !tokens.any(dieselFields.contains);
       }).join('\n');
+    }
+    // Backfill newly introduced fuel fields for older saved templates.
+    // Preserve explicitly empty templates; those are intentionally disabled.
+    if (key == irrigationKey && fuelSelected && template.trim().isNotEmpty &&
+        dieselFields.take(3).any((field) => !template.contains('{$field}'))) {
+      final newline = String.fromCharCode(10);
+      final lines = template.split(newline).where((line) {
+        final tokens = RegExp(r'\\{([^{}]+)\\}').allMatches(line).map((m) => m.group(1)!.trim());
+        return !tokens.any(dieselFields.contains);
+      }).toList();
+      template = lines.join(newline);
+      template = '$template${newline}رصيد الديزل السابق: {رصيد الديزل السابق}${newline}الديزل المستهلك: {الديزل المستهلك}${newline}رصيد الديزل المتبقي: {رصيد الديزل المتبقي}';
     }
     return template.replaceAllMapped(RegExp(r'\{([^{}]+)\}'), (match) {
       final name = match.group(1)!.trim();
-      if (!knownFields.contains(name)) return '';
+      if (!knownFields.contains(name) || (dieselFields.contains(name) && !fuelSelected)) return '';
       final value = values[name];
       final text = value == null ? '' : value.toString().trim();
       return text.isEmpty ? '—' : text;
@@ -102,6 +123,7 @@ class MessageTemplateService {
       'المبلغ المدفوع': '500 ريال',
       'المتبقي من السقاية': '1500 ريال',
       'التاريخ': '2026/10/28 01:15 م',
+      'رصيد الديزل السابق': 'له 12.5 لتر',
       'الديزل المستهلك': '9.3 لتر',
       'رصيد الديزل المتبقي': 'عليه 3.55 لتر',
       'ديزل له': '0 لتر',
@@ -115,11 +137,11 @@ class MessageTemplateService {
       'رقم العملية': '125',
     };
     if (key != null) {
-      return render(template, key, samples, systemType: systemType);
+      return render(template, key, samples, systemType: systemType, dieselSourceSelected: _dieselCapable(systemType));
     }
     for (final key in defaults.keys) {
       if (fields[key]!.any((field) => template.contains('{$field}'))) {
-        return render(template, key, samples, systemType: systemType);
+        return render(template, key, samples, systemType: systemType, dieselSourceSelected: systemType == 'diesel');
       }
     }
     return template.replaceAll(RegExp(r'\{[^{}]*\}'), '—');

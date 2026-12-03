@@ -31,6 +31,9 @@ class BackupService {
     // النسخة يفشل قبل الوصول إلى التحقق الفعلي.
     final typeRows = await accounting.database.query("SELECT value FROM settings WHERE key='system_type' LIMIT 1");
     final currentType = typeRows.isEmpty ? 'diesel' : '${typeRows.first['value']}';
+    final stationRows = await accounting.database.query("SELECT value FROM settings WHERE key='station_name' LIMIT 1");
+    final rawStationName = stationRows.isEmpty ? '' : '${stationRows.first['value']}';
+    final stationName = rawStationName.trim().replaceAll(RegExp(r'[\\/:*?\"<>|\\\\]'), '_');
 
     // تثبيت ملف SQLite قبل نسخه، ثم إغلاق الاتصال حتى لا ننسخ حالة WAL ناقصة.
     await accounting.database.query('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -38,7 +41,7 @@ class BackupService {
 
     final dir = await getTemporaryDirectory();
     final createdAt = DateTime.now();
-    final name = 'نسخة_المنظومة_${_backupTimestamp(createdAt)}.db';
+    final name = 'نسخة_${stationName.isEmpty ? 'المنظومة' : stationName}_${_backupTimestamp(createdAt)}.db';
     final target = File(p.join(dir.path, name));
     try {
       await source.copy(target.path);

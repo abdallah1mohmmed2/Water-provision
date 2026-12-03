@@ -27,6 +27,14 @@ int calculateGeneralAccountBalance(
   return balance;
 }
 
+/// PDF movement columns from the account holder's perspective:
+/// receipt = له (they paid us), payment = عليه (we paid them).
+({int lah, int alayh}) generalAccountPdfMovementAmounts(String type, int amount) {
+  if (type == 'receipt') return (lah: amount, alayh: 0);
+  if (type == 'payment') return (lah: 0, alayh: amount);
+  return (lah: 0, alayh: 0);
+}
+
 class GeneralAccountsPage extends StatefulWidget {
   final StationRepository repository;
   final int? userId;
@@ -339,29 +347,44 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
       );
       final opening = (account['opening_balance'] as num?)?.toInt() ?? 0;
       var runningBalance = opening;
-      var totalReceipts = 0;
-      var totalPayments = 0;
+      var totalLah = 0;
+      var totalAlayh = 0;
       final rows = <List<String>>[];
+      final openingAmounts = generalAccountPdfMovementAmounts(
+        opening >= 0 ? 'payment' : 'receipt',
+        opening.abs(),
+      );
+      rows.add([
+        'بداية الحساب',
+        'الرصيد الافتتاحي',
+        _money(openingAmounts.lah),
+        _money(openingAmounts.alayh),
+        _balanceDescription(opening),
+      ]);
       for (final transaction in transactions) {
         final amount = (transaction['amount'] as num?)?.toInt() ?? 0;
-        final receipt = transaction['type'] == 'receipt';
+        final type = '${transaction['type']}';
+        final receipt = type == 'receipt';
+        final movement = generalAccountPdfMovementAmounts(type, amount);
         if (receipt) {
-          totalReceipts += amount;
           runningBalance -= amount;
         } else {
-          totalPayments += amount;
           runningBalance += amount;
         }
+        totalLah += movement.lah;
+        totalAlayh += movement.alayh;
         final rawDate = '${transaction['date'] ?? ''}';
         final date = rawDate.contains('T') ? rawDate.split('T').first : rawDate;
         final reference = '${transaction['reference_number'] ?? ''}'.trim();
         final notes = '${transaction['notes'] ?? ''}'.trim();
         rows.add([
           date,
-          receipt ? 'قبض من الحساب' : 'صرف للحساب',
-          _money(amount),
-          [reference, notes].where((value) => value.isNotEmpty).join(' — '),
-          _money(runningBalance),
+          [receipt ? 'قبض من الحساب' : 'صرف للحساب', reference, notes]
+              .where((value) => value.isNotEmpty)
+              .join(' — '),
+          _money(movement.lah),
+          _money(movement.alayh),
+          _balanceDescription(runningBalance),
         ]);
       }
       final settings = await widget.repository.settings();
@@ -375,11 +398,11 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
         reportTitle: 'كشف حساب عام — ${account['name']}',
         summaryBoxes: [
           StatBoxData(number: '1', title: 'الرصيد الافتتاحي', value: _balanceDescription(opening)),
-          StatBoxData(number: '2', title: 'إجمالي القبض', value: '${_money(totalReceipts)} ريال'),
-          StatBoxData(number: '3', title: 'إجمالي الصرف', value: '${_money(totalPayments)} ريال'),
+          StatBoxData(number: '2', title: 'إجمالي له', value: '${_money(totalLah)} ريال'),
+          StatBoxData(number: '3', title: 'إجمالي عليه', value: '${_money(totalAlayh)} ريال'),
           StatBoxData(number: '4', title: 'الرصيد الحالي', value: _balanceDescription(runningBalance), isBlueTint: true),
         ],
-        columns: const ['التاريخ', 'نوع الحركة', 'المبلغ (ريال)', 'المرجع / الملاحظات', 'الرصيد الجاري'],
+        columns: const ['التاريخ', 'البيان', 'له (ريال)', 'عليه (ريال)', 'الرصيد الجاري'],
         rows: rows,
         fileName: 'كشف حساب عام — ${account['name'] ?? 'حساب رقم $accountId'}',
         preferredRowsPerPage: 20,

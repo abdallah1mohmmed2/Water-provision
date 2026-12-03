@@ -16,6 +16,7 @@ import 'package:saqia_station/domain/accounting/reconciliation_service.dart';
 import 'package:saqia_station/services/admin_service.dart';
 import 'package:saqia_station/services/backup_service.dart';
 import 'package:saqia_station/services/report_service.dart';
+import 'package:saqia_station/features/global_financial_report.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -132,6 +133,319 @@ void main() {
       ],
     );
   }
+
+
+  test('منع الشمس خارج ساعات التشغيل وإعفاء ديزل النوع الثالث', () async {
+    final stationId = await svc.currentStationId();
+    final settings = await svc.settings();
+    final pumpId = int.parse(settings['selected_pump_id']!);
+    final originalSystemType = settings['system_type'] ?? 'diesel';
+    final originalHybridDieselRate = settings['hybrid_diesel_hourly_rate'] ?? '0';
+    final now = DateTime.now();
+    final beneficiaryId = await db.insert('beneficiaries', {
+      'station_id': stationId,
+      'name': 'اختبار قيد ساعات الشمس',
+      'status': 'active',
+      'created_at': now.toIso8601String(),
+      'updated_at': now.toIso8601String(),
+    });
+    await db.update('settings', {'value': 'solar'}, 'key=?', ['system_type']);
+    final before = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
+    await expectLater(
+      svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: beneficiaryId,
+        start: DateTime(now.year, now.month, now.day, 4),
+        end: DateTime(now.year, now.month, now.day, 5),
+        systemType: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      ),
+      throwsA(isA<ArgumentError>().having((e) => e.message, 'message', contains('قبل بداية التشغيل'))),
+    );
+    expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], before);
+
+    await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
+    await db.update('settings', {'value': '1000'}, 'key=?', ['hybrid_diesel_hourly_rate']);
+    final dieselIrrigationId = await svc.recordIrrigation(
+      stationId: stationId,
+      pumpId: pumpId,
+      beneficiaryId: beneficiaryId,
+      start: DateTime(now.year, now.month, now.day, 2),
+      end: DateTime(now.year, now.month, now.day, 3),
+      systemType: 'equivalent_hybrid',
+      hybridSource: 'diesel',
+      waterRate: 0,
+      litersPerHour: 0,
+      dieselPrice: 0,
+      solarRate: 0,
+      thirdRate: 0,
+      cloudMinutes: 0,
+      paidAmount: 0,
+    );
+    expect(
+      (await db.query('SELECT status,hybrid_source FROM irrigations WHERE id=?', args: [dieselIrrigationId])).single,
+      containsPair('hybrid_source', 'diesel'),
+    );
+    await svc.cancelIrrigation(dieselIrrigationId, 1, 'تنظيف اختبار ساعات الشمس');
+    await db.update('settings', {'value': originalHybridDieselRate}, 'key=?', ['hybrid_diesel_hourly_rate']);
+    await db.update('settings', {'value': originalSystemType}, 'key=?', ['system_type']);
+  });
+
+  test('التقرير المالي العام يضم يوم النهاية ويظل للقراءة فقط ويحد قبض الدين السابق لكل مستفيد', () async {
+    final stationId = await StationRepository(db).accounting.currentStationId();
+    final reportDay = DateTime.now();
+    final priorDay = reportDay.subtract(const Duration(days: 1));
+    final beneficiaryId = await db.insert('beneficiaries', {
+      'station_id': stationId, 'name': 'اختبار تقرير مالي عام',
+      'opening_balance': 1000, 'carried_balance': 0, 'status': 'active',
+      'created_at': priorDay.toIso8601String(), 'updated_at': priorDay.toIso8601String(),
+    });
+    Future<int> irrigation(DateTime date, int amount, {String type = 'solar', String? hybridSource}) => db.insert('irrigations', {
+      'station_id': stationId, 'pump_id': 1, 'beneficiary_id': beneficiaryId,
+      'party_type': 'beneficiary', 'date': date.toIso8601String(),
+      'start_datetime': date.toIso8601String(), 'end_datetime': date.add(const Duration(hours: 1)).toIso8601String(),
+      'minutes': 60, 'system_type': type, 'hybrid_source': hybridSource, 'chargeable_minutes': 60,
+      'total_amount': amount, 'paid_amount': 0, 'status': 'posted',
+      'created_at': date.toIso8601String(), 'updated_at': date.toIso8601String(),
+    });
+    await irrigation(priorDay, 5000);
+    final inPeriodIrrigationId = await irrigation(reportDay, 3000);
+    await irrigation(reportDay, 1000, type: 'diesel');
+    await irrigation(reportDay, 2000, type: 'equivalent_hybrid', hybridSource: 'solar');
+    final expenseId = await db.insert('expenses', {
+      'station_id': stationId, 'category': 'maintenance', 'title': 'مصروف محطة اختبار التقرير',
+      'amount': 300, 'date': reportDay.toIso8601String(), 'status': 'posted',
+      'expense_system_type': 'shared',
+    });
+    // Older station expense rows can have no station_id; safely scope them
+    // through their cashbox's station ownership.
+    await db.insert('expenses', {
+      'category': 'maintenance', 'title': 'مصروف قديم بلا station_id',
+      'amount': 200, 'date': reportDay.toIso8601String(), 'status': 'posted',
+      'cashbox_id': 1, 'payment_method_id': 1, 'expense_system_type': 'shared',
+    });
+    final reportRepo = StationRepository(db);
+    final reportWorkerId = await reportRepo.createWorker(
+      name: 'عامل مستحقات التقرير العام', payType: 'hourly', hourlyRate: 1000,
+    );
+    final workerEntitlementsBefore = (await GlobalFinancialReportService(reportRepo)
+        .load(from: reportDay, to: reportDay)).workerEntitlements;
+    await svc.createWorkerAccrual(
+      workerId: reportWorkerId, amount: 900, date: priorDay, memo: 'استحقاق خارج الفترة',
+    );
+    await svc.createWorkerAccrual(
+      workerId: reportWorkerId, amount: 1800, date: reportDay, memo: 'استحقاق داخل الفترة',
+    );
+    // Verify the actual expense-save path writes station_id and that cancelled
+    // station expenses are excluded from the global report total.
+    final cashboxBalanceBeforeExpenses = await cashboxBalance(1);
+    final savedExpenseId = await svc.addExpense(
+      category: 'maintenance', title: 'مصروف محطة محفوظ فعليًا',
+      amount: 450, date: reportDay, paymentMethodId: 1, cashboxId: 1,
+    );
+    final cancelledExpenseId = await svc.addExpense(
+      category: 'maintenance', title: 'مصروف محطة ملغى للاختبار',
+      amount: 125, date: reportDay, paymentMethodId: 1, cashboxId: 1,
+    );
+    await svc.cancelExpense(cancelledExpenseId, 1, 'إلغاء مصروف ضمن اختبار التقرير');
+    final savedExpense = (await db.query(
+      'SELECT station_id,status FROM expenses WHERE id=?', args: [savedExpenseId],
+    )).single;
+    expect(savedExpense['station_id'], stationId);
+    expect(savedExpense['status'], 'posted');
+    expect((await db.query(
+      'SELECT status FROM expenses WHERE id=?', args: [cancelledExpenseId],
+    )).single['status'], 'cancelled');
+    // Legacy receipt fixture: old saves did not stamp station_id.
+    final paymentId = await db.insert('payments', {
+      'beneficiary_id': beneficiaryId, 'amount': 2500,
+      'date': reportDay.toIso8601String(), 'payment_method_id': 1, 'cashbox_id': 1,
+      'status': 'posted',
+    });
+    expect((await db.query('SELECT station_id FROM payments WHERE id=?', args: [paymentId])).single['station_id'], isNull);
+    // Exercise the real receipt-save path twice. The second receipt is cancelled
+    // and must no longer contribute to the report total.
+    final cashboxBalanceBeforeReceipts = await cashboxBalance(1);
+    final savedReceiptId = await svc.receivePayment(
+      beneficiaryId: beneficiaryId, amount: 700, paymentMethodId: 1, cashboxId: 1,
+    );
+    final cancelledReceiptId = await svc.receivePayment(
+      beneficiaryId: beneficiaryId, amount: 800, paymentMethodId: 1, cashboxId: 1,
+    );
+    await svc.cancelPayment(cancelledReceiptId, 1, 'إلغاء قبض ضمن اختبار التقرير');
+    final savedReceipt = (await db.query(
+      'SELECT station_id,status FROM payments WHERE id=?', args: [savedReceiptId],
+    )).single;
+    expect(savedReceipt['station_id'], stationId);
+    expect(savedReceipt['status'], 'posted');
+    expect((await db.query(
+      'SELECT status FROM payments WHERE id=?', args: [cancelledReceiptId],
+    )).single['status'], 'cancelled');
+    // Exercise partner withdrawals through the real payment path. A cancelled withdrawal must not appear.
+    final reportPartnerId = await reportRepo.createPartner(
+      name: 'شريك اختبار سحبيات التقرير', mode: 'shares', shares: 1, opening: 1000,
+    );
+    final savedPartnerWithdrawalId = await svc.payPartner(
+      partnerId: reportPartnerId, amount: 200, paymentMethodId: 1, cashboxId: 1,
+    );
+    final cancelledPartnerWithdrawalId = await svc.payPartner(
+      partnerId: reportPartnerId, amount: 25, paymentMethodId: 1, cashboxId: 1,
+    );
+    await svc.cancelPayment(cancelledPartnerWithdrawalId, 1, 'إلغاء سحب شريك ضمن اختبار التقرير');
+    expect((await db.query('SELECT status FROM payments WHERE id=?', args: [savedPartnerWithdrawalId])).single['status'], 'posted');
+    expect((await db.query('SELECT status FROM payments WHERE id=?', args: [cancelledPartnerWithdrawalId])).single['status'], 'cancelled');
+    final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
+    final paymentCountBefore = (await db.query('SELECT COUNT(*) n FROM payments')).single['n'];
+    final journalCountBefore = (await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'];
+    final expenseCountBefore = (await db.query('SELECT COUNT(*) n FROM expenses')).single['n'];
+    try {
+      final report = await GlobalFinancialReportService(StationRepository(db)).load(from: reportDay, to: reportDay);
+      final party = report.beneficiaries.singleWhere((r) => r['id'] == beneficiaryId);
+      expect(party['irrigation_total'], 6000); // all three system types and inclusive end date
+      expect(party['collections'], 3200); // multiple real receipts included; cancelled receipt excluded
+      expect(party['closing_balance'], 8800); // opening + prior + all current irrigations - posted receipts
+      expect(report.previousDebtCollected, 3200); // capped by debt before period
+      expect(report.revenue, 6000);
+      expect(report.collections, 3200);
+      expect(report.expenses, 950); // includes the legacy NULL-station expense safely scoped by cashbox
+      expect(report.workerEntitlements - workerEntitlementsBefore, 1800); // only the in-period accrual is added
+      expect(report.net, 2250); // partner withdrawals must not reduce station net a second time
+      expect(report.partnerWithdrawals, greaterThanOrEqualTo(200));
+      final partnerReportRow = report.partners.singleWhere((r) => r['id'] == reportPartnerId);
+      expect(partnerReportRow['withdrawals'], 200); // cancelled 75 is excluded
+      expect(partnerReportRow['closing_balance'], 800); // opening 1000 less posted withdrawal 200
+      expect(report.receivable, greaterThanOrEqualTo(8800));
+      expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
+      expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
+      expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);
+      expect((await db.query('SELECT COUNT(*) n FROM expenses')).single['n'], expenseCountBefore);
+      expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
+    } finally {
+      await db.transaction((tx) async {
+        final expenseEntries = await tx.query(
+          'journal_entries',
+          columns: ['id'],
+          where: "reference_type='expense' AND reference_id IN (?,?)",
+          whereArgs: [savedExpenseId, cancelledExpenseId],
+        );
+        final allExpenseEntries = <Map<String, Object?>>[...expenseEntries];
+        allExpenseEntries.addAll(await tx.query(
+          'journal_entries',
+          where: "reference_type='reversal' AND reference_id IN (SELECT id FROM journal_entries WHERE reference_type='expense' AND reference_id IN (?,?))",
+          whereArgs: [savedExpenseId, cancelledExpenseId],
+        ));
+        for (final entry in allExpenseEntries) {
+          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
+          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
+        }
+        await tx.delete('expenses', where: 'id=?', whereArgs: [savedExpenseId]);
+        await tx.delete('expenses', where: 'id=?', whereArgs: [expenseId]);
+        await tx.delete('expenses', where: 'id=?', whereArgs: [cancelledExpenseId]);
+        await tx.update(
+          'cashboxes',
+          {'current_balance': cashboxBalanceBeforeExpenses},
+          where: 'id=?',
+          whereArgs: [1],
+        );
+      });
+      await db.delete('payments', 'id=?', [paymentId]);
+      await db.transaction((tx) async {
+        final entries = await tx.query(
+          'journal_entries',
+          columns: ['id'],
+          where: "((reference_type='payment' AND reference_id IN (?,?)) OR (reference_type='reversal' AND reference_id IN (SELECT id FROM journal_entries WHERE reference_type='payment' AND reference_id IN (?,?))))",
+          whereArgs: [savedReceiptId, cancelledReceiptId, savedReceiptId, cancelledReceiptId],
+        );
+        for (final entry in entries) {
+          await tx.delete(
+            'journal_lines',
+            where: 'journal_entry_id=?',
+            whereArgs: [entry['id']],
+          );
+          await tx.delete(
+            'journal_entries',
+            where: 'id=?',
+            whereArgs: [entry['id']],
+          );
+        }
+        await tx.delete('payments', where: 'id=?', whereArgs: [savedReceiptId]);
+        await tx.delete('payments', where: 'id=?', whereArgs: [cancelledReceiptId]);
+        await tx.update(
+          'cashboxes',
+          {'current_balance': cashboxBalanceBeforeReceipts},
+          where: 'id=?',
+          whereArgs: [1],
+        );
+      });
+      await db.transaction((tx) async {
+        final workerEntries = await tx.rawQuery(
+          'SELECT DISTINCT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.worker_id=?',
+          [reportWorkerId],
+        );
+        for (final entry in workerEntries) {
+          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
+          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
+        }
+        await tx.delete('worker_transactions', where: 'worker_id=?', whereArgs: [reportWorkerId]);
+        final workerAccount = await tx.query('accounts', columns: ['id'], where: 'code=?', whereArgs: ['2100.W$reportWorkerId']);
+        if (workerAccount.isNotEmpty) {
+          await tx.delete('accounts', where: 'id=?', whereArgs: [workerAccount.single['id']]);
+        }
+        await tx.delete('workers', where: 'id=?', whereArgs: [reportWorkerId]);
+      });
+      await db.delete('expenses', 'id=?', [expenseId]);
+      await db.transaction((tx) async {
+        final accountRows = await tx.query('accounts', columns: ['id'], where: 'code=?', whereArgs: ['2200.P$reportPartnerId']);
+        final partnerAccountId = accountRows.isEmpty ? -1 : (accountRows.single['id'] as num).toInt();
+        final partnerEntries = await tx.rawQuery(
+          'SELECT DISTINCT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.partner_id=? OR jl.account_id=?',
+          [reportPartnerId, partnerAccountId],
+        );
+        for (final entry in partnerEntries) {
+          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
+          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
+        }
+        await tx.delete('partner_transactions', where: 'partner_id=?', whereArgs: [reportPartnerId]);
+        await tx.delete('payments', where: 'partner_id=?', whereArgs: [reportPartnerId]);
+        if (partnerAccountId > 0) {
+          await tx.delete('accounts', where: 'id=?', whereArgs: [partnerAccountId]);
+        }
+        await tx.delete('partners', where: 'id=?', whereArgs: [reportPartnerId]);
+        await tx.update('cashboxes', {'current_balance': cashboxBalanceBeforeExpenses}, where: 'id=?', whereArgs: [1]);
+      });
+      await db.transaction((tx) async {
+        // Remove every dependent row created for this temporary beneficiary
+        // before deleting the parent; foreign keys are enabled in this suite.
+        await tx.delete('beneficiary_manual_debts', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('beneficiary_sessions', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('beneficiary_auth_codes', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('notifications', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('diesel_movements', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('payments', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('expenses', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('irrigations', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('irrigation_sessions', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('queue_entries', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('booking_requests', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        final beneficiaryEntries = await tx.rawQuery(
+          'SELECT DISTINCT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.beneficiary_id=?',
+          [beneficiaryId],
+        );
+        for (final entry in beneficiaryEntries) {
+          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
+          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
+        }
+        await tx.delete('beneficiaries', where: 'id=?', whereArgs: [beneficiaryId]);
+      });
+    }
+  });
 
   test('دفع راتب لعامل ينقص الصندوق ويقيّد مدين المستحقات / دائن الصندوق', () async {
     final w = await db.insert('workers', {
@@ -1067,6 +1381,8 @@ void main() {
     expect(irrigationRow['alayh'], 6000);
     expect(paymentRow['lah'], 2000);
     expect(paymentRow['alayh'], 0);
+    final paymentMethodName = (await db.query('SELECT name FROM payment_methods WHERE id=1')).single['name'];
+    expect('${paymentRow['description']}', contains('قبض - $paymentMethodName'));
     expect(advanceRow['lah'], 0);
     expect(advanceRow['alayh'], 500);
     final openingRow = stmt.singleWhere((row) => row['type'] == 'opening_balance');
@@ -1077,6 +1393,26 @@ void main() {
     for (final k in ['description', 'debit', 'credit', 'lah', 'alayh', 'balance']) {
       expect(stmt.first.containsKey(k), isTrue, reason: k);
     }
+  });
+
+  test('مصروف المستفيد يظهر في كشفه مع طريقة الدفع دون الاعتماد على رصيد الطريقة', () async {
+    final repo = StationRepository(db);
+    final beneficiary = await repo.createBeneficiary(name: 'مستفيد مصروف طريقة دفع');
+    final method = (await db.query('SELECT id,name FROM payment_methods WHERE id=1')).single;
+    await svc.addExpense(
+      category: 'maintenance',
+      title: 'مصروف خاص بالمستفيد',
+      amount: 1,
+      date: DateTime.now(),
+      paymentMethodId: 1,
+      cashboxId: 1,
+      beneficiaryId: beneficiary,
+    );
+    final statement = await repo.beneficiaryStatement(beneficiary);
+    final expense = statement.singleWhere((row) => row['type'] == 'expense');
+    expect(expense['alayh'], 1);
+    expect('${expense['description']}', contains('${method['name']}'));
+    expect('${expense['description']}', contains('طريقة الدفع: ${method['name']}'));
   });
 
   test('مديونية المستفيد السابقة: رصيد موحد، لا نقد ولا إيراد، وتُلغى بعكس القيد', () async {
@@ -1384,6 +1720,41 @@ void main() {
     await expectLater(repo.deletePartner(p, 1, 'سبب'), throwsStateError);
   });
 
+  test('استحقاق الشريك اليدوي يحفظ لقطة الحصص والبيان ويظهر كسطر مستقل في كشف PDF', () async {
+    final repo = StationRepository(db);
+    final partner = await repo.createPartner(
+      name: 'شريك اختبار الاستحقاق اليدوي',
+      mode: 'shares',
+      shares: 10,
+    );
+    final date = DateTime(2046, 4, 12);
+    await svc.createPartnerShare(
+      partnerId: partner,
+      amount: 19273,
+      date: date,
+      ownershipSnapshot: 10,
+      notes: 'استحقاق بدل صرف بعد إلغاء العملية — حصص الشريك: 10 من 32',
+    );
+    final saved = await db.query(
+      "SELECT ownership_snapshot,notes,reference_type FROM partner_transactions WHERE partner_id=? AND reference_type='standalone_share'",
+      args: [partner],
+    );
+    expect(saved.single['ownership_snapshot'], 10);
+    expect('${saved.single['notes']}', contains('10 من 32'));
+    final statement = await repo.report(
+      'partner_accounts',
+      partnerId: partner,
+      from: DateTime(2046, 4, 1),
+      to: DateTime(2046, 4, 30),
+    );
+    final manual = statement.singleWhere(
+      (row) => row['standalone_share'] == true,
+    );
+    expect(manual['signed_amount'], 19273);
+    expect('${manual['description']}', contains('10 من 32'));
+    expect(statement.any((row) => row['type'] == 'partner_profit_total'), isTrue);
+  });
+
   test('استحقاق حصة الشريك يُقيَّد على 3200 لا على مصروف العمال 5000', () async {
     final p = await db.insert('partners', {'name': 'شريك حصة', 'ownership_mode': 'shares'});
     final b5000 = await accountNet('5000');
@@ -1517,9 +1888,9 @@ void main() {
 
       final accountRows = await db.query("SELECT code,id FROM accounts WHERE code IN ('1000','4000')");
       final accounts = {for (final row in accountRows) '${row['code']}': row['id']};
-      Future<void> addRevenue(int stationId, int amount) async {
+      Future<void> addRevenue(int stationId, int amount, DateTime date) async {
         final entryId = await db.insert('journal_entries', {
-          'station_id': stationId, 'date': DateTime(2030, 12, 31, 12).toIso8601String(),
+          'station_id': stationId, 'date': date.toIso8601String(),
           'reference_type': 'test_station_profit', 'description': 'إيراد اختبار محطتين',
           'status': 'posted', 'created_at': DateTime.now().toIso8601String(),
         });
@@ -1532,19 +1903,37 @@ void main() {
           'debit': 0, 'credit': amount,
         });
       }
-      await addRevenue(stationA, 10000);
-      await addRevenue(stationB, 20000);
+      await addRevenue(stationA, 10000, DateTime(2030, 6, 30, 12));
+      await addRevenue(stationA, 10000, DateTime(2030, 12, 31, 12));
+      await addRevenue(stationB, 20000, DateTime(2030, 12, 31, 12));
+
+      // Partner C is registered after the June income. The audit timestamp
+      // is set to July so only December's irrigation-period income can accrue.
+      await db.update('settings', {'value': '$pumpA'}, 'key=?', ['selected_pump_id']);
+      final partnerC = await repo.createPartner(
+        name: 'شريك دخل بعد الإيراد', mode: 'shares', shares: 1,
+      );
+      await db.update(
+        'audit_logs',
+        {'created_at': DateTime(2030, 7, 1).toIso8601String()},
+        "table_name='partners' AND record_id=? AND operation='create'",
+        [partnerC],
+      );
 
       final from = DateTime(2030, 1, 1), to = DateTime(2030, 12, 31);
-      await db.update('settings', {'value': '$pumpA'}, 'key=?', ['selected_pump_id']);
       expect(await svc.accrueMonthlySalaries(month: DateTime(2030, 12, 1)), 1);
       final partnersA = await repo.partners();
       expect(partnersA.any((row) => row['id'] == partnerA), isTrue);
+      expect(partnersA.any((row) => row['id'] == partnerC), isTrue);
       expect(partnersA.any((row) => row['id'] == partnerB), isFalse);
       final summaryA = await repo.partnerProfitSummary(from: from, to: to);
-      expect(summaryA['revenue'], 10000);
+      expect(summaryA['revenue'], 20000);
       expect(summaryA['workers'], 300);
-      expect(await svc.distributePartnerProfits(from: from, to: to), 1);
+      final previewA = await repo.report('partner_profit_distribution', from: from, to: to);
+      final previewById = {for (final row in previewA) (row['id'] as num).toInt(): row};
+      expect(previewById[partnerA]?['share_amount'], 14850);
+      expect(previewById[partnerC]?['share_amount'], 4850);
+      expect(await svc.distributePartnerProfits(from: from, to: to), 2);
 
       await db.update('settings', {'value': '$pumpB'}, 'key=?', ['selected_pump_id']);
       expect(await svc.accrueMonthlySalaries(month: DateTime(2030, 12, 1)), 1);
@@ -1554,17 +1943,22 @@ void main() {
       final summaryB = await repo.partnerProfitSummary(from: from, to: to);
       expect(summaryB['revenue'], 20000);
       expect(summaryB['workers'], 500);
-      // كلا التوزيعين لهما مرجع الفترة نفسه، لكنهما مستقلان لأن المحطة مختلفة.
+      // Same period key, isolated by station; station A also proves partner
+      // C cannot claim the June revenue predating the registration audit.
       expect(await svc.distributePartnerProfits(from: from, to: to), 1);
 
-      for (final pair in [(stationA, partnerA), (stationB, partnerB)]) {
-        final (stationId, partnerId) = pair;
+      for (final expectation in [
+        (stationA, partnerA, 14850),
+        (stationA, partnerC, 4850),
+        (stationB, partnerB, 19500),
+      ]) {
+        final (stationId, partnerId, expectedAmount) = expectation;
         final distribution = await db.query(
           "SELECT id,amount FROM partner_transactions WHERE partner_id=? AND reference_type='profit_distribution'",
           args: [partnerId],
         );
         expect(distribution, hasLength(1));
-        expect(distribution.single['amount'], stationId == stationA ? 9700 : 19500);
+        expect(distribution.single['amount'], expectedAmount);
         final journal = await db.query(
           "SELECT station_id,date FROM journal_entries WHERE reference_type='partner' AND reference_id=?",
           args: [distribution.single['id']],
@@ -1718,6 +2112,7 @@ void main() {
     expect(matchedRows.every((row) => row['difference'] == 0 && row['status'] == 'matched'), isTrue);
     final preview = await svc.previewFiscalYear(stationId: 1, start: start, endExclusive: endExclusive);
     expect(preview['valid'], true, reason: '${preview['errors']}');
+    expect('${preview['warnings']}', contains('تقييم مخزون الديزل ماليًا غير مشمول'));
     expect(preview['income'], 10000);
     expect(preview['expenses'], 4000);
     expect(preview['net_profit'], 6000);
@@ -1891,6 +2286,7 @@ void main() {
               row['alayh'] == party.$3);
       expect(movement['lah'], 0);
       expect(statement['closing_balance'], -party.$3);
+      expect(movement.containsKey('payment_method_name'), isTrue);
     }
     expect(
       (await repo.report('debts', to: end))
@@ -1977,7 +2373,7 @@ void main() {
     expect(await cashboxBalance(1), baselineCash);
   });
 
-  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وتصل إلى الإصدار 37', () async {
+  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 43', () async {
     final opened = await db.db;
     await opened.execute('PRAGMA user_version=17');
     await db.close();
@@ -1999,7 +2395,9 @@ void main() {
     }));
     expect(cashIndex, isNotEmpty);
     expect(generalIndex, isNotEmpty);
-    expect((version.single.values.single as num).toInt(), 39);
+    expect((version.single.values.single as num).toInt(), 43);
+    final downtimeColumns = (await upgraded.rawQuery('PRAGMA table_info(downtime_records)')).map((r) => r['name']).toSet();
+    expect(downtimeColumns, containsAll({'station_id','start_datetime','end_datetime','notes','created_at','updated_at'}));
     final dieselColumns = (await upgraded.rawQuery('PRAGMA table_info(diesel_movements)')).map((r) => r['name']).toSet();
     expect(dieselColumns, containsAll({'worker_id','partner_id','party_receipt','request_id'}));
     final irrigationColumns = (await upgraded.rawQuery(
@@ -2169,7 +2567,7 @@ void main() {
     final monthStart = DateTime(now.year, now.month, 1);
     final nextMonth = DateTime(now.year, now.month + 1, 1);
     final monthEnd = nextMonth.subtract(const Duration(days: 1));
-    final operationStart = DateTime(now.year, now.month, now.day, 1);
+    final operationStart = DateTime(now.year, now.month, now.day, 10);
     const cashboxId = 1;
     const paymentMethodId = 1;
 
@@ -2819,6 +3217,17 @@ void main() {
     );
   });
 
+  test('خفض الاستحقاقات المباشرة المتجاوزة للربح يحافظ على التساوي', () {
+    final scaled = AccountingCalculations.scaleAmountsToTotal(
+      amounts: {101: 9000, 202: 9000},
+      target: 1000,
+    );
+    expect(scaled[101], 500);
+    expect(scaled[202], 500);
+    expect(scaled[101], scaled[202]);
+    expect(scaled.values.fold<int>(0, (sum, amount) => sum + amount), 1000);
+  });
+
   test('تقريب نسب الشركاء لا يوزع أكثر من مبلغ السقاية', () {
     final allocations = AccountingCalculations.partnerDistributionAmounts(
       distributable: 2,
@@ -3152,15 +3561,35 @@ void main() {
       dieselPrice: 0,
       solarRate: 0,
       thirdRate: 0,
-      cloudMinutes: 0,
+      // نصف مدة السقاية غيم؛ أجر العامل يجب أن يعتمد على 30 دقيقة صافية فقط.
+      cloudMinutes: 30,
       paidAmount: 0,
     );
+    final irrigationRow = await db.query(
+      'SELECT minutes,cloud_minutes,chargeable_minutes FROM irrigations WHERE id=?',
+      args: [irrigation],
+    );
+    expect(irrigationRow.single['minutes'], 60);
+    expect(irrigationRow.single['cloud_minutes'], 30);
+    expect(irrigationRow.single['chargeable_minutes'], 30);
     final before = await repo.partyFinancialSummary('worker', worker);
-    expect(before['earnings'], 500);
+    expect(before['earnings'], 250);
+    final statementBefore = await repo.report('worker_transactions', workerId: worker);
+    expect(
+      statementBefore.singleWhere((row) => row['type'] == 'worker_income_total')['signed_amount'],
+      250,
+      reason: 'إجمالي دخل كشف العامل يجب أن يستخدم الدقائق الصافية بعد الغيم',
+    );
     await svc.cancelIrrigation(irrigation, 1, 'اختبار إلغاء استحقاق العامل');
     final after = await repo.partyFinancialSummary('worker', worker);
     expect(after['earnings'], 0);
     expect(after['balance'], 0);
+    final statementAfter = await repo.report('worker_transactions', workerId: worker);
+    expect(
+      statementAfter.singleWhere((row) => row['type'] == 'worker_income_total')['signed_amount'],
+      0,
+      reason: 'كشف العامل يجب أن يطرح الاستحقاق الذي عكسه إلغاء السقاية',
+    );
   });
 
   test('دفتر التسوية مستقل ولا يغيّر الأستاذ أو الصندوق', () async {
@@ -3373,9 +3802,11 @@ void main() {
 
       expect((await accountNet('5040')) - beforeSolar, 1250);
       expect((await accountNet('5050')) - beforeDiesel, 1200);
-      expect((await accountNet('5000')) - beforeShared, 1200);
+      // A shared hybrid worker has two independently configured fixed wages:
+      // the monthly solar + diesel salaries are both due, plus the batch accrual.
+      expect((await accountNet('5000')) - beforeShared, 2200);
       final summary = await repo.partnerProfitSummary(from: DateTime(2051, 2, 1), to: DateTime(2051, 4, 1));
-      expect(summary['workers'], 3650);
+      expect(summary['workers'], 4650);
       await repo.updateWorker(diesel, {'source_affiliation': 'shared'}, null);
       final updatePayload = await db.query("SELECT payload FROM sync_queue WHERE table_name='workers' AND record_id=? ORDER BY id DESC LIMIT 1", args: [diesel]);
       expect((jsonDecode('${updatePayload.single['payload']}') as Map)['source_affiliation'], 'shared');
@@ -3451,17 +3882,31 @@ void main() {
     await db.update('workers', {'active': 0}, 'id>?', [0]);
     await db.update('partners', {'active': 0}, 'id>?', [0]);
     final repo = StationRepository(db);
-    final now = DateTime.now();
-    final reportEnd = now.add(const Duration(minutes: 1));
-    final monthStart = DateTime(now.year, now.month, 1);
+    // Use the configured pump (recordIrrigation enforces it) and an isolated
+    // historical month to avoid both pump collisions and test fixture dates.
+    final settings = await svc.settings();
+    final testPumpId = int.parse(settings['selected_pump_id']!);
+    // Keep both irrigation and payment in the current report month. Use a
+    // fixed midday slot on day 15, safely inside the solar operating window,
+    // and extend the report through month-end so current-date payments are included.
+    final current = DateTime.now();
+    final now = DateTime(current.year, current.month, 15, 12);
+    final reportEnd = DateTime(current.year, current.month + 1, 0, 23, 59, 59);
+    final monthStart = DateTime(current.year, current.month, 1);
     final beneficiary = await repo.createBeneficiary(name: 'مستفيد اختبار الإيراد والتحصيل');
     final before = await repo.report('monthly_financial', from: monthStart, to: reportEnd);
     final baseline = before.firstWhere(
       (row) => row['month'] == '${now.year}-${now.month.toString().padLeft(2, '0')}',
-      orElse: () => <String, Object?>{'income': 0, 'collections': 0, 'uncollected_difference': 0, 'beneficiary_receivable': 0},
+      orElse: () => <String, Object?>{'income': 0, 'expenses': 0, 'collections': 0, 'uncollected_difference': 0, 'beneficiary_receivable': 0},
     );
+    // Legacy posted expenses with station_id NULL are attributed by their station-owned cashbox.
+    await db.insert('expenses', {
+      'category': 'maintenance', 'title': 'مصروف شهري قديم بلا محطة',
+      'amount': 375, 'date': now.toIso8601String(), 'status': 'posted',
+      'cashbox_id': 1, 'payment_method_id': 1, 'expense_system_type': 'shared',
+    });
     final irrigationId = await svc.recordIrrigation(
-      stationId: 1, pumpId: 1, beneficiaryId: beneficiary,
+      stationId: 1, pumpId: testPumpId, beneficiaryId: beneficiary,
       start: now.subtract(const Duration(hours: 2)),
       end: now.subtract(const Duration(hours: 1)),
       systemType: 'solar', waterRate: 0, litersPerHour: 0, dieselPrice: 0,
@@ -3474,6 +3919,8 @@ void main() {
     final after = await repo.report('monthly_financial', from: monthStart, to: reportEnd);
     final row = after.singleWhere((x) => x['month'] == '${now.year}-${now.month.toString().padLeft(2, '0')}');
     expect((row['income'] as num) - (baseline['income'] as num), 6000);
+    expect((row['expenses'] as num) - (baseline['expenses'] as num), 375,
+      reason: 'المصروف القديم بلا station_id يجب احتسابه عبر صندوق المحطة');
     expect((row['collections'] as num) - (baseline['collections'] as num), 3000);
     expect((row['uncollected_difference'] as num) - (baseline['uncollected_difference'] as num), 3000);
     expect((row['beneficiary_receivable'] as num) - (baseline['beneficiary_receivable'] as num), 3000);

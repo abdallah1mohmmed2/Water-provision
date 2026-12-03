@@ -1,5 +1,6 @@
 import '../../core/party_diesel_rate.dart';
 import '../../domain/accounting/report_minute_pricing.dart';
+import '../../services/solar_operating_hours.dart';
 import 'dart:async';
 
 import '../../api/api_client.dart';
@@ -9,6 +10,7 @@ import 'package:sqflite/sqflite.dart';
 import '../local/database.dart';
 import '../local/queue_rotation.dart';
 import '../../domain/accounting/accounting_service.dart';
+import '../../domain/maintenance/diesel_oil_service.dart';
 import '../../domain/accounting/balance_sql.dart';
 import '../../domain/accounting/calculations.dart';
 import '../../services/sync_coordinator.dart';
@@ -563,13 +565,14 @@ class StationRepository {
     };
     final events = await db.rawQuery(
       "SELECT i.id,i.date,i.start_datetime,i.end_datetime,i.system_type,i.minutes,i.cloud_minutes,i.chargeable_minutes,i.total_amount,i.paid_amount,'s' type,i.total_amount debit,0 credit,0 lah,i.total_amount alayh,'سقاية' description,'posted' status,i.notes notes FROM irrigations i WHERE i.beneficiary_id=? AND i.status!='cancelled' "
-      "UNION ALL SELECT p.id,p.date,p.date,p.date,'payment',0,0,0,0,-p.amount,'p',0,p.amount,p.amount,0,'قبض','posted',p.notes FROM payments p WHERE p.beneficiary_id=? AND p.status='posted' "
+      "UNION ALL SELECT p.id,p.date,p.date,p.date,'payment',0,0,0,0,-p.amount,'p',0,p.amount,p.amount,0,'قبض - '||COALESCE((SELECT pm.name FROM payment_methods pm WHERE pm.id=p.payment_method_id),'غير محددة'),'posted',p.notes FROM payments p WHERE p.beneficiary_id=? AND p.status='posted' "
+       "UNION ALL SELECT e.id,e.date,e.date,e.date,'expense',0,0,0,0,0,'expense',e.amount,0,0,e.amount,'مصروف - طريقة الدفع: '||COALESCE(pm.name,'غير محددة'),'posted',e.notes FROM expenses e LEFT JOIN payment_methods pm ON pm.id=e.payment_method_id WHERE e.beneficiary_id=? AND e.status='posted' "
       "UNION ALL SELECT d.id,d.date,d.date,d.date,'diesel_advance',0,0,0,0,0,'a',d.amount,0,0,d.amount,'سلفة ديزل','posted',d.notes FROM diesel_movements d WHERE d.beneficiary_id=? AND d.kind='advance' AND d.irrigation_id IS NULL "
       "UNION ALL SELECT md.id,md.date,md.date,md.date,'manual_debt',0,0,0,0,0,'manual_debt',md.amount,0,0,md.amount,'إضافة مديونية',md.status,md.notes FROM beneficiary_manual_debts md WHERE md.beneficiary_id=? "
       "UNION ALL SELECT -md.id,md.cancelled_at,md.cancelled_at,md.cancelled_at,'manual_debt_reversal',0,0,0,0,0,'manual_debt_reversal',0,md.amount,md.amount,0,'إلغاء مديونية','cancelled',md.cancel_reason FROM beneficiary_manual_debts md WHERE md.beneficiary_id=? AND md.status='cancelled' AND md.cancelled_at IS NOT NULL "
       "${creditDelivery ? "UNION ALL SELECT d.id,d.date,d.date,d.date,'diesel_delivery',0,0,0,0,0,'d',0,d.amount,d.amount,0,'تسليم ديزل','posted',d.notes FROM diesel_movements d WHERE d.beneficiary_id=? AND d.kind='delivery' " : ''}"
       "ORDER BY date,id",
-      [id, id, id, id, id, if (creditDelivery) id],
+      [id, id, id, id, id, id, if (creditDelivery) id],
     );
 
     final fromDay = from == null
@@ -702,6 +705,11 @@ class StationRepository {
     int? beneficiaryId,
   }) async {
     final currentType = (await settings())['system_type'] ?? 'diesel';
+    // In type 3, include historical records written before the hybrid source
+    // field/system type was consistently used. This is a display/query rule;
+    // overlap permission must never hide previously recorded irrigations.
+    final includeHybridHistory =
+        systemType == null && currentType == 'equivalent_hybrid';
     systemType ??= currentType;
     final args = <Object?>[];
     var w = "i.status!='cancelled'";
@@ -713,7 +721,9 @@ class StationRepository {
       w += ' AND COALESCE(date(i.date),date(i.start_datetime))<=date(?)';
       args.add(to.toIso8601String());
     }
-    if (systemType != 'all') {
+    if (includeHybridHistory) {
+      w += " AND i.system_type IN ('equivalent_hybrid','diesel','solar')";
+    } else if (systemType != 'all') {
       w += ' AND i.system_type=?';
       args.add(systemType);
     }
@@ -1248,12 +1258,21 @@ class StationRepository {
     );
   }
   
-  Future<List<Map<String, Object?>>> expenseDetails({DateTime? from, DateTime? to, String? category, String? status}) async {
+  Future<List<Map<String, Object?>>> expenseDetails({DateTime? from, DateTime? to, String? category, String? status, String? expenseSystemType}) async {
     final args=<Object?>[];var w='1=1';
+    final stationType = (await settings())['system_type'] ?? 'diesel';
     if(from!=null){w+=' AND e.date>=?';args.add(from.toIso8601String());}
     if(to!=null){w+=' AND e.date<?';args.add(to.add(const Duration(days:1)).toIso8601String());}
     if(category!=null){w+=' AND e.category=?';args.add(category);}
     if(status!=null){w+=' AND e.status=?';args.add(status);}
+    // In diesel/solar-only stations expenses are stored as shared because
+    // there is no second station source; source report means station expenses.
+    // In hybrid stations include explicitly selected source costs plus legacy
+    // shared/null rows so the detail cards do not silently show zero.
+    if(expenseSystemType!=null && expenseSystemType!='all' && stationType=='equivalent_hybrid'){
+      w+=' AND (e.expense_system_type=? OR e.expense_system_type=\'shared\' OR e.expense_system_type IS NULL)';
+      args.add(expenseSystemType);
+    }
     return db.rawQuery('SELECT e.*,pm.name method_name,c.name cashbox_name FROM expenses e LEFT JOIN payment_methods pm ON pm.id=e.payment_method_id LEFT JOIN cashboxes c ON c.id=e.cashbox_id WHERE $w ORDER BY e.date DESC,e.id DESC',args);
   }
   
@@ -1398,7 +1417,12 @@ class StationRepository {
     };
     return db.rawQuery('''
       SELECT i.id,i.date,i.start_datetime,i.end_datetime,i.minutes,i.cloud_minutes,
-             i.chargeable_minutes,i.total_amount,i.paid_amount,i.system_type,i.party_type,i.status,
+             i.chargeable_minutes,i.total_amount,i.paid_amount,i.system_type,
+             COALESCE(NULLIF(i.hybrid_source,''),CASE
+               WHEN i.system_type='diesel' THEN 'diesel'
+               WHEN i.system_type='solar' THEN 'solar'
+               ELSE NULL END) hybrid_source,
+             i.party_type,i.status,
              COALESCE(b.name,w.name,p.name) party_name,
              COALESCE(i.notes,'') notes
       FROM irrigations i
@@ -1434,15 +1458,20 @@ class StationRepository {
           if (currentDebt != null) 'previous_debt_amount': currentDebt['amount'],
           if (currentDebt != null) 'previous_debt_notes': currentDebt['notes'],
         };
-        final note = '${row['transaction_notes'] ?? row['notes'] ?? row['memo'] ?? ''}'.trim();
+        final note = '${row['payment_notes'] ?? row['transaction_notes'] ?? row['notes'] ?? row['memo'] ?? ''}'.trim();
+        final methodName = '${row['payment_method_name'] ?? ''}'.trim();
         final isPayment = row['type'] == 'payment' || row['type'] == 'worker_payment';
         if (!isPayment) return detail;
-        if (note.isNotEmpty) {
+        final paymentDescription = [
+          if (note.isNotEmpty) note,
+          if (methodName.isNotEmpty) 'طريقة الدفع: $methodName',
+        ].join(' — ');
+        if (paymentDescription.isNotEmpty) {
           return {
             ...detail,
-            'type': 'payment_note',
+            'type': note.isNotEmpty ? 'payment_note' : 'payment',
             'notes': note,
-            'description': 'صرف - $note',
+            'description': 'صرف - $paymentDescription',
           };
         }
         return {...detail, 'type': 'payment', 'description': 'صرف'};
@@ -1541,8 +1570,13 @@ class StationRepository {
           if (currentDebt != null) 'previous_debt_notes': currentDebt['notes'],
         };
         if (row['type'] != 'payment') return detail;
-        final note = '${row['memo'] ?? row['notes'] ?? ''}'.trim();
-        return {...detail, 'description': note.isEmpty ? 'صرف' : 'صرف - $note'};
+        final note = '${row['payment_notes'] ?? row['memo'] ?? row['notes'] ?? ''}'.trim();
+        final methodName = '${row['payment_method_name'] ?? ''}'.trim();
+        final details = [
+          if (note.isNotEmpty) note,
+          if (methodName.isNotEmpty) 'طريقة الدفع: $methodName',
+        ].join(' — ');
+        return {...detail, 'description': details.isEmpty ? 'صرف' : 'صرف - $details'};
       }).toList();
     }
 
@@ -1608,8 +1642,12 @@ class StationRepository {
         : "a.code=? AND jl.$partyColumn=?";
     final args = partyColumn == null ? [accountCode, legacyAccountCode, id] : [accountCode, id];
     final rows = await db.rawQuery('''
-      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo
+      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name,pt.reference_type partner_tx_reference_type,pt.ownership_snapshot partner_ownership_snapshot,pt.notes partner_transaction_notes
       FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id
+      LEFT JOIN partner_transactions pt ON je.reference_type='partner' AND pt.id=je.reference_id
+      LEFT JOIN payments p ON p.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
+      LEFT JOIN expenses exp ON exp.id=je.reference_id AND je.reference_type IN ('expense','petty_expense')
+      LEFT JOIN payment_methods pm ON pm.id=COALESCE(p.payment_method_id,exp.payment_method_id)
       WHERE $partyFilter AND je.status='posted' ORDER BY je.date ASC,je.id ASC,jl.id ASC''', args);
     var running=0; final out=<Map<String,Object?>>[];
     for (final row in rows) {
@@ -1619,12 +1657,16 @@ class StationRepository {
       final correctedDebt = originalDescription.startsWith('مديونية مصححة على ');
       final priorDebt = originalDescription.startsWith('مديونية سابقة على ') ||
           correctedDebt;
+      final standaloneShare = ref == 'partner' && row['partner_tx_reference_type'] == 'standalone_share';
       final type=switch(ref){'payment'=>'payment','worker_payment'=>'payment','worker'=>'accrual','partner'=>'share_accrual','worker_opening'||'partner_opening'=> priorDebt ? 'previous_receivable' : 'opening_balance',_=>ref};
       final memo = '${row['memo'] ?? ''}'.trim();
-      final description = type == 'previous_receivable'
+      final partnerNote = '${row['partner_transaction_notes'] ?? ''}'.trim();
+      final baseDescription = type == 'previous_receivable'
           ? '${correctedDebt ? 'تصحيح مديونية سابقة' : 'إضافة مديونية سابقة'}${memo.isEmpty ? '' : ' - $memo'}'
-          : row['memo'] ?? row['description'];
-      out.add({...row,'type':type,'amount':signed.abs(),'signed_amount':signed,'description':description,'notes':memo,'balance':running,'lah':signed>0?signed:0,'alayh':signed<0?-signed:0});
+          : '${row['memo'] ?? row['description'] ?? ''}';
+      final methodName = '${row['payment_method_name'] ?? ''}'.trim();
+      final description = methodName.isEmpty ? baseDescription : '$baseDescription — طريقة الدفع: $methodName';
+      out.add({...row,'type':type,'standalone_share':standaloneShare,'partner_ownership_snapshot':row['partner_ownership_snapshot'],'amount':signed.abs(),'signed_amount':signed,'description':standaloneShare && partnerNote.isNotEmpty ? partnerNote : description,'notes':standaloneShare ? partnerNote : memo,'balance':running,'lah':signed>0?signed:0,'alayh':signed<0?-signed:0});
     }
     return out.reversed.toList();
   }
@@ -1641,6 +1683,14 @@ class StationRepository {
     int? userId,
     double? dieselLitersPerHour,
     String sourceAffiliation = 'shared',
+    String? solarPayType,
+    int? solarFixedSalary,
+    int? solarHourlyRate,
+    double? solarPercentageRate,
+    String? dieselPayType,
+    int? dieselFixedSalary,
+    int? dieselHourlyRate,
+    double? dieselPercentageRate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (name.trim().isEmpty) throw ArgumentError('اسم العامل مطلوب');
@@ -1654,6 +1704,27 @@ class StationRepository {
       throw ArgumentError('نسبة أجر العامل يجب أن تكون بين صفر و100');
     }
     if (!{'solar', 'diesel', 'shared'}.contains(sourceAffiliation)) throw ArgumentError('مصدر استحقاق العامل غير صالح');
+      // Existing callers that only provide legacy wage fields retain the old
+      // validation contract. The hybrid UI sends source-specific fields for
+      // both solar and diesel, so validate each independent wage configuration.
+      final hasSourceSpecificWages = solarPayType != null ||
+          solarFixedSalary != null || solarHourlyRate != null ||
+          solarPercentageRate != null || dieselPayType != null ||
+          dieselFixedSalary != null || dieselHourlyRate != null ||
+          dieselPercentageRate != null;
+      if (hasSourceSpecificWages) {
+        for (final src in ['solar','diesel']) {
+          final mode = src == 'solar' ? (solarPayType ?? payType) : (dieselPayType ?? payType);
+          final fixed = src == 'solar' ? (solarFixedSalary ?? fixedSalary) : (dieselFixedSalary ?? fixedSalary);
+          final hourly = src == 'solar' ? (solarHourlyRate ?? hourlyRate) : (dieselHourlyRate ?? hourlyRate);
+          final pct = src == 'solar' ? (solarPercentageRate ?? percentageRate) : (dieselPercentageRate ?? percentageRate);
+          if (!{'fixed','hourly','percentage','hourly_percentage','hourly_fixed','percentage_fixed'}.contains(mode)) throw ArgumentError('نوع أجر $src غير صالح');
+          if (mode.contains('fixed') && fixed <= 0) throw ArgumentError('راتب $src الثابت يجب أن يكون موجبًا');
+          if (mode.contains('hourly') && hourly <= 0) throw ArgumentError('سعر $src بالساعة يجب أن يكون موجبًا');
+          if (mode.contains('percentage') && (pct <= 0 || pct > 100)) throw ArgumentError('نسبة $src يجب أن تكون بين صفر و100');
+        }
+      }
+
     final stationId = await accounting.currentStationId();
     final id = await db.transaction((tx) async {
       final newId = await tx.insert('workers', {
@@ -1667,6 +1738,8 @@ class StationRepository {
         'fixed_salary': fixedSalary,
         'hourly_rate': hourlyRate,
         'percentage_rate': percentageRate,
+        'solar_pay_type': solarPayType ?? payType, 'solar_fixed_salary': solarFixedSalary ?? fixedSalary, 'solar_hourly_rate': solarHourlyRate ?? hourlyRate, 'solar_percentage_rate': solarPercentageRate ?? percentageRate,
+        'diesel_pay_type': dieselPayType ?? payType, 'diesel_fixed_salary': dieselFixedSalary ?? fixedSalary, 'diesel_hourly_rate': dieselHourlyRate ?? hourlyRate, 'diesel_percentage_rate': dieselPercentageRate ?? percentageRate,
         'opening_balance': opening,
         'active': 1,
       });
@@ -1693,7 +1766,7 @@ class StationRepository {
   static const Set<String> _workerEditable = {
     'diesel_liters_per_hour',
     'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate',
-    'percentage_rate', 'notes',
+    'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'notes',
   };
   static const Set<String> _partnerEditable = {
     'diesel_liters_per_hour',
@@ -1728,6 +1801,21 @@ class StationRepository {
       }
       if (percentageRate < 0 || percentageRate > 100) {
         throw ArgumentError('نسبة أجر العامل يجب أن تكون بين صفر و100');
+      }
+      for (final src in ['solar','diesel']) {
+        // Legacy non-hybrid edits don't submit source-specific fields; leave their wage validation untouched.
+        if (!values.keys.any((key) => key.startsWith('${src}_'))) continue;
+        final mode = '${values['${src}_pay_type'] ?? old['${src}_pay_type'] ?? payType}';
+        final fixed = (values['${src}_fixed_salary'] ?? old['${src}_fixed_salary'] ?? fixedSalary) as num;
+        final hourly = (values['${src}_hourly_rate'] ?? old['${src}_hourly_rate'] ?? hourlyRate) as num;
+        final pct = (values['${src}_percentage_rate'] ?? old['${src}_percentage_rate'] ?? percentageRate) as num;
+        // Keep legacy workers whose fixed-pay record predates independent source wages valid.
+        // Such rows may carry zero source defaults until the owner configures this source.
+        if (mode == payType && fixed == 0 && hourly == 0 && pct == 0) continue;
+        if (!{'fixed','hourly','percentage','hourly_percentage','hourly_fixed','percentage_fixed'}.contains(mode)) throw ArgumentError('طريقة أجر $src غير صالحة');
+        if (mode.contains('fixed') && fixed <= 0) throw ArgumentError('راتب $src الثابت يجب أن يكون موجبًا');
+        if (mode.contains('hourly') && hourly <= 0) throw ArgumentError('سعر $src بالساعة يجب أن يكون موجبًا');
+        if (mode.contains('percentage') && (pct <= 0 || pct > 100)) throw ArgumentError('نسبة $src يجب أن تكون بين صفر و100');
       }
       await tx.update('workers', values, where: 'id=?', whereArgs: [id]);
       await db.auditTx(
@@ -2213,7 +2301,7 @@ class StationRepository {
       'LEFT JOIN beneficiaries b ON b.id=jl.beneficiary_id '
       'LEFT JOIN workers w ON w.id=jl.worker_id '
       'LEFT JOIN partners p ON p.id=jl.partner_id '
-      'WHERE $w AND je.status=\'posted\' ORDER BY je.date,je.id,jl.id',
+      'WHERE $w AND je.status=\'posted\' AND COALESCE(je.reference_type,\'\')!=\'reversal\' ORDER BY je.date,je.id,jl.id',
       args,
     );
   }
@@ -2299,11 +2387,14 @@ class StationRepository {
       SELECT je.id journal_id,je.date,je.description,je.reference_type,je.reference_id,
              a.code account_code,a.name account_name,a.type account_type,
              jl.debit,jl.credit,jl.memo,jl.beneficiary_id,jl.worker_id,jl.partner_id,
-             COALESCE(b.name,w.name,p.name) party_name
+             COALESCE(b.name,w.name,p.name) party_name,pm.name payment_method_name
       FROM journal_entries je
       JOIN journal_lines jl ON jl.journal_entry_id=je.id
       JOIN accounts a ON a.id=jl.account_id
       ${movementJoin ?? ''}
+      LEFT JOIN payments payment_detail ON payment_detail.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
+      LEFT JOIN expenses expense_detail ON expense_detail.id=je.reference_id AND je.reference_type IN ('expense','petty_expense')
+      LEFT JOIN payment_methods pm ON pm.id=COALESCE(payment_detail.payment_method_id,expense_detail.payment_method_id)
       LEFT JOIN beneficiaries b ON b.id=jl.beneficiary_id
       LEFT JOIN workers w ON w.id=jl.worker_id
       LEFT JOIN partners p ON p.id=jl.partner_id
@@ -2342,8 +2433,12 @@ class StationRepository {
       final lah = partyPerspective ? credit : debit;
       final alayh = partyPerspective ? debit : credit;
       running += lah - alayh;
+      final methodName = '${row['payment_method_name'] ?? ''}'.trim();
+      final baseDescription = '${row['description'] ?? ''}';
       return <String, Object?>{
         ...row,
+        if (methodName.isNotEmpty)
+          'description': '$baseDescription — طريقة الدفع: $methodName',
         'lah': lah,
         'alayh': alayh,
         'balance': running,
@@ -2609,6 +2704,17 @@ class StationRepository {
   }
 
   Future<void> setSetting(String key, String value) async {
+    if (const {SolarOperatingHours.sunriseKey, SolarOperatingHours.sunsetKey}.contains(key)) {
+      final config = await settings();
+      final sunrise = key == SolarOperatingHours.sunriseKey
+          ? value
+          : config[SolarOperatingHours.sunriseKey] ?? SolarOperatingHours.defaultSunrise;
+      final sunset = key == SolarOperatingHours.sunsetKey
+          ? value
+          : config[SolarOperatingHours.sunsetKey] ?? SolarOperatingHours.defaultSunset;
+      final validation = SolarOperatingHours.validateWindow(sunrise, sunset);
+      if (validation != null) throw ArgumentError(validation);
+    }
     if (const {'solar_hourly_rate','hybrid_diesel_hourly_rate'}.contains(key)) {
       final rate = int.tryParse(value);
       if (rate == null || rate < 0 || rate > 1000000) {
@@ -2656,6 +2762,7 @@ class StationRepository {
       'solar_hourly_rate', 'third_type_hourly_rate', 'hybrid_diesel_hourly_rate',
       'rounding', 'partial_hour', 'allow_midnight_crossing',
       'work_minute_rate', 'work_price_difference_enabled',
+      SolarOperatingHours.sunriseKey, SolarOperatingHours.sunsetKey,
     };
     if (api != null && serverPricingKeys.contains(key)) {
       final current = await settings();
@@ -2801,12 +2908,70 @@ class StationRepository {
     );
     final irrigationTotal = (irrigationTotals.first['total'] as num?)?.round() ?? 0;
     final ledgerTotal = (ledgerTotals.first['total'] as num?)?.round() ?? 0;
+
+    // Calculate net irrigation revenue using saved rates and chargeable minutes,
+    // matching the invoice report's cloud deduction policy.
+    final cloudRows = await db.rawQuery(
+      """SELECT i.system_type,i.hybrid_source,i.minutes,i.cloud_minutes,
+                i.chargeable_minutes,i.beneficiary_id,i.total_amount,i.diesel_amount,
+                i.water_hourly_rate_snapshot,i.solar_hourly_rate_snapshot,
+                i.third_type_hourly_rate_snapshot,i.hybrid_diesel_hourly_rate_snapshot,
+                i.work_minute_rate_snapshot
+         FROM irrigations i
+         WHERE i.station_id=? AND i.status!='cancelled'
+           AND COALESCE(date(i.date),date(i.start_datetime))>=date(?)
+           AND COALESCE(date(i.date),date(i.start_datetime))<date(?)""",
+      [stationId, start, endExclusive],
+    );
+    final currentSettings = await settings();
+    final partialHour = currentSettings['partial_hour'] != 'false';
+    final specialMinuteRate =
+        currentSettings['work_price_report_display_special_rate'] == 'true';
+    var irrigationNetTotal = 0;
+    for (final row in cloudRows) {
+      final type = '${row['system_type'] ?? ''}';
+      final source = '${row['hybrid_source'] ?? ''}';
+      final isSolar = type == 'solar' ||
+          (type == 'equivalent_hybrid' && source == 'solar');
+      final minutes = ((row['chargeable_minutes'] as num?)?.toInt() ??
+              (((row['minutes'] as num?)?.toInt() ?? 0) -
+                  ((row['cloud_minutes'] as num?)?.toInt() ?? 0)))
+          .clamp(0, 100000000)
+          .toInt();
+      final originalMinutes =
+          ((row['minutes'] as num?)?.toInt() ?? 0).clamp(0, 100000000).toInt();
+      final rate = type == 'solar' || (type == 'equivalent_hybrid' && source == 'solar')
+          ? ((row['solar_hourly_rate_snapshot'] as num?)?.toInt() ?? 0)
+          : type == 'equivalent_hybrid'
+              ? (source == 'diesel'
+                  ? ((row['hybrid_diesel_hourly_rate_snapshot'] as num?)?.toInt() ?? 0)
+                  : ((row['third_type_hourly_rate_snapshot'] as num?)?.toInt() ?? 0))
+              : ((row['water_hourly_rate_snapshot'] as num?)?.toInt() ?? 0);
+      final dieselAmount = (row['diesel_amount'] as num?)?.toInt() ?? 0;
+      final savedMinuteRate =
+          (row['work_minute_rate_snapshot'] as num?)?.toInt() ?? 0;
+      int amount(int duration) {
+        if (specialMinuteRate && row['beneficiary_id'] != null &&
+            savedMinuteRate > 0) {
+          return ReportMinutePricing.amountAtMinuteRate(duration, savedMinuteRate) +
+              dieselAmount;
+        }
+        if (rate <= 0) return (row['total_amount'] as num?)?.toInt() ?? 0;
+        return AccountingCalculations.amountForMinutes(
+              duration, rate, 'up', partialHour,
+            ) +
+            dieselAmount;
+      }
+      irrigationNetTotal += amount(isSolar ? minutes : originalMinutes);
+    }
     return {
       'station_id': stationId,
       'from': start,
       'to_exclusive': endExclusive,
       'irrigation_count': (irrigationTotals.first['count'] as num?)?.toInt() ?? 0,
       'irrigation_total': irrigationTotal,
+      'irrigation_net_total': irrigationNetTotal,
+      'cloud_deduction_total': (irrigationTotal - irrigationNetTotal).clamp(0, 1 << 62),
       'ledger_revenue_total': ledgerTotal,
       'difference': irrigationTotal - ledgerTotal,
       'cancelled_irrigation_count': (cancelled.first['count'] as num?)?.toInt() ?? 0,
@@ -2860,6 +3025,7 @@ class StationRepository {
     int? paymentMethodId,
     String? category,
     String? status,
+    String? expenseSystemType,
   }) async {
     final args = <Object?>[];
     final currentSettings = await settings();
@@ -2998,6 +3164,8 @@ class StationRepository {
           final q = "SELECT substr(i.date,1,7) month,i.system_type,SUM(i.minutes) minutes,SUM(i.chargeable_minutes) chargeable_minutes,COUNT(*) operations,SUM(i.total_amount) total FROM irrigations i WHERE $iw GROUP BY month,i.system_type ORDER BY month,i.system_type";
           return db.rawQuery(q, args);
         }
+      case 'global_financial':
+        return <Map<String,Object?>>[];
       case 'monthly_financial':
         {
           final stationId = await accounting.currentStationId();
@@ -3056,8 +3224,10 @@ class StationRepository {
               ),
               scoped_expenses AS (
                 SELECT e.* FROM expenses e CROSS JOIN station_context s
-                WHERE e.status='posted' AND e.partner_id IS NULL AND e.worker_id IS NULL
-                  AND e.station_id=s.station_id$scopedExpenseWhere
+                WHERE e.status='posted' AND e.partner_id IS NULL AND e.worker_id IS NULL AND e.beneficiary_id IS NULL
+                  AND (e.station_id=s.station_id OR (e.station_id IS NULL AND EXISTS (
+                    SELECT 1 FROM cashboxes cb WHERE cb.id=e.cashbox_id AND cb.station_id=s.station_id
+                  )))$scopedExpenseWhere
               ),
               scoped_payments AS (
                 SELECT p.* FROM payments p JOIN beneficiaries b ON b.id=p.beneficiary_id
@@ -3228,6 +3398,15 @@ class StationRepository {
             w += ' AND category=?';
             a.add(category);
           }
+          if (expenseSystemType != null &&
+              expenseSystemType != 'all' &&
+              currentSystemType == 'equivalent_hybrid') {
+            // Hybrid source reports must also include legacy/unassigned shared
+            // station expenses; regular diesel/solar stations have one source
+            // and their records commonly carry the shared compatibility value.
+            w += " AND (expense_system_type=? OR expense_system_type='shared' OR expense_system_type IS NULL)";
+            a.add(expenseSystemType);
+          }
           return db.rawQuery(
             'SELECT category,COUNT(*) count,COALESCE(SUM(amount),0) total FROM expenses WHERE $w GROUP BY category ORDER BY total DESC',
             a,
@@ -3262,7 +3441,7 @@ class StationRepository {
             a.add(paymentMethodId);
           }
           return db.rawQuery(
-            'SELECT p.*,COALESCE(b.name,COALESCE(w.name,pt.name)) party_name,pm.name method_name,c.name cashbox_name FROM payments p LEFT JOIN beneficiaries b ON b.id=p.beneficiary_id LEFT JOIN workers w ON w.id=p.worker_id LEFT JOIN partners pt ON pt.id=p.partner_id JOIN payment_methods pm ON pm.id=p.payment_method_id JOIN cashboxes c ON c.id=p.cashbox_id WHERE $w ORDER BY p.date DESC',
+            'SELECT p.*,COALESCE(b.name,COALESCE(w.name,pt.name)) party_name,pm.name method_name,c.name cashbox_name FROM payments p LEFT JOIN beneficiaries b ON b.id=p.beneficiary_id LEFT JOIN workers w ON w.id=p.worker_id LEFT JOIN partners pt ON pt.id=p.partner_id LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id LEFT JOIN cashboxes c ON c.id=p.cashbox_id WHERE $w ORDER BY p.date DESC',
             a,
           );
         }
@@ -3270,7 +3449,8 @@ class StationRepository {
       case 'beneficiary_detailed':
         {
           if (beneficiaryId != null) {
-            return beneficiaryStatement(beneficiaryId, from: from, to: to);
+            final rows = await beneficiaryStatement(beneficiaryId, from: from, to: to);
+            return rows.where((row) => !('${row['type'] ?? ''}'.contains('reversal'))).toList();
           }
           final allBeneficiaries = await db.rawQuery(
             "SELECT id,name FROM beneficiaries WHERE status='active' ORDER BY name",
@@ -3355,9 +3535,29 @@ class StationRepository {
           );
         }
       case 'oil_status':
-        return db.rawQuery(
-          "SELECT category,SUM(amount) total FROM expenses WHERE status='posted' AND category IN ('oil','grease') GROUP BY category",
-        );
+        {
+          // This is a maintenance-status report, not a total of unrelated
+          // oil/grease expense categories. Read the station's active oil cycle.
+          final stationId = await accounting.currentStationId();
+          final status = await DieselOilService(db).load(stationId);
+          final latest = status.history.where((row) => row['status'] == 'posted');
+          final lastChange = latest.isEmpty ? null : latest.first['date'];
+          return <Map<String, Object?>>[
+            {
+              'state': switch (status.state) {
+                'unset' => 'غير مضبوط',
+                'due' => 'حان موعد تغيير الزيت',
+                'warning' => 'اقترب موعد تغيير الزيت',
+                _ => 'الزيت ضمن المدة',
+              },
+              'used_minutes': status.usedMinutes,
+              'remaining_minutes': status.remaining,
+              'interval_minutes': status.interval,
+              'last_change': lastChange,
+              'cycle': status.cycle,
+            },
+          ];
+        }
       case 'all_party_debts':
         {
           // Beneficiary debt keeps its existing display-only minute-rate rule.
@@ -3561,7 +3761,7 @@ class StationRepository {
           final selectedWorkers = <Map<String, Object?>>[];
           if (workerId != null && workerId > 0) {
             selectedWorkers.addAll(await db.rawQuery(
-              "SELECT w.id,w.name,w.opening_balance,${BalanceSql.workerPersonal('w')} balance FROM workers w WHERE w.id=? LIMIT 1",
+              "SELECT w.id,w.name,w.opening_balance,w.pay_type,${BalanceSql.workerPersonal('w')} balance FROM workers w WHERE w.id=? LIMIT 1",
               [workerId],
             ));
           } else {
@@ -3639,15 +3839,41 @@ class StationRepository {
               });
             }
 
-            // تُعرض الاستحقاقات المرتبطة بالسقايات كمجموع واحد في نهاية الكشف،
-            // لا كسطر أجر منفصل لكل سقاية. تبقى الدفعات والسقايات الشخصية ظاهرة.
+            // تُجمع استحقاقات العامل المرتبطة بالسقايات في صف إجمالي واحد،
+            // ولا تُعرض تفاصيل السقايات الفردية ضمن كشف العامل.
             final periodTransactions = transactions.where(inPeriod).toList();
-            final income = periodTransactions
+            // Net worker earnings from posted accruals and their linked
+            // reversal entries. Counting accrual rows alone leaves cancelled or
+            // edited irrigation wages in the statement total.
+            final accrualEntryIds = transactions
                 .where((row) => row['type'] == 'accrual')
-                .fold<int>(0, (sum, row) =>
-                    sum + ((row['signed_amount'] as num?)?.round() ??
-                        (((row['lah'] as num?)?.round() ?? 0) -
-                         ((row['alayh'] as num?)?.round() ?? 0))));
+                .map((row) => (row['journal_entry_id'] as num?)?.toInt())
+                .whereType<int>()
+                .toSet();
+            int signedAmount(Map<String, Object?> row) =>
+                (row['signed_amount'] as num?)?.round() ??
+                (((row['lah'] as num?)?.round() ?? 0) -
+                 ((row['alayh'] as num?)?.round() ?? 0));
+            var income = 0;
+            for (final row in periodTransactions) {
+              final type = '${row['type'] ?? ''}';
+              final notes = '${row['notes'] ?? row['description'] ?? ''}';
+              if (type == 'accrual' || type == 'salary' ||
+                  type == 'worker_entitlement') {
+                income += signedAmount(row);
+              } else if (type == 'reversal' &&
+                  accrualEntryIds.contains((row['reference_id'] as num?)?.toInt())) {
+                // Reversal signed_amount is opposite to the original posted wage.
+                income += signedAmount(row);
+              } else if (type == 'irrigation' &&
+                  (notes.startsWith('استحقاق') ||
+                   row['irrigation_party_type'] != 'worker')) {
+                income += signedAmount(row);
+              } else if (type == 'irrigation_reversal' &&
+                  notes.startsWith('عكس استحقاق العامل')) {
+                income += signedAmount(row);
+              }
+            }
             rows.addAll(periodTransactions
                 .where((row) => row['type'] != 'accrual')
                 .map((row) => {
@@ -3658,44 +3884,8 @@ class StationRepository {
                       'statement_kind': 'worker',
                     }));
 
-            // إظهار السقايات المرتبطة بالعامل دون عرض أجر كل سقاية.
-            final irrigationFilters = <String>[
-              "i.status!='cancelled'",
-              "(i.worker_id=? OR i.operator_worker_id=? OR EXISTS (SELECT 1 FROM worker_transactions wt WHERE wt.worker_id=? AND wt.reference_type='irrigation' AND wt.reference_id=i.id AND wt.type='irrigation'))",
-            ];
-            final irrigationArgs = <Object?>[id, id, id];
-            if (periodStart != null) {
-              irrigationFilters.add("COALESCE(date(i.date),date(i.start_datetime))>=date(?)");
-              irrigationArgs.add(periodStart.toIso8601String());
-            }
-            if (endExclusive != null) {
-              irrigationFilters.add("COALESCE(date(i.date),date(i.start_datetime))<date(?)");
-              irrigationArgs.add(endExclusive.toIso8601String());
-            }
-            final irrigationRows = await db.rawQuery('''
-              SELECT i.id,i.date,i.start_datetime,i.minutes,i.chargeable_minutes,
-                     i.worker_id,i.operator_worker_id
-              FROM irrigations i
-              WHERE ${irrigationFilters.join(' AND ')}
-              ORDER BY COALESCE(i.date,i.start_datetime) DESC,i.id DESC
-            ''', irrigationArgs);
-            for (final irrigation in irrigationRows) {
-              final minutes = (irrigation['chargeable_minutes'] as num?)?.round()
-                  ?? (irrigation['minutes'] as num?)?.round() ?? 0;
-              rows.add({
-                'date': irrigation['date'] ?? irrigation['start_datetime'],
-                'worker_id': id,
-                'worker_name': name,
-                'description': 'سقاية مرتبطة بالعامل — المدة: $minutes دقيقة',
-                'type': 'worker_irrigation_info',
-                'irrigation_id': irrigation['id'],
-                'lah': 0,
-                'alayh': 0,
-                'amount': 0,
-                'signed_amount': 0,
-                'statement_kind': 'worker',
-              });
-            }
+            // لا تُعرض السقايات المرتبطة بالعامل كسجلات مستقلة؛ يُضاف إجمالي دخله
+            // بالساعة أو بالنسبة في صف واحد أدناه، مع إبقاء الحركات المالية الفعلية.
 
             // الرصيد الختامي للفترة: الرصيد قبل الفترة + صافي حركات الفترة.
             int closingBalance;
@@ -3721,7 +3911,7 @@ class StationRepository {
               'date': finalDate,
               'worker_id': id,
               'worker_name': name,
-              'description': 'إجمالي دخل العامل (بالساعة أو بالنسبة)',
+              'description': 'إجمالي دخل العامل ${worker['pay_type'] == 'hourly' ? 'بالساعة' : worker['pay_type'] == 'percentage' ? 'بالنسبة' : 'بالراتب الثابت'}',
               'type': 'worker_income_total',
               'lah': income > 0 ? income : 0,
               'alayh': income < 0 ? -income : 0,
@@ -3759,7 +3949,8 @@ class StationRepository {
           });
           // يُضاف ملخص الدخل أخيرًا بعد ترتيب الحركات والسقايات.
           rows.addAll(finalIncomeRows);
-          return rows;
+          // Hide reversal lines in report previews; running/closing balances were computed from the full ledger.
+          return rows.where((row) => !('${row['type'] ?? ''}'.contains('reversal'))).toList();
         }
       case 'partner_accounts':
         {
@@ -3781,6 +3972,14 @@ class StationRepository {
           final endExclusive = to == null
               ? null
               : DateTime(to.year, to.month, to.day).add(const Duration(days: 1));
+
+          // Resolve the same per-partner net earnings used by the details card
+          // once for this report period, then reuse them in each PDF summary row.
+          final partnerProfitRows = await report(
+            'partner_profit_distribution',
+            from: from,
+            to: to,
+          );
 
           for (final partner in selectedPartners) {
             final id = (partner['id'] as num).toInt();
@@ -3861,21 +4060,15 @@ class StationRepository {
 
             // Keep the actual payments and the partner's own irrigation charges,
             // but do not expose a separate profit amount for every irrigation.
-            // إجمالي أرباح الشريك هو صافي جميع حركات الأرباح:
-            // الاستحقاقات المباشرة والتوزيعات، مطروحًا منها تسويات فائض الحصة.
-            // في الأستاذ تظهر التسوية باسم reference_type، وفي مسار السجلات
-            // القديمة قد تظهر باسم share_adjustment؛ يجب احتساب الحالتين مرة واحدة.
-            final profitRows = periodTransactions.where((row) =>
-              row['type'] == 'share_accrual' ||
-              row['type'] == 'irrigation_profit' ||
-              row['type'] == 'partner_profit_adjustment' ||
-              row['type'] == 'share_adjustment'
-            ).toList();
-            final totalProfit = profitRows.fold<int>(0, (sum, row) =>
-              sum + ((row['signed_amount'] as num?)?.round() ?? 0));
+            // إجمالي الأرباح في كشف الحساب يعرض الاستحقاق بعد تسوية فائض الحصة،
+            // بينما رصيد الكشف يعكس المصروفات والمدفوعات الفعلية من الأستاذ.
+            final totalProfit = (partnerProfitRows
+                .where((row) => row['id'] == id)
+                .map((row) => (row['gross_amount'] as num?)?.round() ?? 0)
+                .firstOrNull) ?? 0;
 
             rows.addAll(periodTransactions.where((row) =>
-              row['type'] != 'share_accrual' &&
+              (row['type'] != 'share_accrual' || row['standalone_share'] == true || row['reference_type'] == 'standalone_share') &&
               row['type'] != 'irrigation_profit'
             ).map((row) => {
               ...row,
@@ -3979,7 +4172,8 @@ class StationRepository {
                 .compareTo((a['journal_line_id'] as num?) ?? 0);
           });
           rows.addAll(profitSummaryRows);
-          return rows;
+          // Reversal movements remain in the underlying ledger and balance math, but are not listed as separate report rows.
+          return rows.where((row) => !('${row['type'] ?? ''}'.contains('reversal'))).toList();
         }
       case 'partner_profit_distribution':
         {
@@ -3987,10 +4181,6 @@ class StationRepository {
           final effectiveTo = to ?? AppClock.now();
           final summary = await partnerProfitSummary(from: effectiveFrom, to: effectiveTo);
           final stationId = await accounting.currentStationId();
-          final ps = await db.rawQuery(
-            "SELECT * FROM partners WHERE station_id=? AND active=1 ORDER BY id",
-            [stationId],
-          );
           final allPartners = await db.rawQuery(
             "SELECT * FROM partners WHERE station_id=? ORDER BY id",
             [stationId],
@@ -4022,8 +4212,8 @@ class StationRepository {
             [stationId, start, endExclusive],
           );
           final directByPartner = <int, int>{};
+          final adjustmentsByPartner = <int, int>{};
           var directTotal = 0;
-          final directAvailable = <Map<String, int>>[];
           for (final row in directRows) {
             final original = ((row['amount'] as num?)?.round() ?? 0)
                 .clamp(0, 1 << 62)
@@ -4031,12 +4221,15 @@ class StationRepository {
             final adjusted = ((row['adjusted'] as num?)?.round() ?? 0)
                 .clamp(0, original)
                 .toInt();
-            final available = (original - adjusted).clamp(0, original).toInt();
-            directAvailable.add({
-              'partner_id': (row['partner_id'] as num).toInt(),
-              'available': available,
-            });
-            directTotal += available;
+            final partnerId = (row['partner_id'] as num).toInt();
+            // تسوية فائض الحصة تخصم من استحقاق السقاية نفسه مرة واحدة.
+            // تبقى مصروفات الشريك مستقلة وتُخصم لاحقًا من صافي الاستحقاق.
+            final recognized = original - adjusted;
+            directByPartner[partnerId] =
+                (directByPartner[partnerId] ?? 0) + recognized;
+            adjustmentsByPartner[partnerId] =
+                (adjustmentsByPartner[partnerId] ?? 0) + adjusted;
+            directTotal += recognized;
           }
           // إذا رُحّل توزيع هذه الفترة، فمصدر الحقيقة هو سجل الترحيل نفسه:
           // amount هو المبلغ الفعلي وownership_snapshot هو أساس الملكية وقت الترحيل.
@@ -4047,16 +4240,16 @@ class StationRepository {
             [stationId, distributionRef],
           );
           final hasPostedDistribution = postedDistributionRows.isNotEmpty;
-          var excess = hasPostedDistribution
-              ? 0
-              : (directTotal - profit).clamp(0, directTotal).toInt();
-          for (final row in directAvailable) {
-            final available = row['available']!;
-            final correction = available < excess ? available : excess;
-            final partnerId = row['partner_id']!;
-            directByPartner[partnerId] =
-                (directByPartner[partnerId] ?? 0) + available - correction;
-            excess -= correction;
+          // إذا تجاوزت الاستحقاقات المباشرة صافي الربح، نخفض مجموع كل شريك
+          // بنسبة واحدة؛ لا نخصم من أقدم/أحدث سجل بالتتابع حتى لا يتضرر
+          // شريك متساوٍ في الملكية بسبب ترتيب أرقام الحركات.
+          if (!hasPostedDistribution && directTotal > profit) {
+            directByPartner
+              ..clear()
+              ..addAll(AccountingCalculations.scaleAmountsToTotal(
+                amounts: Map<int, int>.from(directByPartner),
+                target: profit,
+              ));
           }
           directTotal = directByPartner.values.fold<int>(
             0,
@@ -4071,13 +4264,30 @@ class StationRepository {
             snapshotByPartner[id] ??= row['ownership_snapshot'];
           }
 
-          final remainingProfit = (profit - directTotal).clamp(0, profit).toInt();
           final allocations = hasPostedDistribution
               ? <int, int>{}
-              : AccountingCalculations.partnerDistributionAmounts(
-                  distributable: remainingProfit,
-                  partners: ps,
+              : await accounting.previewPartnerProfitAllocations(
+                  from: effectiveFrom,
+                  to: effectiveTo,
                 );
+          if (!hasPostedDistribution) {
+            final allocationTotal = allocations.values.fold<int>(
+              0, (sum, amount) => sum + amount,
+            );
+            final reductions = AccountingCalculations.proportionalReductions(
+              target: (allocationTotal - (profit - directTotal).clamp(0, profit))
+                  .clamp(0, allocationTotal).toInt(),
+              rows: [
+                for (final entry in allocations.entries)
+                  {'id': entry.key, 'amount': entry.value},
+              ],
+            );
+            for (final entry in allocations.entries.toList()) {
+              allocations[entry.key] =
+                  (entry.value - (reductions[entry.key] ?? 0))
+                      .clamp(0, entry.value).toInt();
+            }
+          }
           final reportPartners = allPartners.where((p) {
             final id = (p['id'] as num).toInt();
             return (p['active'] as num?)?.toInt() == 1 ||
@@ -4107,6 +4317,7 @@ class StationRepository {
               'share_amount': shareOfRemaining,
               'gross_amount': gross,
               'partner_expenses': personalExpenses,
+              'share_adjustments': adjustmentsByPartner[id] ?? 0,
               'net_amount': gross - personalExpenses,
               'amount': gross - personalExpenses,
               'period_revenue': summary['revenue'],

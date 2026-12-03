@@ -25,11 +25,15 @@ class ReportService {
     'irrigations',
     'time_comparison',
     'monthly_financial',
+    'global_financial',
     'income',
     'revenue_comparison',
     'system_comparison',
     'activity_overview',
     'expenses',
+    'expenses_diesel',
+    'expenses_solar',
+    'expenses_combined',
     'cash_flow',
     // Batch 2 (nine additional reports)
     'cashboxes',
@@ -61,9 +65,13 @@ class ReportService {
     'cash_flow': 'التدفق النقدي',
     'time_comparison': 'المقارنة الزمنية',
     'monthly_financial': 'التقرير المالي الشهري',
+    'global_financial': 'التقرير المالي العام للمنظومة',
     'income': 'تقرير الدخل',
     'payment_methods': 'طرق الدفع وأرقام الحسابات',
     'expenses': 'المصروفات',
+    'expenses_diesel': 'تقرير مصروفات مضخة الديزل',
+    'expenses_solar': 'تقرير مصروفات المنظومة الشمسية',
+    'expenses_combined': 'تقرير مصروفات الديزل والشمس معًا',
     'cashboxes': 'الصناديق والتحويلات',
     'queue_bookings': 'الطابور وطلبات الحجز',
     'payment_log': 'سجل المدفوعات',
@@ -92,9 +100,15 @@ class ReportService {
   'cash_flow': ['date', 'kind', 'amount', 'title'],
   'time_comparison': ['month', 'system_type', 'minutes', 'chargeable_minutes', 'operations', 'total'],
   'monthly_financial': ['month', 'income', 'expenses', 'collections', 'uncollected_difference', 'beneficiary_receivable'],
+  'global_financial': ['name','irrigation_total','collections','closing_balance'],
   'income': ['system_type', 'operations', 'water_income', 'diesel_income', 'total'],
   'payment_methods': ['method_name', 'type', 'account_number', 'total'],
-  'expenses': ['category', 'count', 'total'],
+  // The detailed expenses PDF uses source rows (one row per recorded expense),
+  // not the category aggregation used by the dashboard summary.
+  'expenses': ['date', 'title', 'category', 'expense_system_type', 'amount', 'notes', 'method_name', 'cashbox_name', 'status'],
+  'expenses_diesel': ['category', 'count', 'total'],
+  'expenses_solar': ['category', 'count', 'total'],
+  'expenses_combined': ['category', 'count', 'total'],
   'cashboxes': ['name', 'incoming', 'outgoing', 'current_balance'],
   'queue_bookings': ['source', 'name', 'status', 'date'],
   'payment_log': ['date', 'party_name', 'movement_type', 'method_name', 'cashbox_name', 'amount', 'notes'],
@@ -107,7 +121,7 @@ class ReportService {
   'needy': ['name', 'balance'],
   'diesel_inventory': ['date', 'kind', 'liters', 'amount', 'beneficiary_name'],
   'activity_overview': ['system_type', 'operations', 'minutes', 'total', 'diesel_cost'],
-  'oil_status': ['category', 'total'],
+  'oil_status': ['state', 'used_minutes', 'remaining_minutes', 'interval_minutes', 'last_change', 'cycle'],
   'debts': ['id', 'name', 'balance'],
   'all_party_debts': ['party_type', 'name', 'balance'],
   'beneficiary_list': ['name', 'phone', 'status'],
@@ -213,11 +227,13 @@ class ReportService {
          FROM payments p
          LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id
          LEFT JOIN cashboxes c ON c.id=p.cashbox_id
-         WHERE p.station_id=? AND p.$partyColumn=? AND p.status='posted'
+         WHERE (p.station_id=? OR (p.station_id IS NULL AND EXISTS(
+                  SELECT 1 FROM $table party WHERE party.id=p.$partyColumn AND party.station_id=?)))
+           AND p.$partyColumn=? AND p.status='posted'
            AND (? IS NULL OR date(p.date)>=date(?))
            AND (? IS NULL OR date(p.date)<=date(?))
          ORDER BY p.date,p.id""",
-      [station, partyId, dateFrom, dateFrom, dateTo, dateTo],
+      [station, station, partyId, dateFrom, dateFrom, dateTo, dateTo],
     );
     final expenses = await repo.db.rawQuery(
       """SELECT e.id,e.date,e.amount,e.title,e.category,e.notes,
@@ -225,17 +241,19 @@ class ReportService {
          FROM expenses e
          LEFT JOIN payment_methods pm ON pm.id=e.payment_method_id
          LEFT JOIN cashboxes c ON c.id=e.cashbox_id
-         WHERE e.station_id=? AND e.$partyColumn=? AND e.status='posted'
+         WHERE (e.station_id=? OR (e.station_id IS NULL AND EXISTS(
+                  SELECT 1 FROM $table party WHERE party.id=e.$partyColumn AND party.station_id=?)))
+           AND e.$partyColumn=? AND e.status='posted'
            AND (? IS NULL OR date(e.date)>=date(?))
            AND (? IS NULL OR date(e.date)<=date(?))
          ORDER BY e.date,e.id""",
-      [station, partyId, dateFrom, dateFrom, dateTo, dateTo],
+      [station, station, partyId, dateFrom, dateFrom, dateTo, dateTo],
     );
     final movements = <Map<String, Object?>>[
       for (final row in payments)
         <String, Object?>{
           'id': row['id'], 'date': row['date'], 'amount': row['amount'],
-          'movement': row['movement'], 'title': 'سند قبض/صرف',
+          'movement': partyType == 'beneficiary' ? 'قبض من المستفيد' : 'صرف للشخص', 'title': 'سند قبض/صرف',
           'notes': row['notes'], 'reference': row['reference_number'],
           'method': row['method_name'], 'cashbox': row['cashbox_name'],
           'currency': '',
@@ -243,7 +261,7 @@ class ReportService {
       for (final row in expenses)
         <String, Object?>{
           'id': row['id'], 'date': row['date'], 'amount': row['amount'],
-          'movement': 'مصروف نقدي', 'title': row['title'],
+          'movement': 'مصروف مرتبط بالشخص', 'title': row['title'],
           'notes': row['notes'], 'reference': null,
           'method': row['method_name'], 'cashbox': row['cashbox_name'],
           'currency': '',
@@ -262,9 +280,9 @@ class ReportService {
     for (final row in movements) {
       final amount = (row['amount'] as num?) ?? 0;
       switch (row['movement']) {
-        case 'قبض من الشخص': totalReceived += amount;
-        case 'دفع للشخص': totalPaid += amount;
-        case 'مصروف نقدي': totalExpenses += amount;
+        case 'قبض من المستفيد': totalReceived += amount;
+        case 'صرف للشخص': totalPaid += amount;
+        case 'مصروف مرتبط بالشخص': totalExpenses += amount;
       }
     }
     final title = 'تقرير الحركات النقدية — ${labels[partyType]} $personName';
@@ -277,11 +295,17 @@ class ReportService {
       attachments: 'الفترة: ${dateFrom ?? 'من البداية'} إلى ${dateTo ?? 'الآن'}',
       fileName: _pdfFileName(title),
       reportTitle: title,
-      summaryBoxes: [
-        StatBoxData(number: '1', title: 'المبالغ المستلمة', value: money.format(totalReceived)),
-        StatBoxData(number: '2', title: 'المدفوعات', value: money.format(totalPaid)),
-        StatBoxData(number: '3', title: 'المصروفات', value: money.format(totalExpenses)),
-      ],
+      summaryBoxes: partyType == 'beneficiary'
+          ? [
+              StatBoxData(number: '1', title: 'المقبوض من المستفيد', value: money.format(totalReceived)),
+              StatBoxData(number: '2', title: 'المدفوعات', value: money.format(totalPaid)),
+              StatBoxData(number: '3', title: 'المصروفات المرتبطة', value: money.format(totalExpenses)),
+            ]
+          : [
+              StatBoxData(number: '1', title: 'المبالغ المصروفة للشخص', value: money.format(totalPaid)),
+              StatBoxData(number: '2', title: 'المصروفات المرتبطة بالشخص', value: money.format(totalExpenses)),
+              StatBoxData(number: '3', title: 'إجمالي الصرف والحركات', value: money.format(totalPaid + totalExpenses), isLarge: true),
+            ],
       columns: const ['التاريخ', 'نوع الحركة', 'المبلغ', 'البيان والتفاصيل'],
       rows: [
         for (final row in movements)
@@ -301,7 +325,12 @@ class ReportService {
           ],
       ],
       footerTotalRow: [
-        'الإجمالي', '', money.format(totalReceived + totalPaid + totalExpenses), '',
+        partyType == 'beneficiary' ? 'إجمالي الحركات' : 'إجمالي الصرف',
+        '',
+        money.format(partyType == 'beneficiary'
+            ? totalReceived + totalPaid + totalExpenses
+            : totalPaid + totalExpenses),
+        '',
       ],
       minTableRows: 1,
       thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
@@ -407,7 +436,7 @@ class ReportService {
       ],
       columns: const ['التاريخ', 'البيان', 'المسلّم (لتر)', 'المستهلك (لتر)', 'الرصيد له/عليه'],
       rows: [
-        for (final entry in statement.entries)
+        for (final entry in statement.entries.where((entry) => !entry.reversal))
           [
             DateFormat('yyyy/MM/dd').format(entry.date),
             movementLabel(entry),
@@ -438,6 +467,7 @@ class ReportService {
     int? paymentMethodId,
     String? category,
     String? status,
+    String? expenseSystemType,
     List<Map<String, Object?>>? sourceRows,
     String? hybridSource,
     String? reportTitleOverride,
@@ -467,6 +497,7 @@ class ReportService {
       paymentMethodId: paymentMethodId,
       category: category,
       status: status,
+      expenseSystemType: expenseSystemType,
     ));
     if (key == 'invoices') {
       return await invoicesPdf(rows: rows, from: from, to: to);
@@ -569,14 +600,19 @@ class ReportService {
       return _shapeArabic(label);
     }).toList();
 
-    final tableRows = rows.isEmpty
+    // Worker statement PDFs summarize irrigation income instead of listing each
+    // associated irrigation. Keep the underlying report rows unchanged.
+    final pdfRows = key == 'worker_transactions'
+        ? rows.where((row) => row['type'] != 'worker_irrigation_info').toList()
+        : rows;
+    final tableRows = pdfRows.isEmpty
         ? <List<String>>[
             [
               _shapeArabic('لا توجد بيانات مطابقة'),
               ...List<String>.filled(sourceHeaders.length - 1, ''),
             ],
           ]
-        : rows.map((row) {
+        : pdfRows.map((row) {
             return sourceHeaders
                 .map((header) {
                   // Informational irrigation rows have no running balance.
@@ -585,6 +621,19 @@ class ReportService {
                       (key == 'worker_transactions' || key == 'partner_accounts') &&
                       !PartyStatementBalanceDisplay.hasBalance(row)) {
                     return _shapeArabic('—');
+                  }
+                  // Statement "له/عليه" columns must show this movement only,
+                  // never a cumulative balance. The running balance stays in its
+                  // separate "balance" column.
+                  if ((header == 'lah' || header == 'alayh') &&
+                      (key == 'worker_transactions' || key == 'partner_accounts' ||
+                       key == 'beneficiary_statement' || key == 'beneficiary_detailed') &&
+                      row['signed_amount'] is num) {
+                    final signed = row['signed_amount'] as num;
+                    final movement = header == 'lah'
+                        ? (signed > 0 ? signed : 0)
+                        : (signed < 0 ? -signed : 0);
+                    return _shapeArabic(_format(movement));
                   }
                   return _shapeArabic(_formatValue(header, row[header], key));
                 })
@@ -664,7 +713,7 @@ class ReportService {
         title: rows.any((row) => row.containsKey('minutes'))
             ? 'عدد السقايات / السجلات'
             : 'عدد السجلات',
-        value: NumberFormat('#,##0').format(rows.length),
+        value: NumberFormat('#,##0').format(pdfRows.length),
         isBlueTint: true,
       ),
       if (rows.any((row) => row.containsKey('minutes')))
@@ -780,7 +829,7 @@ class ReportService {
       rightHeader3: settings['station_name'] ?? 'محطة ساقية',
       date: DateFormat('yyyy/MM/dd').format(started),
       refNumber: reportNumber,
-      attachments: filterText.isEmpty ? 'عدد السجلات: ${rows.length}' : filterText,
+      attachments: filterText.isEmpty ? 'عدد السجلات: ${pdfRows.length}' : filterText,
       reportTitle: reportTitle,
       summaryBoxes: summaryBoxes,
       columns: headers,
@@ -858,7 +907,7 @@ class ReportService {
   }
 
   String _fieldName(String key) => {
-    'id':'الرقم','date':'التاريخ','movement_type':'نوع العملية','start_datetime':'بداية السقي','end_datetime':'نهاية السقي','month':'الشهر','minutes':'المدة بالدقائق','chargeable_minutes':'الدقائق المحاسبية','operations':'عدد العمليات','system_type':'نوع المنظومة','total_amount':'الإجمالي','total':'الإجمالي','income':'الإيرادات','expenses':'المصروفات','collections':'المقبوض خلال الشهر','uncollected_difference':'فرق الإيرادات والمقبوضات','beneficiary_receivable':'مديونية الرعية نهاية الشهر','water_income':'إيراد المياه','diesel_income':'إيراد الديزل','diesel_cost':'تكلفة الديزل','paid_amount':'المدفوع','remaining':'حالة الرصيد','solar_irrigations':'سقايات شمسي','solar_minutes':'دقائق شمسي','solar_total':'دخل شمسي','diesel_irrigations':'سقايات ديزل','diesel_minutes':'دقائق ديزل','diesel_total':'دخل ديزل','beneficiary_name':'المستفيد','party_name':'الجهة','party_type':'نوع الطرف','cloud_status':'حالة خصم الغيم','worker_name':'العامل','partner_name':'الشريك','cashbox_name':'الصندوق','method_name':'طريقة الدفع','account_name':'الحساب','account_code':'رمز الحساب','debit':'له','credit':'عليه','lah':'له','alayh':'عليه','amount':'المبلغ','direct_amount':'استحقاق مباشر من السقايات','share_amount':'نصيبه من المتبقي','gross_amount':'إجمالي الاستحقاق قبل المصروفات الخاصة','partner_expenses':'مصروفات الشريك الخاصة','net_amount':'صافي نصيب الشريك بعد المصروفات الخاصة','liters':'اللترات','kind':'نوع الحركة','status':'الحالة','notes':'ملاحظات','description':'البيان','ownership_percentage':'نسبة الملكية','shares_count':'عدد الحصص','opening_balance':'الرصيد الافتتاحي','carried_balance':'الرصيد المرحل','balance':'الرصيد الجاري','water_amount':'قيمة المياه','diesel_amount':'قيمة الديزل','diesel_consumption_liters':'استهلاك الديزل (لتر)','cloud_minutes':'دقائق الغيم','category':'التصنيف','title':'العنوان','phone':'الهاتف','name':'الاسم','reference_number':'رقم المرجع','created_at':'تاريخ الإنشاء','updated_at':'تاريخ التحديث','position':'الدور','scheduled_start':'بداية الموعد','scheduled_end':'نهاية الموعد','payment_method_id':'طريقة الدفع','cashbox_id':'الصندوق','beneficiary_id':'المستفيد','worker_id':'العامل','partner_id':'الشريك','journal_id':'رقم القيد','journal_entry_id':'رقم القيد','ownership_mode':'طريقة الملكية','job_title':'المسمى الوظيفي','pay_type':'طريقة الحساب','pump_name':'المضخة','queue_position':'رقم الدور',
+    'id':'الرقم','date':'التاريخ','state':'حالة دورة الزيت','used_minutes':'ساعات التشغيل المستهلكة (دقيقة)','remaining_minutes':'المتبقي لتغيير الزيت (دقيقة)','interval_minutes':'فترة تغيير الزيت (دقيقة)','last_change':'آخر تغيير زيت','cycle':'رقم دورة الزيت','movement_type':'نوع العملية','start_datetime':'بداية السقي','end_datetime':'نهاية السقي','month':'الشهر','minutes':'المدة بالدقائق','chargeable_minutes':'الدقائق المحاسبية','operations':'عدد العمليات','system_type':'نوع المنظومة','expense_system_type':'مصدر المصروف','total_amount':'الإجمالي','total':'الإجمالي','income':'الإيرادات','expenses':'المصروفات','collections':'المقبوض خلال الشهر','uncollected_difference':'فرق الإيرادات والمقبوضات','beneficiary_receivable':'مديونية الرعية نهاية الشهر','water_income':'إيراد المياه','diesel_income':'إيراد الديزل','diesel_cost':'تكلفة الديزل','paid_amount':'المدفوع','remaining':'حالة الرصيد','solar_irrigations':'سقايات شمسي','solar_minutes':'دقائق شمسي','solar_total':'دخل شمسي','diesel_irrigations':'سقايات ديزل','diesel_minutes':'دقائق ديزل','diesel_total':'دخل ديزل','beneficiary_name':'المستفيد','party_name':'الجهة','party_type':'نوع الطرف','cloud_status':'حالة خصم الغيم','worker_name':'العامل','partner_name':'الشريك','cashbox_name':'الصندوق','method_name':'طريقة الدفع','account_name':'الحساب','account_code':'رمز الحساب','debit':'له','credit':'عليه','lah':'له','alayh':'عليه','amount':'المبلغ','direct_amount':'استحقاق مباشر من السقايات','share_amount':'نصيبه من المتبقي','gross_amount':'إجمالي الاستحقاق قبل المصروفات الخاصة','partner_expenses':'مصروفات الشريك الخاصة','net_amount':'صافي نصيب الشريك بعد المصروفات الخاصة','liters':'اللترات','kind':'نوع الحركة','status':'الحالة','notes':'ملاحظات','description':'البيان','ownership_percentage':'نسبة الملكية','shares_count':'عدد الحصص','opening_balance':'الرصيد الافتتاحي','carried_balance':'الرصيد المرحل','balance':'الرصيد الجاري','water_amount':'قيمة المياه','diesel_amount':'قيمة الديزل','diesel_consumption_liters':'استهلاك الديزل (لتر)','cloud_minutes':'دقائق الغيم','category':'التصنيف','title':'العنوان','phone':'الهاتف','name':'الاسم','reference_number':'رقم المرجع','created_at':'تاريخ الإنشاء','updated_at':'تاريخ التحديث','position':'الدور','scheduled_start':'بداية الموعد','scheduled_end':'نهاية الموعد','payment_method_id':'طريقة الدفع','cashbox_id':'الصندوق','beneficiary_id':'المستفيد','worker_id':'العامل','partner_id':'الشريك','journal_id':'رقم القيد','journal_entry_id':'رقم القيد','ownership_mode':'طريقة الملكية','job_title':'المسمى الوظيفي','pay_type':'طريقة الحساب','pump_name':'المضخة','queue_position':'رقم الدور',
   }[key] ?? 'بيان';
 
   String _categoryName(String v) => {
@@ -894,6 +943,7 @@ class ReportService {
       'scheduled_end',
       'created_at',
       'updated_at',
+      'last_change',
     }.contains(key)) {
       final d = DateTime.tryParse('$value');
       if (d != null) {
@@ -920,12 +970,22 @@ class ReportService {
     if (key == 'cloud_status') {
       return '$value' == 'discounted' ? 'تم خصم الغيم' : 'لا يوجد خصم';
     }
-    if (const {'solar_irrigations','solar_minutes','solar_total','diesel_irrigations','diesel_minutes','diesel_total','irrigations','minutes','total'}.contains(key)) {
+    if (const {'solar_irrigations','solar_minutes','solar_total','diesel_irrigations','diesel_minutes','diesel_total','irrigations','minutes','total','used_minutes','remaining_minutes','interval_minutes'}.contains(key)) {
       final numeric = value is num ? value : num.tryParse('$value') ?? 0;
       return NumberFormat('#,##0.##').format(numeric);
     }
     if (key == 'system_type') {
       return switch ('$value') { 'diesel' => 'ديزل', 'solar' => 'شمسي', 'equivalent_hybrid' => 'النوع الثالث', _ => 'غير محدد' };
+    }
+    if (key == 'expense_system_type') {
+      final source = value == null ? '' : '$value';
+      if (source.isEmpty || source == 'null') return 'غير محدد';
+      return switch (source) {
+        'diesel' => 'ديزل',
+        'solar' => 'شمسي',
+        'shared' => 'مشترك / قديم',
+        _ => source,
+      };
     }
     if (key == 'status') return switch ('$value') { 'waiting'=>'منتظر','postponed'=>'مؤجل','running'=>'قيد التشغيل','completed'=>'مكتمل','new'=>'جديد','under_review'=>'قيد المراجعة','scheduled'=>'مجدول','accepted'=>'مقبول','cancelled'=>'ملغى','posted'=>'مرحل', _=> 'غير محدد' };
     if (key == 'movement_type') return '$value' == 'receipt' ? 'قبض' : '$value' == 'payment' ? 'صرف' : 'حركة';
@@ -1176,6 +1236,18 @@ class ReportService {
           : (currentName.isNotEmpty ? currentName : (resolved ?? 'غير محدد'));
     }
     final settings = await repo.settings();
+    List<Map<String,Object?>> downtimeRows = [];
+    try {
+      final selectedPump = int.tryParse(settings['selected_pump_id'] ?? '');
+      final pumpRows = selectedPump == null ? <Map<String,Object?>>[] :
+          await repo.db.rawQuery('SELECT station_id FROM pumps WHERE id=? AND active=1 LIMIT 1',[selectedPump]);
+      final downtimeStationId = pumpRows.isEmpty ? 1 : ((pumpRows.first['station_id'] as num?)?.toInt() ?? 1);
+      final downtimeWhere = <String>['station_id=?'];
+      final downtimeArgs = <Object?>[downtimeStationId];
+      if (from != null) { downtimeWhere.add('start_datetime>=?'); downtimeArgs.add(from.toIso8601String()); }
+      if (to != null) { downtimeWhere.add('start_datetime<?'); downtimeArgs.add(to.add(const Duration(days:1)).toIso8601String()); }
+      downtimeRows = await repo.db.rawQuery('SELECT * FROM downtime_records WHERE ${downtimeWhere.join(' AND ')} ORDER BY start_datetime,id',downtimeArgs);
+    } catch (_) { downtimeRows = []; }
     final now = AppClock.now();
 
     int n(Object? value) =>
@@ -1208,8 +1280,17 @@ class ReportService {
     }
     String money(Object? value) => NumberFormat('#,##0').format(n(value));
 
-    final dieselInvoices = DieselReportColumns.dieselOnly(data, settings['system_type'] ?? 'diesel');
-    final showInvoiceCloud = DieselReportColumns.invoiceHasCloud(data, settings['system_type'] ?? 'diesel');
+    // In type 3, the selected PDF tab is authoritative: hybrid rows all have
+    // system_type=equivalent_hybrid, so infer diesel/cloud columns from
+    // hybrid_source and the explicit tab rather than system_type alone.
+    final dieselInvoices = hybridSourceFilter == 'diesel' ||
+        (hybridSourceFilter == null &&
+            DieselReportColumns.dieselOnly(data, settings['system_type'] ?? 'diesel'));
+    final showInvoiceCloud = hybridSourceFilter == 'solar'
+        ? true
+        : hybridSourceFilter == 'diesel'
+            ? false
+            : DieselReportColumns.invoiceHasCloud(data, settings['system_type'] ?? 'diesel');
     final totalFuel = data.fold<num>(0, (sum, row) => sum + ((row['diesel_consumption_liters'] as num?) ?? 0));
     final totalMinutes =
         data.fold<int>(0, (sum, row) => sum + n(row['minutes']));
@@ -1273,9 +1354,6 @@ class ReportService {
     final totalWorkBasis = data.fold<int>(
       0, (sum, row) => sum + amountAtHourlyRate(row, beforeCloud: false),
     );
-    // The recorded operational difference does not depend on the display mode.
-    final totalWorkDifference =
-        data.fold<int>(0, (sum, row) => sum + n(row['work_difference_snapshot']));
     final cloudDeductionAmount =
         (totalAmountBeforeCloud - totalAmount).clamp(0, 1 << 62);
     final totalPaid =
@@ -1302,6 +1380,20 @@ class ReportService {
           if (dieselInvoices) DieselQuantity.format((data[i]['diesel_consumption_liters'] as num?) ?? 0),
           display(data[i]['notes']),
         ],
+      for (var i = 0; i < downtimeRows.length; i++)
+        [
+          '${data.length + i + 1}',
+          'طافية',
+          if (settings['system_type'] == 'equivalent_hybrid') '',
+          time(downtimeRows[i]['start_datetime']),
+          time(downtimeRows[i]['end_datetime']),
+          '—',
+          if (showInvoiceCloud) '—',
+          '—',
+          '—',
+          if (dieselInvoices) '—',
+          display(downtimeRows[i]['notes']),
+        ],
     ];
 
     return OfficialReportTemplate.preview(
@@ -1310,7 +1402,7 @@ class ReportService {
       rightHeader3: settings['station_name'] ?? 'محطة ساقية',
       date: dateFormat.format(now),
       refNumber: 'INV-${DateFormat('yyyyMMdd-HHmmss').format(now)}',
-      attachments: 'عدد الفواتير: ${data.length}',
+      attachments: 'عدد الفواتير: ${data.length} | فترات طافية: ${downtimeRows.length}',
       reportTitle: hybridSourceFilter == 'solar' ? 'تقرير فواتير السقايات الشمسية' : hybridSourceFilter == 'diesel' ? 'تقرير فواتير سقايات الديزل' : 'تقرير الفواتير',
       summaryBoxes: [
         StatBoxData(
@@ -1351,12 +1443,6 @@ class ReportService {
           number: '7',
           title: 'أساس العمل بسعر الساعة',
           value: '${money(totalWorkBasis)} ريال',
-        ),
-        StatBoxData(
-          number: '8',
-          title: 'صافي فارق العمل المسجل',
-          value: '${money(totalWorkDifference)} ريال',
-          isBlueTint: true,
         ),
         StatBoxData(
           number: '9',
@@ -1604,7 +1690,13 @@ class ReportService {
       final movementRows = statementRows.where((row) =>
         !const ['opening_balance', 'carried_balance', 'current_balance'].contains(row['type'])
       ).toList();
-      final due = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['lah']));
+      // "إجمالي المستحق" in the PDF must match the period-income
+      // summary row produced by the worker statement, not a second sum of
+      // the underlying ledger movements (which can count the same wage twice).
+      final periodIncome = statementRows
+          .where((row) => row['type'] == 'worker_income_total')
+          .fold<num>(0, (sum, row) => sum + _workerNum(row['lah']) - _workerNum(row['alayh']));
+      final due = periodIncome;
       final withdrawals = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['alayh']));
       final net = _workerPeriodEndingBalance(
         statementRows: statementRows,
@@ -1693,7 +1785,12 @@ class ReportService {
       final movementRows = tx.where((row) =>
         !const ['opening_balance', 'carried_balance', 'current_balance'].contains(row['type'])
       ).toList();
-      final due = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['lah']));
+      // Use the same period-income total shown in the worker statement.
+      // Do not add the summary row to the underlying accrual movements.
+      final periodIncome = tx
+          .where((row) => row['type'] == 'worker_income_total')
+          .fold<num>(0, (sum, row) => sum + _workerNum(row['lah']) - _workerNum(row['alayh']));
+      final due = periodIncome;
       final withdrawals = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['alayh']));
       final net = _workerPeriodEndingBalance(
         statementRows: tx,
@@ -1869,6 +1966,7 @@ class ReportService {
     int? paymentMethodId,
     String? category,
     String? status,
+    String? expenseSystemType,
     List<Map<String, Object?>>? sourceRows,
     String? hybridSource,
     String? reportTitleOverride,
@@ -1908,6 +2006,7 @@ class ReportService {
       paymentMethodId: paymentMethodId,
       category: category,
       status: status,
+      expenseSystemType: expenseSystemType,
       sourceRows: sourceRows,
       hybridSource: hybridSource,
       reportTitleOverride: reportTitleOverride,

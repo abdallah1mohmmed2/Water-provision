@@ -1893,15 +1893,15 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     final hybridSolarResponse = await createHybrid(
       eventId: '88880000-0000-4000-8000-000000000003',
       globalId: '88880000-0000-4000-8000-000000000004',
-      start: '2026-11-08T18:00:00.000',
-      end: '2026-11-08T19:00:00.000',
+      start: '2026-11-08T17:30:00.000',
+      end: '2026-11-08T18:30:00.000',
       source: 'solar',
       cloudMinutes: 10,
     );
     expect((hybridSolarResponse['results'] as List).single['status'], 'accepted',
       reason: '$hybridSolarResponse');
     final hybridSolar = database.select(
-      "SELECT * FROM irrigations WHERE start_datetime='2026-11-08T18:00:00.000'").single;
+      "SELECT * FROM irrigations WHERE start_datetime='2026-11-08T17:30:00.000'").single;
     expect(hybridSolar['hybrid_source'], 'solar');
     expect(hybridSolar['hybrid_diesel_hourly_rate_snapshot'], 0);
     expect(hybridSolar['solar_hourly_rate_snapshot'], 9000);
@@ -3093,6 +3093,50 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     }]);
     expect((invalid['results'] as List).single['status'], 'rejected');
     expect(database.select('SELECT source_affiliation FROM workers WHERE station_id=1').single['source_affiliation'], 'diesel');
+  });
+
+  test('standalone downtime sync is station-scoped and has no accounting links', () async {
+    const globalId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    final now = DateTime.now().toUtc().toIso8601String();
+    final result = await postEvents(stationOneToken, [{
+      'event_id':'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+      'entity_type':'downtime_records',
+      'entity_key':'downtime_records:$globalId',
+      'operation':'create',
+      'base_version':0,
+      'payload':{
+        '_global_id':globalId,
+        'start_datetime':'2099-11-01T08:00:00.000',
+        'end_datetime':'2099-11-01T09:15:00.000',
+        'notes':'SERVER-DOWNTIME-TEST',
+        'created_at':now,
+      },
+    }]);
+    expect((result['results'] as List).single['status'], 'accepted');
+    final row = database.select("SELECT * FROM downtime_records WHERE notes='SERVER-DOWNTIME-TEST'").single;
+    expect(row['station_id'], 1);
+    expect(row['start_datetime'], '2099-11-01T08:00:00.000');
+    expect(row['end_datetime'], '2099-11-01T09:15:00.000');
+    expect(database.select("SELECT * FROM sync_entity_links WHERE station_id=1 AND entity_type='downtime_records' AND global_id=?", [globalId]), hasLength(1));
+    expect(database.select("SELECT * FROM downtime_records WHERE station_id=2 AND notes='SERVER-DOWNTIME-TEST'"), isEmpty);
+  });
+
+  test('standalone downtime sync rejects invalid interval', () async {
+    const globalId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    final result = await postEvents(stationOneToken, [{
+      'event_id':'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      'entity_type':'downtime_records',
+      'entity_key':'downtime_records:$globalId',
+      'operation':'create',
+      'base_version':0,
+      'payload':{
+        '_global_id':globalId,
+        'start_datetime':'2099-11-01T09:00:00.000',
+        'end_datetime':'2099-11-01T08:00:00.000',
+      },
+    }]);
+    expect((result['results'] as List).single['status'], 'rejected');
+    expect(database.select("SELECT * FROM downtime_records WHERE station_id=1 AND start_datetime='2099-11-01T09:00:00.000'"), isEmpty);
   });
 
 }

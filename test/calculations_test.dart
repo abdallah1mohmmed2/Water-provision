@@ -130,6 +130,43 @@ void main() {
       expect(AccountingCalculations.partnerShare(distributable: 100000, percentage: 25), 25000);
       expect(AccountingCalculations.partnerShareByMode(mode: 'shares', distributable: 100000, partnerShares: 2, totalShares: 8, percentage: 0), 25000);
     });
+    test('تسوية فائض الاستحقاقات المباشرة توزع تناسبيًا ولا تعتمد على ترتيب القيود', () {
+      final rows = [
+        {'id': 11, 'amount': 100},
+        {'id': 22, 'amount': 300},
+        {'id': 33, 'amount': 600},
+      ];
+      final reductions = AccountingCalculations.proportionalReductions(
+        target: 250,
+        rows: rows,
+      );
+      expect(reductions, {11: 25, 22: 75, 33: 150});
+      expect(reductions.values.fold<int>(0, (sum, value) => sum + value), 250);
+      final reordered = AccountingCalculations.proportionalReductions(
+        target: 250,
+        rows: [rows[2], rows[0], rows[1]],
+      );
+      expect(reordered, reductions);
+    });
+
+    test('تسوية التناسب تضبط فرق التقريب وتمنع الخصم الزائد', () {
+      final rows = [
+        {'id': 9, 'amount': 1},
+        {'id': 4, 'amount': 1},
+        {'id': 7, 'amount': 1},
+      ];
+      final reductions = AccountingCalculations.proportionalReductions(
+        target: 2,
+        rows: rows,
+      );
+      expect(reductions, {9: 0, 4: 1, 7: 1});
+      expect(reductions.values.fold<int>(0, (sum, value) => sum + value), 2);
+      expect(
+        () => AccountingCalculations.proportionalReductions(target: 4, rows: rows),
+        throwsArgumentError,
+      );
+    });
+
     test('توزيع النسب والأسهم لا يتجاوز الربح المتاح ويرفض نسبًا فوق 100%', () {
       final amounts = AccountingCalculations.partnerDistributionAmounts(
         distributable: 100000,
@@ -234,5 +271,14 @@ void main() {
       expect(x.dieselAmount, 0);
       expect(x.totalAmount, 0);
     });
+  });
+
+  test('hybrid source pay combinations compute hour and percent components', () {
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hourly',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),1000);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'percentage',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),500);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hourly_percentage',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),1500);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hourly_fixed',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),1000);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'percentage_fixed',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),500);
+    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hybrid_fixed',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),0);
   });
 }

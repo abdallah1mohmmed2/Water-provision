@@ -31,7 +31,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     _db = await openDatabase(
       path,
-      version: 39,
+      version: 43,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -39,11 +39,40 @@ class AppDatabase {
       onUpgrade: (d, oldV, newV) async => _upgrade(d, oldV, newV),
       onOpen: (d) async {
         await d.execute('PRAGMA foreign_keys=ON');
+        // SQLite backups may come from an installation whose user_version is
+        // already current while a newer station-scoped table is absent.
+        // Repair this idempotently on every open before any repository writes.
+        await _ensureStationSettingsSchema(d);
         await GlobalIdentity.ensure(d);
       },
     );
     return _db!;
   }
+
+  Future<void> _ensureStationSettingsSchema(Database d) async {
+    final existing = await d.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='station_settings'",
+    );
+    final wasMissing = existing.isEmpty;
+
+    await d.execute(
+      'CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))',
+    );
+    await d.execute(
+      'CREATE INDEX IF NOT EXISTS idx_station_settings_station ON station_settings(station_id)',
+    );
+    // Copy legacy values only when recovering a missing table. Never replace
+    // station-specific values or overwrite the legacy settings table.
+    if (wasMissing) {
+      await d.execute(
+        'INSERT OR IGNORE INTO station_settings(station_id,key,value,updated_at) SELECT 1,key,value,updated_at FROM settings WHERE EXISTS (SELECT 1 FROM stations WHERE id=1)',
+      );
+    }
+  }
+
+  @visibleForTesting
+  static Future<void> repairStationSettingsSchemaForTest(Database database) =>
+      instance._ensureStationSettingsSchema(database);
 
   Future<void> _create(Database d) async {
     final sql = await rootBundle.loadString('assets/db/001_initial.sql');
@@ -52,6 +81,8 @@ class AppDatabase {
       if (s.isNotEmpty) await d.execute(s);
     }
     await _createHelpers(d);
+    await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await d.execute('CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_station_settings_station ON station_settings(station_id)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_journal_station_date ON journal_entries(station_id,date)');
@@ -62,7 +93,24 @@ class AppDatabase {
 
   Future<void> _upgrade(Database d, int oldV, int newV) async {
     await _createHelpers(d);
+    // Repair backups whose user_version is newer than v23 but whose schema
+    // is incomplete. This MUST run before v40 writes station_settings.
+    await _ensureStationSettingsSchema(d);
+    await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await _ensureSyncSchema(d);
+    // Backfill configurable solar operating hours for existing installations.
+    final solarDefaults = {'solar_operating_sunrise': '05:00', 'solar_operating_sunset': '18:30'};
+    final solarNow = AppClock.now().toIso8601String();
+    for (final entry in solarDefaults.entries) {
+      await d.insert('settings', {'key': entry.key, 'value': entry.value, 'updated_at': solarNow}, conflictAlgorithm: ConflictAlgorithm.ignore);
+    }
+    final stationRows = await d.query('stations', columns: ['id']);
+    for (final stationRow in stationRows) {
+      for (final entry in solarDefaults.entries) {
+        await d.insert('station_settings', {'station_id': stationRow['id'], 'key': entry.key, 'value': entry.value, 'updated_at': solarNow}, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    }
     if (oldV < 2) {
       await d.execute(
         'CREATE INDEX IF NOT EXISTS idx_sessions_status ON irrigation_sessions(status)',
@@ -258,6 +306,37 @@ class AppDatabase {
       final columns = await d.rawQuery('PRAGMA table_info(workers)');
       if (!columns.any((row) => row['name'] == 'source_affiliation')) await d.execute("ALTER TABLE workers ADD COLUMN source_affiliation TEXT NOT NULL DEFAULT 'shared'");
       await d.execute("UPDATE workers SET source_affiliation='shared' WHERE source_affiliation IS NULL OR source_affiliation NOT IN ('solar','diesel','shared')");
+    }
+    if (oldV < 43) {
+      final workerColumns = await d.rawQuery('PRAGMA table_info(workers)');
+      const payColumns = {'solar_pay_type': "TEXT NOT NULL DEFAULT 'hourly'", 'solar_fixed_salary': 'INTEGER NOT NULL DEFAULT 0', 'solar_hourly_rate': 'INTEGER NOT NULL DEFAULT 0', 'solar_percentage_rate': 'REAL NOT NULL DEFAULT 0', 'diesel_pay_type': "TEXT NOT NULL DEFAULT 'hourly'", 'diesel_fixed_salary': 'INTEGER NOT NULL DEFAULT 0', 'diesel_hourly_rate': 'INTEGER NOT NULL DEFAULT 0', 'diesel_percentage_rate': 'REAL NOT NULL DEFAULT 0'};
+      for (final entry in payColumns.entries) { if (!workerColumns.any((row) => row['name'] == entry.key)) await d.execute('ALTER TABLE workers ADD COLUMN ${entry.key} ${entry.value}'); }
+      await d.execute("UPDATE workers SET solar_pay_type=pay_type,solar_fixed_salary=COALESCE(fixed_salary,0),solar_hourly_rate=COALESCE(hourly_rate,0),solar_percentage_rate=COALESCE(percentage_rate,0),diesel_pay_type=pay_type,diesel_fixed_salary=COALESCE(fixed_salary,0),diesel_hourly_rate=COALESCE(hourly_rate,0),diesel_percentage_rate=COALESCE(percentage_rate,0)");
+    }
+    if (oldV < 40) {
+      // Solar operating-hours defaults migrate without overwriting custom values.
+      final now = AppClock.now().toIso8601String();
+      final defaults = {
+        'solar_operating_sunrise': '05:00',
+        'solar_operating_sunset': '18:30',
+      };
+      final selectedPumpRows = await d.query('settings', columns: ['value'], where: "key='selected_pump_id'", limit: 1);
+      final selectedPumpId = int.tryParse(selectedPumpRows.isEmpty ? '1' : '${selectedPumpRows.first['value']}') ?? 1;
+      final stationRows = await d.query('pumps', columns: ['station_id'], where: 'id=?', whereArgs: [selectedPumpId], limit: 1);
+      final stationId = stationRows.isEmpty ? 1 : (stationRows.first['station_id'] as num).toInt();
+      for (final entry in defaults.entries) {
+        await d.insert('settings', {
+          'key': entry.key,
+          'value': entry.value,
+          'updated_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        await d.insert('station_settings', {
+          'station_id': stationId,
+          'key': entry.key,
+          'value': entry.value,
+          'updated_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
     }
     if (oldV < 39) {
       // Previous false was the legacy default, so enable crossing once on upgrade.
@@ -702,7 +781,7 @@ class AppDatabase {
       'queue_entries', 'booking_requests', 'irrigation_sessions',
       'beneficiary_manual_debts', 'general_accounts',
       'general_account_transactions', 'accountant_reconciliation_months',
-      'period_closures', 'cash_reconciliations',
+      'period_closures', 'cash_reconciliations', 'downtime_records',
     ];
     for (final table in syncTables) {
       final tableInfo = await d.rawQuery('PRAGMA table_info($table)');
@@ -841,6 +920,8 @@ class AppDatabase {
       'diesel_tank_capacity_liters': '0',
       'diesel_snooze_minutes': '10',
       'pdf_rows': '30',
+      'solar_operating_sunrise': '05:00',
+      'solar_operating_sunset': '18:30',
       'solar_hourly_rate': '0',
       'diesel_hourly_water_rate': '0',
       'diesel_liters_per_hour': '0',

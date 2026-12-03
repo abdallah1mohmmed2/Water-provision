@@ -51,6 +51,45 @@ void main() {
     }
   });
 
+  test('P3d server/client proportional adjustment parity and chronology independence', () {
+    final rows = <Map<String,Object?>>[
+      {'id':11,'amount':100},
+      {'id':22,'amount':300},
+      {'id':33,'amount':600},
+    ];
+    final expected = {11:25,22:75,33:150};
+    expect(
+      ProfitDistributionCalculations.proportionalReductions(target:250,rows:rows),
+      expected,
+    );
+    expect(
+      AccountingCalculations.proportionalReductions(target:250,rows:rows),
+      expected,
+    );
+    final reordered = [rows[2],rows[0],rows[1]];
+    expect(
+      ProfitDistributionCalculations.proportionalReductions(target:250,rows:reordered),
+      expected,
+    );
+    expect(
+      AccountingCalculations.proportionalReductions(target:250,rows:reordered),
+      expected,
+    );
+    final roundingRows = <Map<String,Object?>>[
+      {'id':9,'amount':1},
+      {'id':4,'amount':1},
+      {'id':7,'amount':1},
+    ];
+    expect(
+      ProfitDistributionCalculations.proportionalReductions(target:2,rows:roundingRows),
+      {9:0,4:1,7:1},
+    );
+    expect(
+      AccountingCalculations.proportionalReductions(target:2,rows:roundingRows),
+      {9:0,4:1,7:1},
+    );
+  });
+
   test('P3d invalid allocations fail on both client and server', () {
     final invalid=<Map<String,Object?>>[
       {'id':1,'ownership_mode':'percentage','ownership_percentage':65.0},

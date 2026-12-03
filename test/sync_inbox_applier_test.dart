@@ -1047,4 +1047,36 @@ void main() {
     expect(row['status'], 'draft');
     expect(await database.query('sync_queue'), isEmpty);
   });
+  test('applies a standalone downtime record with no party or financial references', () async {
+    const downtimeGlobalId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    final now = DateTime.now().toUtc().toIso8601String();
+    await database.transaction((tx) async {
+      final downtime = event(
+        table: 'downtime_records',
+        id: downtimeGlobalId,
+        operation: 'create',
+        version: 1,
+        payload: {
+          'id': 7001,
+          'station_id': 999,
+          'start_datetime': '2099-09-01T08:00:00.000',
+          'end_datetime': '2099-09-01T09:15:00.000',
+          'notes': 'INBOX-DOWNTIME-TEST',
+          'created_at': now,
+          'updated_at': now,
+        },
+      );
+      expect(await SyncInboxApplier.apply(tx, downtime), InboxApplyResult.applied);
+    }, captureSync: false);
+    final records = await database.query('downtime_records',
+      where: 'notes=?', whereArgs: ['INBOX-DOWNTIME-TEST']);
+    expect(records, hasLength(1));
+    expect(records.single['station_id'], isNot(999));
+    expect(records.single['start_datetime'], '2099-09-01T08:00:00.000');
+    expect(records.single['end_datetime'], '2099-09-01T09:15:00.000');
+    expect(await database.query('sync_queue'), isEmpty);
+    expect(await database.query('irrigations', where: 'start_datetime=?',
+      whereArgs: ['2099-09-01T08:00:00.000']), isEmpty);
+  });
+
 }
