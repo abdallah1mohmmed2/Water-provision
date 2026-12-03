@@ -1271,6 +1271,28 @@ void _ensureWorkerSourceSchema() {
   if (!_hasTable('workers')) return;
   final columns = db.select('PRAGMA table_info(workers)').map((r) => '${r['name']}').toSet();
   if (!columns.contains('source_affiliation')) db.execute("ALTER TABLE workers ADD COLUMN source_affiliation TEXT NOT NULL DEFAULT 'shared'");
+  const sourceColumns = <String, String>{
+    'solar_pay_type': 'TEXT',
+    'solar_fixed_salary': 'INTEGER NOT NULL DEFAULT 0',
+    'solar_hourly_rate': 'INTEGER NOT NULL DEFAULT 0',
+    'solar_percentage_rate': 'REAL NOT NULL DEFAULT 0',
+    'diesel_pay_type': 'TEXT',
+    'diesel_fixed_salary': 'INTEGER NOT NULL DEFAULT 0',
+    'diesel_hourly_rate': 'INTEGER NOT NULL DEFAULT 0',
+    'diesel_percentage_rate': 'REAL NOT NULL DEFAULT 0',
+  };
+  for (final column in sourceColumns.entries) {
+    if (!columns.contains(column.key)) {
+      db.execute('ALTER TABLE workers ADD COLUMN ${column.key} ${column.value}');
+      if (column.key.endsWith('_pay_type')) {
+        final legacyType = column.key.startsWith('solar_') ? 'solar' : 'diesel';
+        db.execute('UPDATE workers SET ${column.key}=pay_type WHERE ${column.key} IS NULL');
+      } else {
+        final legacyColumn = column.key.substring(column.key.indexOf('_') + 1);
+        db.execute('UPDATE workers SET ${column.key}=${legacyColumn} WHERE ${column.key}=0 AND ${legacyColumn} IS NOT NULL');
+      }
+    }
+  }
   db.execute("UPDATE workers SET source_affiliation='shared' WHERE source_affiliation IS NULL OR source_affiliation NOT IN ('solar','diesel','shared')");
   if (!_hasTable('accounts')) return;
   for (final row in const [['5040','مصروف أجور العمال الشمسية','expense'],['5050','مصروف أجور عمال الديزل','expense']]) {
