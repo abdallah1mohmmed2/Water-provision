@@ -67,3 +67,97 @@
 - قاعدة محلية ممتلئة لا تستبدل تلقائياً.
 - نسخة SQLite أو JSON ناقصة/تالفة أو ذات schema غير مدعوم ترفض دون تغيير قاعدة التشغيل.
 
+---
+
+# استكمال التدقيق — الهوية والمصادقة والخادم وقاعدة البيانات وAndroid
+
+- تاريخ الاستكمال: 2026-12-03
+- الحالة: **اكتمل فحص المصادر الرئيسية لهذه المحاور على مستوى الكود.** لم تُنفذ ميزة النسخ السحابي، ولم تُجرَ اختبارات تشغيلية أو مراجعة إعدادات نشر سرية/سحابية خارج ما يظهر في المستودع.
+
+## 7. هوية المحطة — النتيجة
+
+### الموجود
+- `lib/data/local/global_identity.dart` ينشئ UUIDs عالمية لسجلات متعددة، ويشمل جدول `stations` ضمن نطاقه.
+- قاعدة SQLite تستخدم `stations.id` رقمياً، و`pumps.station_id` و`app_users.station_id` لربط المستخدمين والبيانات بالمحطة.
+- النوع محفوظ في `pumps.system_type` و`settings.system_type`، مع الأنواع الثلاثة المعروفة.
+
+### الفجوة المؤكدة
+- UUID الخاص بسجل station في `sync_global_identities` هو هوية مزامنة محلية للسجل، ولم يظهر في BackupService أو في عقد مصادقة/تسجيل محطة موثوق باعتباره station identity ثابتاً مُسجلاً server-side.
+- لا يوجد في المسار المفحوص manifest للنسخة يربط backup بـ station UUID موثوق + immutable system type + schema/version + hashes.
+- بيانات seed الافتراضية تنشئ محطة رقم 1 ومضخة Diesel افتراضية. لا يجوز استخدام هذا fallback لتحديد محطة جهاز جديد أثناء recovery.
+- الاسم/الهاتف/العنوان لا تصلح مفاتيح هوية أو ضمان عزل.
+
+**قرار مطلوب قبل Cloud:** اعتماد Station UUID غير قابل للتغيير، وتسجيل/ربط مركزي موثوق به مع الحساب ونوع المنظومة؛ منع تعديل الهوية والنوع بواسطة محتوى النسخة أو client request.
+
+## 8. المصادقة والتفعيل — النتيجة
+
+### الموجود
+- `lib/features/auth/firebase_access_gate.dart` يفرض Firebase Authentication بوابة تفعيل على Android.
+- `lib/firebase/station_firebase_config.dart` يقيد إعداد Firebase بمشروع pilot محدد، وغياب الإعداد يبقي التطبيق المحلي/Offline متاحاً مع بوابة مقفلة.
+- `AdminService` يستخدم حسابات محلية، وتخزين كلمات المرور عبر PasswordHasher/Argon2id.
+- `server/lib/server.dart` يصدر JWT للمدير لمدة 12 ساعة ويضم userId وstationId وrole؛ ويعيد التحقق من نشاط المستخدم ومحطته ودوره في الطلبات المحمية.
+- توجد حماية محاولات تسجيل دخول متكررة.
+
+### الفجوة
+- Firebase gate هو تفعيل حساب مستخدم في مشروع المحطة، وليس بروتوكولاً كاملاً لتوثيق ملكية Station UUID واستعادة نسخة مشفرة على جهاز جديد.
+- جلسة مدير الخادم تعتمد stationId رقمي في قاعدة الخادم، ولا تثبت وحدها أن الجهاز الجديد يطلب النسخة الصحيحة من نفس محطة التشغيل.
+- لا يجوز استخدام Firebase client configuration كسر أو credential لخدمة النسخ المركزية.
+
+## 9. الخادم والعزل — النتيجة
+
+### الموجود
+- API Shelf في `server/lib/server.dart` يستخدم JWT ومصادقة دورية للمدير.
+- توجد آليات ملكية/تصفية station-scoped لبعض البيانات، وحقول station_id في السجلات المالية، وسجل مزامنة station-scoped.
+- توجد endpoints قديمة `POST /api/v1/backup` و`POST /api/v1/restore`، لكنها **معطلة عمداً** وتعيد 409؛ تعليق المصدر يذكر أن full-file backup/restore غير آمن لقاعدة متعددة المحطات حتى تتوفر export/import مستقلة لكل محطة.
+
+### الفجوة
+- لا توجد Cloud Backup API مخصصة ذات catalog/versions/upload verify/download/repair/restore events في router المفحوص.
+- لا يوجد في المصدر المفحوص server-side station UUID registration أو central Drive folder mapping.
+- لا يوجد في المصدر المفحوص تكامل Google Drive للمالك أو إدارة token/KMS مركزية.
+- لا نعيد تفعيل endpoints القديمة؛ يجب إنشاء تصميم station-scoped آمن ومراجعته أولاً.
+
+## 10. قاعدة البيانات — النتيجة
+
+- SQLite محلية، إصدار schema الحالي 43 في `lib/data/local/database.dart`.
+- migrations و`onOpen` تنفذ إصلاحات schema وتضمن `GlobalIdentity.ensure`.
+- station ownership في الجداول والمراجع موجود جزئياً ومُحسّن عبر migrations، لكنه لا يعادل station UUID server-registered للنسخ السحابي.
+- BackupService يقرأ `system_type` من settings، ويستخدم Diesel عند غياب القيمة في إنشاء/استعادة النسخة؛ هذا غير مقبول كقرار هوية لجهاز جديد.
+- snapshot الحالية تعتمد checkpoint وإغلاق DB ثم file copy؛ يجب تحويلها إلى snapshot staged متسقة ومختبرة، مع ضمان إعادة فتح DB حتى عند الفشل.
+- اختبارات `test/accounting_integration_test.dart` تشمل portable JSON backup/restore وفحوص حسابية واسعة؛ لم يظهر ضمن الاختبارات المفحوصة suite مستقلة كافية لاختبار فشل snapshot/rollback وهوية محطة جديدة/رفض cross-station.
+
+## 11. Android والجدولة — النتيجة
+
+- `pubspec.yaml` يتضمن connectivity_plus وsecure storage وFirebase، ولا يتضمن WorkManager أو Flutter background-task plugin مخصصاً للنسخ الاحتياطي.
+- `AndroidManifest.xml` يتضمن foreground service لصندوق الاختصار العائم، وليس backup worker؛ لم يظهر فيه تعريف خدمة/receiver للنسخ الاحتياطي الدوري.
+- `SyncCoordinator` يعتمد اتصال الشبكة، app resume، ومؤقت 45 ثانية لتصريف مزامنة Outbox أثناء عمل التطبيق. هذا ليس ضماناً لتشغيل backup بعد إغلاق التطبيق أو في Doze.
+- يجب اختيار WorkManager/آلية Flutter مناسبة بعد قياس القيود الفعلية، مع توثيق best-effort scheduling وعدم وعد المستخدم بتوقيت background دقيق.
+
+## 12. خلاصة البنود
+
+| المحور | نتيجة التدقيق |
+|---|---|
+| BackupService المحلي | موجود؛ يحتاج اختبارات تقوية وتوسعة، لا إعادة بناء |
+| UUID للسجلات | موجود للمزامنة؛ لا يكفي كـ station recovery identity |
+| Station UUID ثابت وموثوق server-side | فجوة |
+| Firebase activation | موجود للتفعيل؛ ليس recovery station-binding |
+| مدير الخادم JWT station-scoped | موجود |
+| station-scoped server data | موجود جزئياً/حسب المسار |
+| Cloud backup API + catalog | غير موجود في المصدر المفحوص |
+| Owner Drive + user Drive | لم يظهر تنفيذهما |
+| التشفير/manifest/verified upload | لم يظهر تنفيذ Cloud له |
+| Android backup scheduler | غير موجود في الاعتماديات/manifest المفحوص |
+| Offline sync retry | موجود، لكنه خاص بالمزامنة وليس backup scheduling |
+
+## 13. خريطة التنفيذ المقترحة بعد التدقيق
+
+1. **Identity groundwork:** station UUID immutable + binding server-side للحساب والنوع، مع migration واختبارات عزل.
+2. **Backup core:** SQLite consistent snapshot، manifest، hash، encryption/key envelope، staging وatomic rollback.
+3. **User Drive:** OAuth consent، station folder، resumable upload، catalog/status منفصل.
+4. **Central backup service:** API مصادق عليه، station folder mapping server-side، owner Drive credentials خارج APK، audit/quota.
+5. **Scheduler + repair:** durable queue، WorkManager، debounce/daily integrity checks، corruption quarantine وverified replacement.
+6. **New-device recovery:** authenticated station selection، newest-valid fallback، عدم استبدال DB ممتلئة بصمت، atomic restore.
+7. **Acceptance/release:** اختبارات cross-station/type، offline/Doze/revoke/quota/corrupt rollback، CI على commit release.
+
+## 14. حالة Phase 0 بعد الاستكمال
+
+**تم تدقيق المحاور المطلوبة في المصدر الرئيسي وتوثيق الفجوات.** قبل الانتقال إلى Phase 1 يجب تثبيت قرار هوية المحطة ومصدرها server-side، ثم تحويل خريطة التنفيذ أعلاه إلى ملفات ومهاجرات واختبارات محددة. لا يوجد مبرر لبدء رفع سحابي أو إعادة تفعيل backup/restore server endpoints الحالية قبل ذلك.
