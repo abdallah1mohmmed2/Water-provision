@@ -168,7 +168,13 @@ class _P1Mutations {
     _ensureWorkerSourceSchema();
     final w = tx.query(
       'workers',
-      columns: ['pay_type', 'hourly_rate', 'percentage_rate', 'source_affiliation', 'station_id'],
+      columns: [
+        'pay_type', 'hourly_rate', 'percentage_rate',
+        'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate',
+        'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary',
+        'diesel_hourly_rate', 'diesel_percentage_rate',
+        'source_affiliation', 'station_id',
+      ],
       where: 'id=?',
       whereArgs: [workerId],
       limit: 1,
@@ -182,21 +188,40 @@ class _P1Mutations {
       whereArgs: [irrigationId],
       limit: 1,
     );
-    if (irrigation.isNotEmpty && irrigation.first['system_type'] == 'equivalent_hybrid') {
+    var payType = '${w.first['pay_type']}';
+    var fixedSalary = (w.first['fixed_salary'] as num?)?.round() ?? 0;
+    var hourlyRate = (w.first['hourly_rate'] as num?)?.round() ?? 0;
+    var percentageRate =
+        (w.first['percentage_rate'] as num?)?.toDouble() ?? 0;
+    var hybridSource = '';
+    if (irrigation.isNotEmpty &&
+        irrigation.first['system_type'] == 'equivalent_hybrid') {
       final affiliation = '${w.first['source_affiliation'] ?? 'shared'}';
-      final source = '${irrigation.first['hybrid_source'] ?? ''}';
-      if ((affiliation == 'solar' && source != 'solar') ||
-          (affiliation == 'diesel' && source != 'diesel')) {
+      hybridSource = '${irrigation.first['hybrid_source'] ?? ''}';
+      if (hybridSource != 'solar' && hybridSource != 'diesel') {
+        throw StateError('مصدر السقاية الهجينة غير صالح');
+      }
+      if ((affiliation == 'solar' && hybridSource != 'solar') ||
+          (affiliation == 'diesel' && hybridSource != 'diesel')) {
         return 0;
       }
+      // Hybrid worker pay is source-specific. Never calculate a diesel
+      // irrigation using the solar wage (or the other way around).
+      final prefix = hybridSource;
+      payType = '${w.first['${prefix}_pay_type'] ?? w.first['pay_type']}';
+      fixedSalary =
+          (w.first['${prefix}_fixed_salary'] as num?)?.round() ?? fixedSalary;
+      hourlyRate =
+          (w.first['${prefix}_hourly_rate'] as num?)?.round() ?? 0;
+      percentageRate =
+          (w.first['${prefix}_percentage_rate'] as num?)?.toDouble() ?? 0;
     }
-    final payType = '${w.first['pay_type']}';
     final entitlement = AccountingCalculations.workerIrrigationEntitlement(
       payType: payType,
       irrigationAmount: amount,
       hours: hours,
-      hourlyRate: (w.first['hourly_rate'] as num?)?.round() ?? 0,
-      percentageRate: (w.first['percentage_rate'] as num?)?.toDouble() ?? 0,
+      hourlyRate: hourlyRate,
+      percentageRate: percentageRate,
     );
     // لا يجوز أن يتجاوز أجر العامل قيمة السقاية أو يجعل حصة الشركاء سالبة.
     final payableEntitlement = entitlement.clamp(0, amount).toInt();
@@ -206,14 +231,18 @@ class _P1Mutations {
       'date': date.toIso8601String(),
       'type': 'irrigation',
       'hours': hours,
-      'rate_snapshot': w.first['hourly_rate'],
-      'percentage_snapshot': w.first['percentage_rate'],
+      'rate_snapshot': hourlyRate,
+      'percentage_snapshot': percentageRate,
       'amount': payableEntitlement,
       'reference_type': 'irrigation',
       'reference_id': irrigationId,
-      'notes': payType == 'hourly'
-          ? 'استحقاق بالساعة من السقاية'
-          : 'استحقاق نسبة من السقاية',
+      'notes': hybridSource.isEmpty
+          ? (payType == 'hourly'
+              ? 'استحقاق بالساعة من السقاية'
+              : 'استحقاق نسبة من السقاية')
+          : (hybridSource == 'solar'
+              ? 'استحقاق عامل من سقاية شمسية'
+              : 'استحقاق عامل من سقاية ديزل'),
       'created_by': userId,
     });
     final exp = _accountIdTx(tx, _workerExpenseCode(stationId, workerId)),
