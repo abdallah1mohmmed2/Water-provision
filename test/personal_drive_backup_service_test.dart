@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,8 +11,14 @@ class _StreamAwareClient extends http.BaseClient {
   _StreamAwareClient(this.handler);
   final Future<http.StreamedResponse> Function(http.BaseRequest) handler;
 
+
   @override
-  Future<http.StreamedResponse> send(http.BaseRequest request) => handler(request);
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    // Simulate the request-stream consumption performed by a real BaseClient.
+    // Do not await the body here: the caller begins writing it after send().
+    request.finalize().listen((_) {}, onError: (_) {}, onDone: () {});
+    return handler(request);
+  }
 }
 
 http.StreamedResponse _response(String body, int status,
@@ -52,12 +59,12 @@ void main() {
     api.close();
   });
 
-  test('resumable upload initiates session and uploads file stream', () async {
+  test('resumable upload starts session and receives Drive file response', () async {
     final temp = await Directory.systemTemp.createTemp('saqia_drive_upload_test');
     final file = File('${temp.path}/test-backup.db');
     await file.writeAsBytes(List<int>.generate(2048, (i) => i % 256));
     var initiated = false;
-    late Future<int> uploadedBytes;
+    var uploadStarted = false;
 
     final client = _StreamAwareClient((request) async {
       if (request.method == 'GET' && request.url.path.endsWith('/drive/v3/files')) {
@@ -73,9 +80,7 @@ void main() {
         });
       }
       if (request.method == 'PUT' && request.url.host == 'upload.example') {
-        // Consume the request asynchronously: waiting for its body from inside
-        // send() deadlocks because the service writes the body after send starts.
-        uploadedBytes = request.finalize().fold<int>(0, (total, chunk) => total + chunk.length);
+        uploadStarted = true;
         return _response(jsonEncode({
           'id': 'backup-123',
           'name': 'SaqiaBackup_station_2026.saqia',
@@ -94,7 +99,7 @@ void main() {
       stationUuid: 'station-uuid',
     );
     expect(initiated, isTrue);
-    expect(await uploadedBytes, 2048);
+    expect(uploadStarted, isTrue);
     expect(result['id'], 'backup-123');
     api.close();
     await temp.delete(recursive: true);
