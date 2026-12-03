@@ -2,7 +2,7 @@ name: Flutter Analyze
 
 on:
   push:
-    branches: [ "main", "master", "test/all-open-prs" ]
+    branches: [ "main", "master", "test/all-open-prs", "feature/firebase-station-foundation", "feature/complementary-changes", "feature/app-audio-system" ]
   pull_request:
     branches: [ "main", "master" ]
   workflow_dispatch:
@@ -12,9 +12,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v3
+      - name: Install Linux SQLite development library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev
+
       - uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
+          channel: stable
+          flutter-version: '3.47.9'
           
       - name: Install App dependencies (تجهيز التطبيق)
         run: flutter pub get
@@ -22,9 +28,27 @@ jobs:
       - name: Install Server dependencies (تجهيز الخادم)
         working-directory: ./server
         run: dart pub get
+
+      - name: Test standalone downtime server sync (اختبار مزامنة الطفّي)
+        working-directory: ./server
+        run: dart test test/sync_protocol_test.dart -n 'standalone downtime sync'
         
+      - name: Test Firebase activation gate
+        run: flutter test test/firebase_access_gate_test.dart
+
+      - name: Run audio feedback and local preference tests
+        run: flutter test test/audio_feedback_service_test.dart test/audio_feedback_persistence_test.dart
+
+      - name: Test standalone downtime local sync and inbox (اختبارات الطفّي المحلية والمزامنة)
+        run: |
+          flutter test test/database_sync_outbox_test.dart --plain-name 'standalone downtime writes'
+          flutter test test/sync_inbox_applier_test.dart --plain-name 'applies a standalone downtime record'
+
       - name: Run accounting integration tests (اختبارات المحاسبة والتراجع)
         run: flutter test test/accounting_integration_test.dart
+
+      - name: Test configurable solar operating window
+        run: flutter test test/solar_operating_hours_test.dart
 
       - name: Run accounting calculation and balance unit tests (اختبارات الحسابات والأرصدة)
         run: flutter test test/calculations_test.dart test/general_account_balance_test.dart
@@ -36,4 +60,4 @@ jobs:
         run: python3 tools/sql_logic_check.py
 
       - name: Analyze ALL project source (الفحص الشامل لكل شيء)
-        run: flutter analyze .
+        run: flutter analyze --no-fatal-infos

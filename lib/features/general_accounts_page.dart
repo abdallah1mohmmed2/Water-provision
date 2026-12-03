@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
+
+import '../core/theme.dart';
 import 'package:sqflite/sqflite.dart';
 import '../core/app_clock.dart';
 import '../data/repositories/repositories.dart';
 import '../services/manual_message_service.dart';
 import '../services/official_report_template.dart';
+import '../services/report_pdf_preview_service.dart';
+import 'contact_phone_field.dart';
 
 /// Signed balance: positive means "لنا عليه"; negative means "له علينا".
 /// A receipt reduces the amount owed to us; a payment increases it.
@@ -21,6 +25,14 @@ int calculateGeneralAccountBalance(
     }
   }
   return balance;
+}
+
+/// PDF movement columns from the account holder's perspective:
+/// receipt = له (they paid us), payment = عليه (we paid them).
+({int lah, int alayh}) generalAccountPdfMovementAmounts(String type, int amount) {
+  if (type == 'receipt') return (lah: amount, alayh: 0);
+  if (type == 'payment') return (lah: 0, alayh: amount);
+  return (lah: 0, alayh: 0);
 }
 
 class GeneralAccountsPage extends StatefulWidget {
@@ -107,7 +119,7 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
             child: SingleChildScrollView(
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 TextFormField(controller: name, autofocus: true, decoration: const InputDecoration(labelText: 'اسم الحساب *'), validator: (v) => v == null || v.trim().isEmpty ? 'اسم الحساب مطلوب' : null),
-                TextFormField(controller: phone, decoration: const InputDecoration(labelText: 'رقم الهاتف (اختياري)'), keyboardType: TextInputType.phone),
+                ContactPhoneField(controller: phone, labelText: 'رقم الهاتف (اختياري)'),
                 TextFormField(controller: address, decoration: const InputDecoration(labelText: 'العنوان (اختياري)')),
                 TextFormField(controller: opening, decoration: const InputDecoration(labelText: 'الرصيد الافتتاحي'), keyboardType: TextInputType.number, validator: (v) => int.tryParse((v ?? '').trim()) == null || int.parse(v!.trim()) < 0 ? 'أدخل مبلغًا صحيحًا موجبًا أو صفرًا' : null),
                 const SizedBox(height: 8),
@@ -252,7 +264,7 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
                   decoration: const InputDecoration(labelText: 'اسم الحساب *'),
                   validator: (v) => v == null || v.trim().isEmpty ? 'اسم الحساب مطلوب' : null,
                 ),
-                TextFormField(controller: phone, decoration: const InputDecoration(labelText: 'رقم الهاتف (اختياري)'), keyboardType: TextInputType.phone),
+                ContactPhoneField(controller: phone, labelText: 'رقم الهاتف (اختياري)'),
                 TextFormField(controller: address, decoration: const InputDecoration(labelText: 'العنوان (اختياري)')),
                 TextFormField(
                   controller: opening,
@@ -335,29 +347,44 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
       );
       final opening = (account['opening_balance'] as num?)?.toInt() ?? 0;
       var runningBalance = opening;
-      var totalReceipts = 0;
-      var totalPayments = 0;
+      var totalLah = 0;
+      var totalAlayh = 0;
       final rows = <List<String>>[];
+      final openingAmounts = generalAccountPdfMovementAmounts(
+        opening >= 0 ? 'payment' : 'receipt',
+        opening.abs(),
+      );
+      rows.add([
+        'بداية الحساب',
+        'الرصيد الافتتاحي',
+        _money(openingAmounts.lah),
+        _money(openingAmounts.alayh),
+        _balanceDescription(opening),
+      ]);
       for (final transaction in transactions) {
         final amount = (transaction['amount'] as num?)?.toInt() ?? 0;
-        final receipt = transaction['type'] == 'receipt';
+        final type = '${transaction['type']}';
+        final receipt = type == 'receipt';
+        final movement = generalAccountPdfMovementAmounts(type, amount);
         if (receipt) {
-          totalReceipts += amount;
           runningBalance -= amount;
         } else {
-          totalPayments += amount;
           runningBalance += amount;
         }
+        totalLah += movement.lah;
+        totalAlayh += movement.alayh;
         final rawDate = '${transaction['date'] ?? ''}';
         final date = rawDate.contains('T') ? rawDate.split('T').first : rawDate;
         final reference = '${transaction['reference_number'] ?? ''}'.trim();
         final notes = '${transaction['notes'] ?? ''}'.trim();
         rows.add([
           date,
-          receipt ? 'قبض من الحساب' : 'صرف للحساب',
-          _money(amount),
-          [reference, notes].where((value) => value.isNotEmpty).join(' — '),
-          _money(runningBalance),
+          [receipt ? 'قبض من الحساب' : 'صرف للحساب', reference, notes]
+              .where((value) => value.isNotEmpty)
+              .join(' — '),
+          _money(movement.lah),
+          _money(movement.alayh),
+          _balanceDescription(runningBalance),
         ]);
       }
       final settings = await widget.repository.settings();
@@ -371,13 +398,13 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
         reportTitle: 'كشف حساب عام — ${account['name']}',
         summaryBoxes: [
           StatBoxData(number: '1', title: 'الرصيد الافتتاحي', value: _balanceDescription(opening)),
-          StatBoxData(number: '2', title: 'إجمالي القبض', value: '${_money(totalReceipts)} ريال'),
-          StatBoxData(number: '3', title: 'إجمالي الصرف', value: '${_money(totalPayments)} ريال'),
+          StatBoxData(number: '2', title: 'إجمالي له', value: '${_money(totalLah)} ريال'),
+          StatBoxData(number: '3', title: 'إجمالي عليه', value: '${_money(totalAlayh)} ريال'),
           StatBoxData(number: '4', title: 'الرصيد الحالي', value: _balanceDescription(runningBalance), isBlueTint: true),
         ],
-        columns: const ['التاريخ', 'نوع الحركة', 'المبلغ (ريال)', 'المرجع / الملاحظات', 'الرصيد الجاري'],
+        columns: const ['التاريخ', 'البيان', 'له (ريال)', 'عليه (ريال)', 'الرصيد الجاري'],
         rows: rows,
-        fileName: 'general_account_$accountId.pdf',
+        fileName: 'كشف حساب عام — ${account['name'] ?? 'حساب رقم $accountId'}',
         preferredRowsPerPage: 20,
         printAfterGenerate: true,
       );
@@ -459,14 +486,17 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
                                 spacing: 0,
                                 runSpacing: 0,
                                 children: [
-                                  IconButton(
-                                    tooltip: 'كشف حساب PDF',
+                                  ReportPdfLongPress(
+  enabled: true,
+  onLongPress: () => ReportPdfPreviewService.shareOnLongPress(() => _exportAccountPdf(account)),
+  child: IconButton(
                                     visualDensity: VisualDensity.compact,
                                     constraints: const BoxConstraints.tightFor(width: 36, height: 36),
                                     padding: EdgeInsets.zero,
                                     onPressed: () => _exportAccountPdf(account),
                                     icon: const Icon(Icons.picture_as_pdf_outlined, size: 20),
                                   ),
+),
                                   IconButton(
                                     tooltip: 'تعديل الحساب',
                                     visualDensity: VisualDensity.compact,
@@ -505,7 +535,7 @@ class _GeneralAccountsPageState extends State<GeneralAccountsPage> {
                                 final receipt = row['type'] == 'receipt';
                                 return ListTile(
                                   dense: true,
-                                  leading: Icon(receipt ? Icons.south_west_rounded : Icons.north_east_rounded, color: receipt ? Colors.green : Colors.orange),
+                                  leading: Icon(receipt ? Icons.south_west_rounded : Icons.north_east_rounded, color: receipt ? SaqiaTheme.reportPositive : SaqiaTheme.reportNegative),
                                   title: Text('${receipt ? 'قبض' : 'صرف'} — ${_money((row['amount'] as num).toInt())} ريال'),
                                   subtitle: Text('${row['date']}\n${[row['reference_number'], row['notes']].where((x) => x != null && '$x'.trim().isNotEmpty).join(' • ')}'),
                                   isThreeLine: true,

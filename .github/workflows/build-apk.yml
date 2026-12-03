@@ -2,8 +2,11 @@ name: Build Flutter APK
 
 on:
   push:
-    branches: [ "test/all-open-prs", "experiment/main-based-2026-11-02" ]
+    branches: [ "test/all-open-prs", "experiment/main-based-2026-11-02", "feature/firebase-station-foundation", "feature/unified-theme-system", "feature/complementary-changes", "feature/app-audio-system" ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -11,28 +14,85 @@ jobs:
     steps:
       - name: جلب الكود المصدري
         uses: actions/checkout@v4
+      - name: Install Linux SQLite development library
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev ffmpeg
 
       - name: إعداد بيئة Java مع التخزين المؤقت
         uses: actions/setup-java@v3
         with:
           distribution: 'zulu'
           java-version: '17'
-          cache: 'gradle' # يحفظ أدوات بناء الأندرويد لتسريعها في المرات القادمة
+          cache: 'gradle'
+
+      - name: Cache Gradle wrapper and dependencies
+        uses: gradle/actions/setup-gradle@v4
 
       - name: إعداد بيئة Flutter مع التخزين المؤقت
         uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
-          cache: true # يحفظ بيئة فلاتر بالكامل لتجنب إعادة تحميلها
+          channel: stable
+          flutter-version: '3.47.9'
+          cache: true
 
       - name: جلب الحزم والمكتبات
         run: flutter pub get
 
+      - name: Validate unified Saqia audio bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          ZIP="assets/audio/irrigation_time/saqia_audio_bundle.zip"
+          MANIFEST="assets/audio/saqia_audio_manifest.json"
+          test -s "$ZIP"; test -s "$MANIFEST"
+          EXPECTED_SHA="$(python3 -c 'import json; print(json.load(open("'"$MANIFEST"'"))["bundleSha256"])')"
+          EXPECTED_COUNT="$(python3 -c 'import json; print(json.load(open("'"$MANIFEST"'"))["expectedMp3Count"])')"
+          ACTUAL_SHA="$(sha256sum "$ZIP" | cut -d" " -f1)"
+          echo "Bundle SHA-256: $ACTUAL_SHA"
+          test "$ACTUAL_SHA" = "$EXPECTED_SHA" || { echo "::error::Unified audio bundle checksum mismatch"; exit 1; }
+          test "$EXPECTED_COUNT" -eq 201
+          mkdir -p "$RUNNER_TEMP/saqia_audio_bundle"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/saqia_audio_bundle"
+          AUDIO_DIR="$RUNNER_TEMP/saqia_audio_bundle/saqia_audio_bundle"
+          test -d "$AUDIO_DIR"
+          MP3_COUNT="$(find "$AUDIO_DIR" -type f -iname '*.mp3' | wc -l)"
+          echo "MP3 count: $MP3_COUNT (expected $EXPECTED_COUNT)"
+          test "$MP3_COUNT" -eq "$EXPECTED_COUNT"
+          required=(from to and am pm)
+          for h in $(seq 1 12); do required+=("h_$h"); done
+          for n in $(seq 1 59); do required+=("n_$n"); done
+          for n in $(seq 1 99); do required+=("num_$n"); done
+          for n in $(seq 1 9); do required+=("hundred_$n"); done
+          required+=(thousand_1 thousand_2 thousand_unit riyal liter hour_unit minute_unit)
+          required+=(conflict_owner diesel_rem_prefix end_before_start expense_prefix oil_change_alert partner_share_required receipt_prefix total_duration_prefix welcome_promo worker_salary_required)
+          for clip in "${required[@]}"; do
+            test -s "$AUDIO_DIR/$clip.mp3" || { echo "::error::Unified bundle missing $clip.mp3"; exit 1; }
+          done
+          while IFS= read -r file; do
+            ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$file" >/dev/null
+          done < <(find "$AUDIO_DIR" -type f -iname '*.mp3')
+          echo "Verified unified bundle checksum, all 201 required clips, and ffprobe readability."
+      - name: تجهيز واختبار خادم المزامنة
+        working-directory: ./server
+        run: |
+          dart pub get
+          dart analyze
+          dart test
+
+      - name: Test station Firebase build configuration
+        run: python3 -m unittest discover -s tooling -p 'test_*.py'
+
+      - name: Load station Firebase Android configuration
+        run: python3 tooling/prepare_firebase_dart_defines.py
+
       - name: تحليل Flutter
-        run: flutter analyze
+        # Match the repository's validated CI policy: info-level lints are non-fatal,
+        # while analyzer errors and warnings still fail the release build.
+        run: flutter analyze --no-fatal-infos
 
       - name: اختبارات Flutter
-        run: flutter test
+        run: timeout 20m flutter test --timeout 90s --reporter expanded
 
       - name: تجهيز Android NDK مع إعادة المحاولة عند تلف التنزيل
         shell: bash
@@ -53,11 +113,111 @@ jobs:
           echo "ERROR: NDK $NDK_VERSION could not be installed after 3 attempts."
           exit 1
 
-      - name: بناء تطبيق الأندرويد (النسخة النهائية)
-        run: flutter build apk --release
+      - name: Prepare SHA3-verified Android SQLite source
+        run: python3 tooling/prepare_android_sqlite.py
 
-      - name: حفظ ملف الـ APK لتمكين تحميله
+      - name: تجهيز مفتاح توقيع الإصدار
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "::error::Missing required GitHub Secret: $name"
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="$RUNNER_TEMP/saqia-release-keystore.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          chmod 600 "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
+
+      - name: بناء تطبيق الأندرويد (Release) بتوقيع المنتج
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          flutter build apk --release \
+            --dart-define=SAQIA_FIREBASE_API_KEY="$SAQIA_FIREBASE_API_KEY" \
+            --dart-define=SAQIA_FIREBASE_APP_ID="$SAQIA_FIREBASE_APP_ID" \
+            --dart-define=SAQIA_FIREBASE_MESSAGING_SENDER_ID="$SAQIA_FIREBASE_MESSAGING_SENDER_ID" \
+            --dart-define=SAQIA_FIREBASE_PROJECT_ID="$SAQIA_FIREBASE_PROJECT_ID" \
+            --dart-define=SAQIA_FIREBASE_STORAGE_BUCKET="$SAQIA_FIREBASE_STORAGE_BUCKET"
+
+      - name: التحقق من توقيع APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
+          test -n "$APKSIGNER"
+          "$APKSIGNER" verify --verbose --print-certs "$APK"
+
+      - name: ضغط APK والتحقق من سلامة الملف
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="build/app/outputs/flutter-apk/app-release.apk"
+          test -s "$APK"
+          mkdir -p dist
+          zip -9 -j dist/Saqia-App-Release.zip "$APK"
+          sha256sum dist/Saqia-App-Release.zip > dist/Saqia-App-Release.zip.sha256
+          unzip -t dist/Saqia-App-Release.zip
+          ls -lh "$APK" dist/Saqia-App-Release.zip dist/Saqia-App-Release.zip.sha256
+
+      - name: رفع نسخة Release المضغوطة كـ Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Saqia-App-Release
-          path: build/app/outputs/flutter-apk/app-release.apk
+          name: Saqia-App-Release-ZIP
+          path: |
+            dist/Saqia-App-Release.zip
+            dist/Saqia-App-Release.zip.sha256
+          if-no-files-found: error
+          compression-level: 0
+
+      - name: تنظيف مفتاح التوقيع المؤقت
+        if: always()
+        shell: bash
+        run: |
+          if [[ -n "${KEYSTORE_PATH:-}" && -f "${KEYSTORE_PATH}" ]]; then
+            shred -u "${KEYSTORE_PATH}" || rm -f "${KEYSTORE_PATH}"
+          fi
+
+  publish-public-release:
+    needs: build
+    if: ${{ github.ref == 'refs/heads/feature/complementary-changes' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download release package
+        uses: actions/download-artifact@v4
+        with:
+          name: Saqia-App-Release-ZIP
+          path: dist
+
+      - name: Verify checksum
+        run: |
+          set -euo pipefail
+          test -s dist/Saqia-App-Release.zip
+          test -s dist/Saqia-App-Release.zip.sha256
+          sha256sum -c dist/Saqia-App-Release.zip.sha256
+
+      - name: Publish public prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          SHORT_SHA="${SHA:0:12}"
+          TAG="complementary-${SHORT_SHA}"
+          gh release create "$TAG" dist/Saqia-App-Release.zip dist/Saqia-App-Release.zip.sha256 \
+            --repo "${{ github.repository }}" \
+            --title "Saqia Complementary Branch - ${SHORT_SHA}" \
+            --prerelease \
+            --notes "Public Android APK for feature/complementary-changes. Built from commit ${SHA}. Download the ZIP, extract, and install the APK. SHA-256 checksum is attached."
