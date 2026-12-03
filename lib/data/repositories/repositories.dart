@@ -684,9 +684,7 @@ class StationRepository {
       w += ' AND i.beneficiary_id=?';
       args.add(beneficiaryId);
     }
-    if (includeHybridHistory) {
-      w += " AND i.system_type IN ('equivalent_hybrid','diesel','solar')";
-    } else if (systemType != 'all') {
+    if (systemType != 'all') {
       w += ' AND i.system_type=?';
       args.add(systemType);
     }
@@ -723,7 +721,9 @@ class StationRepository {
       w += ' AND COALESCE(date(i.date),date(i.start_datetime))<=date(?)';
       args.add(to.toIso8601String());
     }
-    if (systemType != 'all') {
+    if (includeHybridHistory) {
+      w += " AND i.system_type IN ('equivalent_hybrid','diesel','solar')";
+    } else if (systemType != 'all') {
       w += ' AND i.system_type=?';
       args.add(systemType);
     }
