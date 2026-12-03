@@ -31,7 +31,7 @@ class BackupService {
 
     // اقرأ هوية المنظومة قبل إغلاق الاتصال؛ القراءة بعد close كانت تجعل إنشاء
     // النسخة يفشل قبل الوصول إلى التحقق الفعلي.
-    final stationUuid = await StationBackupIdentity.ensure(accounting.database.db);
+    final stationUuid = await StationBackupIdentity.ensure(await accounting.database.db);
     final typeRows = await accounting.database.query("SELECT value FROM settings WHERE key='system_type' LIMIT 1");
     final currentType = typeRows.isEmpty ? 'diesel' : '${typeRows.first['value']}';
     final stationRows = await accounting.database.query("SELECT value FROM settings WHERE key='station_name' LIMIT 1");
