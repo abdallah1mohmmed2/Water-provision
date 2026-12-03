@@ -3483,16 +3483,26 @@ class AccountingService {
       } on StateError {
         throw StateError('لا يمكن تعديل السقاية داخل فترة محاسبية مقفلة. أعد فتح الفترة من شاشة الإقفال مع تسجيل السبب، ثم أعد التعديل؛ لم تُغيّر أي بيانات.');
       }
-      final overlap = await tx.rawQuery(
-        "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND start_datetime<? AND end_datetime>? LIMIT 1",
-        [id, old['pump_id'], end.toIso8601String(), start.toIso8601String()],
-      );
-      if (overlap.isNotEmpty) {
-        final conflict = overlap.first;
-        throw StateError('يتعارض الوقت المحدد مع السقاية رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}. اختر وقتًا لا يتداخل معها.');
-      }
       final cfgRows = await tx.query('settings', columns: ['key','value']);
       final cfg = {for (final row in cfgRows) row['key'] as String: row['value'] as String};
+      final crossSourceOverlapEnabled = type == 'equivalent_hybrid' &&
+          cfg['third_type_cross_source_overlap_enabled'] == 'true';
+      final hybridSource = '${old['hybrid_source'] ?? ''}';
+      final overlap = crossSourceOverlapEnabled
+          ? await tx.rawQuery(
+              "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND system_type='equivalent_hybrid' AND (hybrid_source=? OR hybrid_source IS NULL) AND start_datetime<? AND end_datetime>? LIMIT 1",
+              [id, old['pump_id'], hybridSource, end.toIso8601String(), start.toIso8601String()],
+            )
+          : await tx.rawQuery(
+              "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND start_datetime<? AND end_datetime>? LIMIT 1",
+              [id, old['pump_id'], end.toIso8601String(), start.toIso8601String()],
+            );
+      if (overlap.isNotEmpty) {
+        final conflict = overlap.first;
+        throw StateError(crossSourceOverlapEnabled
+            ? 'يتعارض الوقت المحدد مع سقاية من المصدر نفسه رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}.'
+            : 'يتعارض الوقت المحدد مع السقاية رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}. اختر وقتًا لا يتداخل معها.');
+      }
       final rounding = cfg['rounding'] ?? 'nearest';
       final partialHour = cfg['partial_hour'] != 'false';
       final oldCloudPeriods = await tx.query('cloud_periods',
