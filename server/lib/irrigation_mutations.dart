@@ -189,7 +189,6 @@ class _P1Mutations {
       limit: 1,
     );
     var payType = '${w.first['pay_type']}';
-    var fixedSalary = (w.first['fixed_salary'] as num?)?.round() ?? 0;
     var hourlyRate = (w.first['hourly_rate'] as num?)?.round() ?? 0;
     var percentageRate =
         (w.first['percentage_rate'] as num?)?.toDouble() ?? 0;
@@ -209,8 +208,6 @@ class _P1Mutations {
       // irrigation using the solar wage (or the other way around).
       final prefix = hybridSource;
       payType = '${w.first['${prefix}_pay_type'] ?? w.first['pay_type']}';
-      fixedSalary =
-          (w.first['${prefix}_fixed_salary'] as num?)?.round() ?? fixedSalary;
       hourlyRate =
           (w.first['${prefix}_hourly_rate'] as num?)?.round() ?? 0;
       percentageRate =
