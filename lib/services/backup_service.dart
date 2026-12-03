@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:sqflite/sqflite.dart';
 import '../domain/accounting/accounting_service.dart';
+import 'station_backup_identity.dart';
 
 class BackupService {
   final AccountingService accounting;
@@ -29,6 +30,7 @@ class BackupService {
 
     // اقرأ هوية المنظومة قبل إغلاق الاتصال؛ القراءة بعد close كانت تجعل إنشاء
     // النسخة يفشل قبل الوصول إلى التحقق الفعلي.
+    final stationUuid = await StationBackupIdentity.ensure(accounting.database.db);
     final typeRows = await accounting.database.query("SELECT value FROM settings WHERE key='system_type' LIMIT 1");
     final currentType = typeRows.isEmpty ? 'diesel' : '${typeRows.first['value']}';
     final stationRows = await accounting.database.query("SELECT value FROM settings WHERE key='station_name' LIMIT 1");
@@ -46,7 +48,22 @@ class BackupService {
     var completed = false;
     try {
       await source.copy(target.path);
-      final check = await validateDatabaseFile(target.path, expectedSystemType: currentType);
+      // Store this backup's manifest in the snapshot, not the live database.
+      final snapshotDb = await openDatabase(target.path);
+      try {
+        await snapshotDb.execute('CREATE TABLE IF NOT EXISTS backup_manifest (backup_id TEXT PRIMARY KEY, station_uuid TEXT NOT NULL, system_type TEXT NOT NULL, created_at_utc TEXT NOT NULL, database_user_version INTEGER NOT NULL, manifest_version INTEGER NOT NULL)');
+        await snapshotDb.insert('backup_manifest', {
+          'backup_id': const Uuid().v4(),
+          'station_uuid': stationUuid,
+          'system_type': currentType,
+          'created_at_utc': createdAt.toUtc().toIso8601String(),
+          'database_user_version': await snapshotDb.getVersion(),
+          'manifest_version': 1,
+        });
+      } finally {
+        await snapshotDb.close();
+      }
+      final check = await validateDatabaseFile(target.path, expectedSystemType: currentType, expectedStationUuid: stationUuid);
       if (check['valid'] != true) {
         throw StateError('${check['error'] ?? 'النسخة الاحتياطية غير صالحة'}');
       }
@@ -117,7 +134,7 @@ class BackupService {
   Future<Uint8List> buildPortableJsonBackup() async =>
       Uint8List.fromList(utf8.encode(await accounting.exportStateJson()));
 
-  Future<Map<String, dynamic>> validateDatabaseFile(String path, {String? expectedSystemType}) async {
+  Future<Map<String, dynamic>> validateDatabaseFile(String path, {String? expectedSystemType, String? expectedStationUuid}) async {
     try {
       final f = File(path);
       if (!await f.exists()) {
@@ -162,6 +179,18 @@ class BackupService {
       if (expectedSystemType != null && backupType != expectedSystemType) {
         await db.close();
         return {'valid': false, 'error': 'النسخة تخص منظومة $backupType بينما هذه المحطة تعمل على $expectedSystemType'};
+      }
+      final manifestTable = await db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='backup_manifest'");
+      if (manifestTable.isNotEmpty) {
+        final manifests = await db.query('backup_manifest', limit: 1);
+        if (manifests.length != 1 ||
+            (manifests.single['backup_id'] as String? ?? '').trim().isEmpty ||
+            (manifests.single['station_uuid'] as String? ?? '').trim().isEmpty ||
+            manifests.single['system_type'] != backupType ||
+            (expectedStationUuid != null && manifests.single['station_uuid'] != expectedStationUuid)) {
+          await db.close();
+          return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية غير متطابقة'};
+        }
       }
       final integrity = await db.rawQuery('PRAGMA integrity_check');
       if (integrity.isEmpty || integrity.first.values.first != 'ok') {
