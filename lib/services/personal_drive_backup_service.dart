@@ -93,7 +93,7 @@ class PersonalDriveApi {
     final folderId = await ensureBackupFolder(token);
     final now = DateTime.now().toUtc();
     final safeStation = stationName.trim().replaceAll(RegExp(r'[^a-zA-Z0-9_-]+'), '_');
-    final filename = '${backupPrefix}${stationUuid}_${now.toIso8601String().replaceAll(':', '-')}.db';
+    final filename = '${backupPrefix}${stationUuid}_${now.toIso8601String().replaceAll(':', '-')}.saqia';
 
     final init = await _client.post(
       Uri.parse('$_uploadBase/files').replace(queryParameters: {
