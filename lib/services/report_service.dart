@@ -1280,8 +1280,17 @@ class ReportService {
     }
     String money(Object? value) => NumberFormat('#,##0').format(n(value));
 
-    final dieselInvoices = DieselReportColumns.dieselOnly(data, settings['system_type'] ?? 'diesel');
-    final showInvoiceCloud = DieselReportColumns.invoiceHasCloud(data, settings['system_type'] ?? 'diesel');
+    // In type 3, the selected PDF tab is authoritative: hybrid rows all have
+    // system_type=equivalent_hybrid, so infer diesel/cloud columns from
+    // hybrid_source and the explicit tab rather than system_type alone.
+    final dieselInvoices = hybridSourceFilter == 'diesel' ||
+        (hybridSourceFilter == null &&
+            DieselReportColumns.dieselOnly(data, settings['system_type'] ?? 'diesel'));
+    final showInvoiceCloud = hybridSourceFilter == 'solar'
+        ? true
+        : hybridSourceFilter == 'diesel'
+            ? false
+            : DieselReportColumns.invoiceHasCloud(data, settings['system_type'] ?? 'diesel');
     final totalFuel = data.fold<num>(0, (sum, row) => sum + ((row['diesel_consumption_liters'] as num?) ?? 0));
     final totalMinutes =
         data.fold<int>(0, (sum, row) => sum + n(row['minutes']));
