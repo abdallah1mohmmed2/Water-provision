@@ -1285,7 +1285,6 @@ void _ensureWorkerSourceSchema() {
     if (!columns.contains(column.key)) {
       db.execute('ALTER TABLE workers ADD COLUMN ${column.key} ${column.value}');
       if (column.key.endsWith('_pay_type')) {
-        final legacyType = column.key.startsWith('solar_') ? 'solar' : 'diesel';
         db.execute('UPDATE workers SET ${column.key}=pay_type WHERE ${column.key} IS NULL');
       } else {
         final legacyColumn = column.key.substring(column.key.indexOf('_') + 1);
