@@ -10893,7 +10893,6 @@ class _WorkersState extends State<WorkersPage> {
     String type = 'hourly', solarType = 'hourly', dieselType = 'hourly';
     final solarRate=TextEditingController(), solarSalary=TextEditingController(), solarPercent=TextEditingController();
     final dieselRate=TextEditingController(), dieselSalary=TextEditingController(), dieselPercent=TextEditingController();
-    String sourceAffiliation = 'shared';
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -11110,7 +11109,7 @@ class _WorkersState extends State<WorkersPage> {
         'fixed_salary': int.tryParse(salary.text) ?? 0,
         'hourly_rate': int.tryParse(rate.text) ?? 0,
         'percentage_rate': double.tryParse(pct.text) ?? 0,
-        if (hybridSystem) 'source_affiliation': 'shared',
+        if (hybridSystem) 'source_affiliation': sourceAffiliation,
         if (hybridSystem) 'solar_pay_type': solarType, if (hybridSystem) 'solar_hourly_rate': int.tryParse(solarRate.text) ?? 0, if (hybridSystem) 'solar_fixed_salary': int.tryParse(solarSalary.text) ?? 0, if (hybridSystem) 'solar_percentage_rate': double.tryParse(solarPercent.text) ?? 0,
         if (hybridSystem) 'diesel_pay_type': dieselType, if (hybridSystem) 'diesel_hourly_rate': int.tryParse(dieselRate.text) ?? 0, if (hybridSystem) 'diesel_fixed_salary': int.tryParse(dieselSalary.text) ?? 0, if (hybridSystem) 'diesel_percentage_rate': double.tryParse(dieselPercent.text) ?? 0,
       }, widget.userId))) {
