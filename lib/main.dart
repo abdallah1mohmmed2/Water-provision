@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 
 import 'features/app.dart';
+import 'services/automatic_drive_backup.dart';
 import 'firebase/station_firebase_config.dart';
 
 Future<void> main() async {
@@ -18,6 +19,14 @@ Future<void> main() async {
       } catch (_) {
         // Render the locked gate with a recovery message instead of crashing.
       }
+    }
+  }
+
+  if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    try {
+      await AutomaticDriveBackupScheduler.initializeAndSchedule();
+    } catch (_) {
+      // A scheduler initialization issue must not lock users out of the local app.
     }
   }
 
