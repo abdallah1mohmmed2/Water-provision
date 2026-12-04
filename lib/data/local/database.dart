@@ -1077,12 +1077,29 @@ class AppDatabase {
           whereArgs: ['backup_dirty_since_utc'],
           limit: 1,
         );
+        final changedAt = DateTime.now().toUtc().toIso8601String();
         if (dirty.isEmpty) {
           backupBecameDirty = true;
           await tx.insert('settings', {
             'key': 'backup_dirty_since_utc',
-            'value': DateTime.now().toUtc().toIso8601String(),
-            'updated_at': DateTime.now().toUtc().toIso8601String(),
+            'value': changedAt,
+            'updated_at': changedAt,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+        // Keep a separate pending marker for the central destination. A
+        // successful personal Drive upload must not clear the central queue.
+        final centralDirty = await tx.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: ['central_backup_dirty_since_utc'],
+          limit: 1,
+        );
+        if (centralDirty.isEmpty) {
+          await tx.insert('settings', {
+            'key': 'central_backup_dirty_since_utc',
+            'value': changedAt,
+            'updated_at': changedAt,
           }, conflictAlgorithm: ConflictAlgorithm.ignore);
         }
       }
