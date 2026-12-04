@@ -27,6 +27,11 @@ void main() {
       expect(diesel, startsWith('رسالة خاصة'));
       expect(MessageTemplateService.availableFields(key, systemType: 'diesel'), containsAll(MessageTemplateService.dieselFields));
       expect(MessageTemplateService.defaultFor(key, systemType: 'diesel'), contains('{الديزل المستهلك}'));
+      expect(MessageTemplateService.availableFields(key), contains('مدة خصم الغيم'));
+      expect(MessageTemplateService.defaultFor(key), contains('مدة خصم الغيم: {مدة خصم الغيم}'));
+      final oldSolarTemplate = MessageTemplateService.render('السقاية: {اسم العميل}', key, {'اسم العميل':'سالم', 'مدة خصم الغيم':'15 دقيقة'}, systemType: 'solar');
+      expect(oldSolarTemplate, contains('مدة خصم الغيم: 15 دقيقة'));
+      expect(MessageTemplateService.render('', key, const {}, systemType: 'solar'), isEmpty);
       // Previously saved templates are automatically augmented with the new fields.
       final oldTemplate = MessageTemplateService.render(
         'السقاية: {اسم العميل}',
@@ -68,6 +73,7 @@ void main() {
           'وقت البداية': '08:00',
           'وقت النهاية': '09:30',
           'إجمالي الدقائق': '90',
+          'مدة خصم الغيم': '15 دقيقة',
           'قيمة السقاية': '2000 ريال',
           'المبلغ المدفوع': '500 ريال',
           'المتبقي من السقاية': '1500 ريال',
