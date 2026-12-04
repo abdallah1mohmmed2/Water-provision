@@ -4648,6 +4648,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
       return;
     }
     final fuelRate = TextEditingController(text: '');
+    final customFlat = TextEditingController(), customHourly = TextEditingController();
     final n = TextEditingController(),
         p = TextEditingController(),
         j = TextEditingController(),
@@ -4674,6 +4675,9 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
             hintText: 'رقم التواصل',
           ),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
+          const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
+          TextField(controller: customFlat, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر السقاية الواحدة (ريال)', helperText: 'يُطبّق كقيمة ثابتة لكل سقاية إذا أُدخل')),
+          TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)', helperText: 'يُستخدم إذا لم يُحدد سعر السقاية الواحدة')),
           TextField(
             controller: j,
             decoration: const InputDecoration(labelText: 'رقم الجربة'),
@@ -4713,6 +4717,8 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.createBeneficiary(
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
+          customIrrigationPrice: int.tryParse(customFlat.text.trim()),
+          customHourlyRate: int.tryParse(customHourly.text.trim()),
           name: n.text,
           phone: p.text,
           jerba: j.text,
@@ -4736,6 +4742,8 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
       return;
     }
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
+    final customFlat = TextEditingController(text: x['custom_irrigation_price'] == null ? '' : '${x['custom_irrigation_price']}'),
+        customHourly = TextEditingController(text: x['custom_hourly_rate'] == null ? '' : '${x['custom_hourly_rate']}');
     final n = TextEditingController(text: '${x['name']}'),
         p = TextEditingController(text: '${x['phone'] ?? ''}'),
         j = TextEditingController(text: '${x['jerba_number'] ?? ''}'),
@@ -4755,6 +4763,9 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           ),
           ContactPhoneField(controller: p, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
+          const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
+          TextField(controller: customFlat, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر السقاية الواحدة (ريال)')),
+          TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)')),
           TextField(
             controller: j,
             decoration: const InputDecoration(labelText: 'رقم الجربة'),
@@ -4794,6 +4805,8 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.updateBeneficiary(x['id'] as int, {
           if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
+          'custom_irrigation_price': int.tryParse(customFlat.text.trim()),
+          'custom_hourly_rate': int.tryParse(customHourly.text.trim()),
           'name': n.text.trim(),
           'phone': p.text,
           'jerba_number': j.text,
