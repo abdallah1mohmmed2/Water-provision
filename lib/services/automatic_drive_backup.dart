@@ -63,6 +63,20 @@ class AutomaticDriveBackupScheduler {
     }
     await _secureStorage.write(key: _passwordKey, value: password);
     await _secureStorage.write(key: _enabledKey, value: 'true');
+    // First activation creates a central snapshot even when this station
+    // has no pending local dirty marker yet.
+    final centralPending = await AppDatabase.instance.query(
+      'settings', columns: ['value'], where: 'key=?',
+      whereArgs: ['central_backup_dirty_since_utc'], limit: 1,
+    );
+    if (centralPending.isEmpty) {
+      final now = DateTime.now().toUtc().toIso8601String();
+      await AppDatabase.instance.insert('settings', {
+        'key': 'central_backup_dirty_since_utc',
+        'value': now,
+        'updated_at': now,
+      });
+    }
     await register();
     await Workmanager().registerOneOffTask(
       automaticDriveBackupUniqueName, automaticDriveBackupTask,
@@ -113,7 +127,23 @@ Future<bool> _runAutomaticDriveBackup() async {
     whereArgs: ['central_backup_dirty_since_utc'], limit: 1,
   );
   final capturedPersonal = personalRows.isEmpty ? null : '${personalRows.first['value'] ?? ''}';
-  final capturedCentral = centralRows.isEmpty ? null : '${centralRows.first['value'] ?? ''}';
+  // Backfill the central queue for a pending pre-integration personal backup.
+  if (capturedPersonal != null && centralRows.isEmpty) {
+    await database.insert('settings', {
+      'key': 'central_backup_dirty_since_utc',
+      'value': capturedPersonal,
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    });
+  }
+  final refreshedCentralRows = centralRows.isEmpty && capturedPersonal != null
+      ? await database.query(
+          'settings', columns: ['value'], where: 'key=?',
+          whereArgs: ['central_backup_dirty_since_utc'], limit: 1,
+        )
+      : centralRows;
+  final capturedCentral = refreshedCentralRows.isEmpty
+      ? null
+      : '${refreshedCentralRows.first['value'] ?? ''}';
   final nowUtc = DateTime.now().toUtc();
   final personalDue = capturedPersonal != null &&
       const AutomaticBackupPolicy().isDue(
