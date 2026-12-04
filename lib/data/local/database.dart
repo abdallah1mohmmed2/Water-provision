@@ -1046,6 +1046,28 @@ class AppDatabase {
     });
   }
 
+  /// Clears the central backup marker only after the central bridge confirms
+  /// the uploaded encrypted file and only if no newer business change occurred.
+  Future<bool> clearCentralBackupDirtyIfUnchanged(String capturedUtc) async {
+    final database = await db;
+    return database.transaction((tx) async {
+      final rows = await tx.query(
+        'settings',
+        columns: ['value'],
+        where: 'key=?',
+        whereArgs: ['central_backup_dirty_since_utc'],
+        limit: 1,
+      );
+      if (rows.isEmpty || rows.first['value'] != capturedUtc) return false;
+      final removed = await tx.delete(
+        'settings',
+        where: 'key=? AND value=?',
+        whereArgs: ['central_backup_dirty_since_utc', capturedUtc],
+      );
+      return removed == 1;
+    });
+  }
+
   /// Saves domain mutations and their Outbox events in one SQLite transaction.
   Future<T> transaction<T>(
     Future<T> Function(Transaction tx) action, {
