@@ -37,19 +37,37 @@ class CentralAppsScriptBackupApi {
       throw StateError('يلزم تسجيل الدخول إلى حساب Firebase قبل النسخ المركزي');
     }
 
-    final response = await _client.post(
-      Uri.parse(endpoint),
-      headers: const {'Content-Type': 'application/json; charset=utf-8'},
-      body: jsonEncode({
+    // Apps Script ContentService redirects successful web-app POSTs (302)
+    // to script.googleusercontent.com. Disable automatic redirect on the POST
+    // so the JSON body is not silently converted/lost, then follow the
+    // expected content-host redirect with GET to read the actual JSON result.
+    final request = http.Request('POST', Uri.parse(endpoint))
+      ..followRedirects = false
+      ..headers['Content-Type'] = 'application/json; charset=utf-8'
+      ..body = jsonEncode({
         'action': 'upload',
         'idToken': token,
         'stationUuid': stationUuid,
         'systemType': systemType,
         'fileName': baseSnapshotName,
         'fileBase64': base64Encode(bytes),
-      }),
-    );
-
+      });
+    var response = await http.Response.fromStream(await _client.send(request));
+    if (response.statusCode == 301 || response.statusCode == 302 ||
+        response.statusCode == 303) {
+      final location = response.headers['location'];
+      if (location == null || location.isEmpty) {
+        throw StateError('أعاد جسر Apps Script تحويلًا دون عنوان الاستجابة');
+      }
+      final redirectUri = Uri.parse(location).hasScheme
+          ? Uri.parse(location)
+          : Uri.parse(endpoint).resolveUri(Uri.parse(location));
+      if (redirectUri.host != 'script.googleusercontent.com' &&
+          !redirectUri.host.endsWith('.googleusercontent.com')) {
+        throw StateError('عنوان تحويل غير موثوق من جسر النسخ المركزي');
+      }
+      response = await _client.get(redirectUri);
+    }
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw StateError('فشل الاتصال بجسر النسخ المركزي (HTTP ${response.statusCode})');
     }
