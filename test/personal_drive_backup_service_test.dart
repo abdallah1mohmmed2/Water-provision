@@ -95,7 +95,7 @@ void main() {
     final deletedIds = <String>[];
     final backupFiles = List.generate(12, (index) => {
       'id': 'backup-$index',
-      'name': '\${PersonalDriveApi.backupPrefix}station_\${index}.saqia',
+      'name': '${PersonalDriveApi.backupPrefix}station_$index.saqia',
       'mimeType': 'application/octet-stream',
       'modifiedTime': DateTime.utc(2026, 12, 4, 12 - index).toIso8601String(),
     });
@@ -108,14 +108,17 @@ void main() {
     final client = MockClient((request) async {
       if (request.method == 'GET' && request.url.path.endsWith('/drive/v3/files')) {
         final query = request.url.queryParameters['q'] ?? '';
-        if (query.contains("name='\${PersonalDriveApi.folderName}'")) {
+        if (query.contains("name='${PersonalDriveApi.folderName}'")) {
           return http.Response(jsonEncode({'files': [{
             'id': 'folder-abc',
             'name': PersonalDriveApi.folderName,
             'mimeType': PersonalDriveApi.folderMimeType,
           }]}), 200);
         }
-        return http.Response(jsonEncode({'files': backupFiles}), 200);
+        if (query.contains("'folder-abc' in parents")) {
+          return http.Response(jsonEncode({'files': backupFiles}), 200);
+        }
+        return http.Response('unexpected GET query: $query', 500);
       }
       if (request.method == 'DELETE' && request.url.path.contains('/drive/v3/files/')) {
         deletedIds.add(request.url.path.split('/').last);
