@@ -18094,7 +18094,7 @@ class _BackupState extends State<BackupPage> {
           builder: (dialogContext, setDialogState) => AlertDialog(
             title: Text(confirm ? 'تعيين كلمة مرور النسخة المشفرة' : 'كلمة مرور فك تشفير النسخة'),
             content: Column(mainAxisSize: MainAxisSize.min, children: [
-              const Text('تُستخدم كلمة المرور لتشفير قاعدة SQLite باستخدام AES-256-GCM واشتقاق مفتاح قوي. لا يحفظ التطبيق كلمة المرور؛ احتفظ بها لاستعادة النسخة لاحقًا.', style: TextStyle(fontSize: 12, height: 1.45)),
+              const Text('تُستخدم لتشفير قاعدة SQLite بصيغة AES-256-GCM. عند تفعيل النسخ التلقائي تُحفظ محليًا في التخزين الآمن للجهاز ولا تُرفع إلى Drive. احتفظ بها خارج الجهاز لاستعادة النسخة على جهاز جديد.', style: TextStyle(fontSize: 12, height: 1.45)),
               const SizedBox(height: 12),
               TextField(controller: passwordController, obscureText: true, autofocus: true, decoration: const InputDecoration(labelText: 'كلمة المرور (12 حرفًا على الأقل)')),
               if (confirm) ...[
