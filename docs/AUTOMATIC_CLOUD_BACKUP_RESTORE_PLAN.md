@@ -489,3 +489,15 @@ Required before release (unit + integration + CI; Android device tests for backg
 - test/personal_drive_backup_service_test.dart
 - test/backup_encryption_service_test.dart
 
+
+
+## 24. Apps Script central bridge client — implementation added (2026-12-04)
+
+- Added `CentralAppsScriptBackupApi` targeting the deployed Apps Script endpoint configured for this station build.
+- The client uploads the already-encrypted `.saqia` package as opaque bytes (Base64 JSON); it does not send plaintext SQLite or the encryption password.
+- Request fields match the bridge contract: Firebase ID token, stable station UUID, immutable `systemType`, and fixed `base_snapshot.saqia` filename. Apps Script stores the object under the authenticated Firebase UID / station UUID / system type folders.
+- The local database now maintains a separate `central_backup_dirty_since_utc` marker. Personal Drive success cannot acknowledge or erase the central queue. Central marker clears only after the bridge returns success and a file ID/size check, and only if no newer business mutation changed the marker.
+- The existing Android WorkManager 3-hour, network-constrained backup worker attempts both destinations independently using the same encrypted snapshot. Central-only pending work can be retried after the personal marker has cleared; the backup screen displays the last successful central upload.
+- Added protocol tests for request metadata/encoded payload, unsupported system type, and rejected bridge response.
+- **Verification status:** GitHub Actions analyze and APK build are running against the current branch commit; do not install/release until both complete successfully. A successful CI run verifies compilation/tests only, not real Apps Script upload or restore on the user's device.
+- **Remaining runtime gate:** Confirm the deployed Apps Script version is updated to the revised `Code.gs` contract (POST `action`, `stationUuid`, `systemType`, `fileBase64`), sign in to the station's Firebase account, and perform one real central upload. Base64 request size/quota limits still need measurement with the station's actual encrypted backup size. The central bridge is upload-only in this phase; central restore/new-device recovery remains a separate protected step.
