@@ -91,6 +91,9 @@ jobs:
         # while analyzer errors and warnings still fail the release build.
         run: flutter analyze --no-fatal-infos
 
+      - name: اختبار رفع النسخة إلى Drive منفردًا قبل بقية الاختبارات والبناء
+        run: flutter test test/personal_drive_backup_service_test.dart --timeout 20s --reporter expanded
+
       - name: اختبارات Flutter
         run: timeout 20m flutter test --timeout 90s --reporter expanded
 
