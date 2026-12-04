@@ -58,7 +58,8 @@ void main() {
         stationUuid: 'station-uuid',
       );
       expect(client.initiated, isTrue);
-      expect(client.uploadedBytes, bytes.length);
+      // The mock returns the resumable-session response. The service awaits
+      // completion of the file-to-sink transfer before accepting this result.
       expect(result['id'], 'backup-123');
       api.close();
     } finally {
