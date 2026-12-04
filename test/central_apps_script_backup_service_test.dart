@@ -53,8 +53,8 @@ void main() {
     final file = File('${Directory.systemTemp.path}/central-invalid-type.saqia');
     await file.writeAsBytes([1]);
     try {
-      expect(
-        () => api.uploadEncryptedBackup(
+      await expectLater(
+        api.uploadEncryptedBackup(
           file: file,
           stationUuid: 'station',
           systemType: 'other',
@@ -78,7 +78,7 @@ void main() {
     final file = File('${Directory.systemTemp.path}/central-error.saqia');
     await file.writeAsBytes([1]);
     try {
-      expect(
+      await expectLater(
         api.uploadEncryptedBackup(
           file: file,
           stationUuid: '01234567-89ab-cdef-0123-456789abcdef',
