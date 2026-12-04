@@ -1227,7 +1227,10 @@ class AccountingService {
     final effectiveWaterRate = int.tryParse(set['diesel_hourly_water_rate'] ?? '0') ?? 0;
     final partyTable = const {'beneficiary':'beneficiaries', 'worker':'workers', 'partner':'partners'}[partyType]!;
     final ownerId = partyType == 'beneficiary' ? beneficiaryId : partyType == 'worker' ? workerId : partnerId;
-    final owner = await database.query('SELECT diesel_liters_per_hour,custom_irrigation_price,custom_hourly_rate FROM $partyTable WHERE id=? AND station_id=?', args: [ownerId, stationId]);
+    final ownerColumns = partyType == 'beneficiary'
+        ? 'diesel_liters_per_hour,custom_irrigation_price,custom_hourly_rate'
+        : 'diesel_liters_per_hour';
+    final owner = await database.query('SELECT $ownerColumns FROM $partyTable WHERE id=? AND station_id=?', args: [ownerId, stationId]);
     if (owner.isEmpty) {
       throw StateError('صاحب السقاية لا يتبع المحطة');
     }
