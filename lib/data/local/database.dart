@@ -1023,6 +1023,28 @@ class AppDatabase {
   Future<int> delete(String table, String where, List<Object?> args) async =>
       transaction((tx) => tx.delete(table, where: where, whereArgs: args));
 
+  /// Clears the pending backup marker only if it still matches the snapshot
+  /// captured before upload. A concurrent business edit therefore stays queued.
+  Future<bool> clearBackupDirtyIfUnchanged(String capturedUtc) async {
+    final database = await db;
+    return database.transaction((tx) async {
+      final rows = await tx.query(
+        'settings',
+        columns: ['value'],
+        where: 'key=?',
+        whereArgs: ['backup_dirty_since_utc'],
+        limit: 1,
+      );
+      if (rows.isEmpty || rows.first['value'] != capturedUtc) return false;
+      final removed = await tx.delete(
+        'settings',
+        where: 'key=? AND value=?',
+        whereArgs: ['backup_dirty_since_utc', capturedUtc],
+      );
+      return removed == 1;
+    });
+  }
+
   /// Saves domain mutations and their Outbox events in one SQLite transaction.
   Future<T> transaction<T>(
     Future<T> Function(Transaction tx) action, {
