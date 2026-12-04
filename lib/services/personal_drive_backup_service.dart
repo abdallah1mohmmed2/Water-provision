@@ -145,6 +145,46 @@ class PersonalDriveApi {
     return parsed;
   }
 
+  /// Lists app-created personal Drive backups without assuming the current
+  /// device UUID. Used by the guarded recovery flow when a station identity
+  /// was replaced or the local database was restored from another snapshot.
+  Future<List<Map<String, dynamic>>> listBackups(String token) async {
+    final folderId = await ensureBackupFolder(token);
+    final query = "'$folderId' in parents and name contains '$backupPrefix' and trashed=false";
+    final results = <Map<String, dynamic>>[];
+    String? pageToken;
+    // Bound the scan to 500 files so a very large Drive folder cannot make
+    // the restore screen unresponsive. Drive returns newest files first.
+    for (var page = 0; page < 5; page++) {
+      final params = <String, String>{
+        'q': query,
+        'pageSize': '100',
+        'orderBy': 'modifiedTime desc',
+        'fields': 'nextPageToken,files(id,name,size,modifiedTime,mimeType,description)',
+      };
+      if (pageToken != null) params['pageToken'] = pageToken;
+      final uri = Uri.parse('$_driveBase/files').replace(queryParameters: params);
+      final response = await _client.get(uri, headers: _headers(token));
+      final data = await _jsonResponse(response, 'البحث عن نسخ Drive الشخصية');
+      final files = data['files'];
+      if (files is List) {
+        for (final item in files) {
+          if (item is Map &&
+              item['id'] is String &&
+              item['name'] is String &&
+              (item['name'] as String).startsWith(backupPrefix) &&
+              item['mimeType'] != folderMimeType) {
+            results.add(Map<String, dynamic>.from(item));
+          }
+        }
+      }
+      final next = data['nextPageToken'];
+      if (next is! String || next.isEmpty) break;
+      pageToken = next;
+    }
+    return results;
+  }
+
   Future<Map<String, dynamic>?> latestBackup(String token, {required String stationUuid}) async {
     final folderId = await ensureBackupFolder(token);
     final query = "'$folderId' in parents and name contains '${backupPrefix}$stationUuid' and trashed=false";
