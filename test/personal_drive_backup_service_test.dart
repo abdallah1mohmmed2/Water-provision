@@ -59,6 +59,7 @@ void main() {
       );
       expect(client.initiated, isTrue);
       expect(client.uploadedBytes, bytes.length);
+      expect(client.uploadStreamError, isNull);
       expect(result['id'], 'backup-123');
       api.close();
     } finally {
@@ -101,6 +102,7 @@ class _DriveUploadTestClient extends http.BaseClient {
   final int expectedBytes;
   bool initiated = false;
   int uploadedBytes = 0;
+  Object? uploadStreamError;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -131,13 +133,14 @@ class _DriveUploadTestClient extends http.BaseClient {
       // sink can stream without waiting for this mock's response future.
       // Awaiting the body here deadlocks: the service awaits sink.addStream
       // and only closes the request sink after that transfer completes.
-      final bodyDrain = request.finalize().fold<int>(
-        0,
-        (total, chunk) => total + chunk.length,
+      request.finalize().listen(
+        (chunk) {
+          uploadedBytes += chunk.length;
+        },
+        onError: (Object error, StackTrace stackTrace) {
+          uploadStreamError = error;
+        },
       );
-      bodyDrain.then((count) {
-        uploadedBytes = count;
-      });
       // Return immediately while the body is drained concurrently. The
       // service awaits sink.close(), which guarantees the drain is complete
       // before uploadBackup returns and the byte-count assertion runs.
