@@ -36,7 +36,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     _db = await openDatabase(
       path,
-      version: 45,
+      version: 46,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -48,6 +48,7 @@ class AppDatabase {
         // already current while a newer station-scoped table is absent.
         // Repair this idempotently on every open before any repository writes.
         await _ensureStationSettingsSchema(d);
+        await _ensureBeneficiarySourcePriceSchema(d);
         await GlobalIdentity.ensure(d);
       },
     );
@@ -72,6 +73,22 @@ class AppDatabase {
       await d.execute(
         'INSERT OR IGNORE INTO station_settings(station_id,key,value,updated_at) SELECT 1,key,value,updated_at FROM settings WHERE EXISTS (SELECT 1 FROM stations WHERE id=1)',
       );
+    }
+  }
+
+  Future<void> _ensureBeneficiarySourcePriceSchema(Database d) async {
+    final cols = await d.rawQuery('PRAGMA table_info(beneficiaries)');
+    for (final item in const {
+      'custom_solar_hourly_rate': 'INTEGER CHECK(custom_solar_hourly_rate IS NULL OR custom_solar_hourly_rate>=0)',
+      'custom_diesel_hourly_rate': 'INTEGER CHECK(custom_diesel_hourly_rate IS NULL OR custom_diesel_hourly_rate>=0)',
+    }.entries) {
+      if (!cols.any((row) => row['name'] == item.key)) {
+        await d.execute('ALTER TABLE beneficiaries ADD COLUMN ${item.key} ${item.value}');
+      }
+    }
+    final irrigationCols = await d.rawQuery('PRAGMA table_info(irrigations)');
+    if (!irrigationCols.any((row) => row['name'] == 'custom_price_profit_margin_snapshot')) {
+      await d.execute('ALTER TABLE irrigations ADD COLUMN custom_price_profit_margin_snapshot INTEGER NOT NULL DEFAULT 0');
     }
   }
 
