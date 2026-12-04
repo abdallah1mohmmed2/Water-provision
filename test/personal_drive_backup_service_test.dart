@@ -116,7 +116,7 @@ void main() {
           }]}), 200);
         }
         if (query.contains("'folder-abc' in parents")) {
-          return http.Response(jsonEncode({'files': backupFiles}), 200);
+          return http.Response.bytes(utf8.encode(jsonEncode({'files': backupFiles})), 200, headers: {'content-type': 'application/json; charset=utf-8'});
         }
         return http.Response('unexpected GET query: $query', 500);
       }
