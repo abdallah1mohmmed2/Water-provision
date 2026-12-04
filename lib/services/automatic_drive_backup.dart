@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -70,6 +71,7 @@ class AutomaticDriveBackupScheduler {
 void automaticDriveBackupDispatcher() {
   Workmanager().executeTask((taskName, inputData) async {
     WidgetsFlutterBinding.ensureInitialized();
+    ui.DartPluginRegistrant.ensureInitialized();
     try {
       if (taskName != automaticDriveBackupTask) return true;
       return await _runAutomaticDriveBackup();
