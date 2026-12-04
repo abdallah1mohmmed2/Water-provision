@@ -10956,7 +10956,7 @@ class _WorkersState extends State<WorkersPage> {
       return;
     }
     final fuelRate = TextEditingController(text: '');
-    final n = TextEditingController(), phone = TextEditingController();
+    final n = TextEditingController(), phone = TextEditingController(), j = TextEditingController();
     final open = TextEditingController(text: '0');
     final rate = TextEditingController(),
         salary = TextEditingController(),
@@ -10978,6 +10978,7 @@ class _WorkersState extends State<WorkersPage> {
                 decoration: const InputDecoration(labelText: 'اسم العامل'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               if (hybridSystem) ...[
                 const ListTile(title:Text('أجر العامل — الشمس')),
@@ -11062,6 +11063,7 @@ class _WorkersState extends State<WorkersPage> {
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
           name: n.text,
           phone: phone.text,
+          jerba: j.text,
           opening: int.tryParse(open.text.trim()) ?? 0,
           payType: type,
           fixedSalary: int.tryParse(salary.text) ?? 0,
@@ -11086,7 +11088,8 @@ class _WorkersState extends State<WorkersPage> {
     }
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
     final n = TextEditingController(text: '${x['name'] ?? ''}'),
-        phone = TextEditingController(text: '${x['phone'] ?? ''}');
+        phone = TextEditingController(text: '${x['phone'] ?? ''}'),
+        j = TextEditingController(text: '${x['jerba_number'] ?? ''}');
     String type = '${x['pay_type'] ?? 'hourly'}';
     String sourceAffiliation = '${x['source_affiliation'] ?? 'shared'}';
     String solarType='${x['solar_pay_type'] ?? x['pay_type'] ?? 'hourly'}',dieselType='${x['diesel_pay_type'] ?? x['pay_type'] ?? 'hourly'}';
@@ -11109,6 +11112,7 @@ class _WorkersState extends State<WorkersPage> {
                 decoration: const InputDecoration(labelText: 'الاسم'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               if (hybridSystem) ...[
                 const ListTile(title:Text('أجر العامل — الشمس')),
@@ -11176,6 +11180,7 @@ class _WorkersState extends State<WorkersPage> {
         if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
         'name': n.text.trim(),
         'phone': phone.text,
+        'jerba_number': j.text,
         'pay_type': type,
         'fixed_salary': int.tryParse(salary.text) ?? 0,
         'hourly_rate': int.tryParse(rate.text) ?? 0,
@@ -11710,7 +11715,7 @@ class _PartnersState extends State<PartnersPage> {
       return;
     }
     final fuelRate = TextEditingController(text: '');
-    final n = TextEditingController(), phone = TextEditingController();
+    final n = TextEditingController(), phone = TextEditingController(), j = TextEditingController();
     final open = TextEditingController(text: '0');
     final sh = TextEditingController(), pc = TextEditingController();
     String mode = 'percentage';
@@ -11728,6 +11733,7 @@ class _PartnersState extends State<PartnersPage> {
                 decoration: const InputDecoration(labelText: 'اسم الشريك'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               TextField(
                 controller: open,
@@ -11810,6 +11816,7 @@ class _PartnersState extends State<PartnersPage> {
           shares: double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0,
           percentage: double.tryParse(pc.text) ?? 0,
           phone: phone.text,
+          jerba: j.text,
           opening: int.tryParse(open.text.trim()) ?? 0,
           userId: widget.userId,
         ),
@@ -11930,6 +11937,7 @@ class _PartnersState extends State<PartnersPage> {
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
     final n = TextEditingController(text: '${x['name'] ?? ''}'),
         phone = TextEditingController(text: '${x['phone'] ?? ''}'),
+        j = TextEditingController(text: '${x['jerba_number'] ?? ''}'),
         pct = TextEditingController(text: '${x['ownership_percentage'] ?? 0}'),
         sh = TextEditingController(text: '${x['shares_count'] ?? 0}');
     String mode = '${x['ownership_mode'] ?? 'percentage'}';
@@ -11947,6 +11955,7 @@ class _PartnersState extends State<PartnersPage> {
                 decoration: const InputDecoration(labelText: 'الاسم'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               DropdownButtonFormField<String>(
                 initialValue: mode,
@@ -11999,6 +12008,7 @@ class _PartnersState extends State<PartnersPage> {
         if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
         'name': n.text.trim(),
         'phone': phone.text,
+        'jerba_number': j.text,
         'ownership_mode': mode,
         'ownership_percentage': mode == 'percentage' ? (double.tryParse(pct.text) ?? 0) : 0,
         'shares_count': mode == 'shares' ? (double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0) : 0,
