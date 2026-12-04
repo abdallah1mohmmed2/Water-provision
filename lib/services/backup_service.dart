@@ -94,6 +94,43 @@ class BackupService {
     });
   }
 
+  /// Ensures the decrypted temporary snapshot carries the authenticated
+  /// station UUID from its encrypted envelope before it can be installed.
+  /// This only edits the temporary candidate file, never the live database.
+  Future<void> ensureBackupIdentityInDatabaseFile(
+    String path,
+    String authenticatedStationUuid,
+  ) async {
+    final candidate = await openDatabase(path);
+    try {
+      final rows = await candidate.query(
+        'settings',
+        columns: ['value'],
+        where: 'key=?',
+        whereArgs: [StationBackupIdentity.settingKey],
+        limit: 1,
+      );
+      if (rows.isNotEmpty) {
+        final stored = '${rows.single['value'] ?? ''}'.trim();
+        if (stored.isNotEmpty && stored != authenticatedStationUuid) {
+          throw StateError('معرّف المحطة داخل قاعدة النسخة لا يطابق هوية الحزمة المشفرة');
+        }
+        if (stored.isNotEmpty) return;
+      }
+      await candidate.insert(
+        'settings',
+        {
+          'key': StationBackupIdentity.settingKey,
+          'value': authenticatedStationUuid,
+          'updated_at': DateTime.now().toUtc().toIso8601String(),
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    } finally {
+      await candidate.close();
+    }
+  }
+
   Future<String?> saveBackupToLocation() async {
     final file = await createDatabaseBackup();
     // Android وiOS لا ينسخان المسار المؤقت عبر File(path)؛ يجب تمرير
