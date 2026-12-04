@@ -148,17 +148,13 @@ class PersonalDriveApi {
     return parsed;
   }
 
-  /// Lists app-created personal Drive backups without assuming the current
-  /// device UUID. Used by the guarded recovery flow when a station identity
-  /// was replaced or the local database was restored from another snapshot.
+  /// Lists every app-created backup in the app's own Drive folder.
   Future<List<Map<String, dynamic>>> listBackups(String token) async {
     final folderId = await ensureBackupFolder(token);
     final query = "'$folderId' in parents and trashed=false";
     final results = <Map<String, dynamic>>[];
     String? pageToken;
-    // Bound the scan to 500 files so a very large Drive folder cannot make
-    // the restore screen unresponsive. Drive returns newest files first.
-    for (var page = 0; page < 5; page++) {
+    do {
       final params = <String, String>{
         'q': query,
         'pageSize': '100',
@@ -172,21 +168,42 @@ class PersonalDriveApi {
       final files = data['files'];
       if (files is List) {
         for (final item in files) {
-          if (item is Map &&
-              item['id'] is String &&
-              item['name'] is String &&
+          if (item is Map && item['id'] is String && item['name'] is String &&
               ((item['name'] as String).startsWith(backupPrefix) ||
-                  (item['name'] as String).startsWith(legacyBackupPrefix)) &&
+               (item['name'] as String).startsWith(legacyBackupPrefix)) &&
               item['mimeType'] != folderMimeType) {
             results.add(Map<String, dynamic>.from(item));
           }
         }
       }
       final next = data['nextPageToken'];
-      if (next is! String || next.isEmpty) break;
-      pageToken = next;
-    }
+      pageToken = next is String && next.isNotEmpty ? next : null;
+    } while (pageToken != null);
+    results.sort((a, b) {
+      final ad = DateTime.tryParse('${a['modifiedTime'] ?? ''}') ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+      final bd = DateTime.tryParse('${b['modifiedTime'] ?? ''}') ?? DateTime.fromMillisecondsSinceEpoch(0, isUtc: true);
+      return bd.compareTo(ad);
+    });
     return results;
+  }
+
+  /// Keeps the newest [keep] backups and deletes older app-owned copies.
+  /// Never deletes files outside the app's backup folder/name convention.
+  Future<int> retainNewestBackups(String token, {int keep = 10}) async {
+    if (keep < 1) throw ArgumentError.value(keep, 'keep', 'must be >= 1');
+    final backups = await listBackups(token);
+    var deleted = 0;
+    for (final backup in backups.skip(keep)) {
+      final id = backup['id'];
+      if (id is! String || id.isEmpty) continue;
+      final response = await _client.delete(Uri.parse('$_driveBase/files/$id'), headers: _headers(token));
+      if (response.statusCode == 404) continue;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        await _jsonResponse(response, 'حذف النسخة القديمة ${backup['name']}');
+      }
+      deleted++;
+    }
+    return deleted;
   }
 
   Future<Map<String, dynamic>?> latestBackup(String token, {required String stationUuid}) async {
