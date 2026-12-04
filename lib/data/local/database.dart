@@ -1196,7 +1196,7 @@ class AppDatabase {
     if (backupBecameDirty && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       try {
         await Workmanager().registerOneOffTask(
-          'saqia-auto-drive-backup-after-dirty',
+          'saqia-personal-drive-backup-every-3h',
           'saqia.automatic_personal_drive_backup',
           initialDelay: const Duration(hours: 3),
           constraints: Constraints(networkType: NetworkType.connected),
