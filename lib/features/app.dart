@@ -18232,6 +18232,21 @@ class _BackupState extends State<BackupPage> {
     if (mounted) setState(() => automaticBackupEnabled = false);
     msg('تم إيقاف النسخ التلقائي دون حذف النسخ الموجودة في Drive.');
   }
+  Future<void> requestCentralBackupNow() async {
+    setState(() => busy = true);
+    try {
+      await AutomaticDriveBackupScheduler.requestCentralBackupNow();
+      msg('تم وضع طلب الرفع المركزي الفوري في الطابور. انتظر تنفيذ الخلفية ثم حدّث سجل Apps Script.');
+    } catch (e) {
+      msg('تعذر جدولة الرفع المركزي: ${friendlyError(e)}');
+    } finally {
+      if (mounted) {
+        setState(() => busy = false);
+        await _loadAutomaticBackupState();
+      }
+    }
+  }
+
 
   Future<Map<String, dynamic>?> _choosePersonalDriveBackup(
     List<Map<String, dynamic>> backups,
@@ -18598,6 +18613,12 @@ class _BackupState extends State<BackupPage> {
                   onPressed: busy ? null : enableAutomaticDriveBackup,
                   icon: const Icon(Icons.schedule_rounded),
                   label: const Text('تفعيل الرفع التلقائي كل 3 ساعات'),
+                ),
+              if (automaticBackupEnabled)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : requestCentralBackupNow,
+                  icon: const Icon(Icons.cloud_upload_outlined),
+                  label: const Text('رفع النسخة المركزية الآن'),
                 ),
               OutlinedButton.icon(
                 onPressed: busy ? null : restoreLatestFromPersonalDrive,
