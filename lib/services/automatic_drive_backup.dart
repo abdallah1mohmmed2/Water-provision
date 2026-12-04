@@ -35,12 +35,18 @@ class AutomaticDriveBackupScheduler {
   static Future<void> register() async {
     if (await _secureStorage.read(key: _enabledKey) != 'true') return;
     final rows = await AppDatabase.instance.query(
-      'settings', columns: ['value'], where: 'key=?',
-      whereArgs: ['backup_dirty_since_utc'], limit: 1,
+      'settings', columns: ['key', 'value'],
+      where: "key IN ('backup_dirty_since_utc','central_backup_dirty_since_utc')",
     );
     if (rows.isEmpty) return;
-    final dirty = DateTime.tryParse('${rows.first['value'] ?? ''}');
-    final elapsed = dirty == null ? Duration.zero : DateTime.now().toUtc().difference(dirty.toUtc());
+    final dirtyDates = rows
+        .map((row) => DateTime.tryParse('${row['value'] ?? ''}'))
+        .whereType<DateTime>()
+        .toList();
+    if (dirtyDates.isEmpty) return;
+    dirtyDates.sort((a, b) => a.compareTo(b));
+    final dirty = dirtyDates.first;
+    final elapsed = DateTime.now().toUtc().difference(dirty.toUtc());
     final remaining = const AutomaticBackupPolicy().interval - elapsed;
     await Workmanager().registerOneOffTask(
       automaticDriveBackupUniqueName, automaticDriveBackupTask,
