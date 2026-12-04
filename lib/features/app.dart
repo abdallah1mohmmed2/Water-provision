@@ -4644,12 +4644,16 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
   }
 
   Future<void> add() async {
-    final dieselEnabled = PartyDieselRate.enabledForSystemType((await widget.r.settings())['system_type']);
+    final stationType = '${(await widget.r.settings())['system_type'] ?? ''}';
+    final hybridEnabled = stationType == 'equivalent_hybrid';
+    final dieselEnabled = PartyDieselRate.enabledForSystemType(stationType);
     if (!mounted) {
       return;
     }
     final fuelRate = TextEditingController(text: '');
     final customHourly = TextEditingController();
+    final customSolarHourly = TextEditingController();
+    final customDieselHourly = TextEditingController();
     final n = TextEditingController(),
         p = TextEditingController(),
         j = TextEditingController(),
@@ -4677,7 +4681,11 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           ),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
           const ListTile(title: Text('السعر الخاص بالمستفيد (اختياري)')),
-          TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)', helperText: 'يُحسب بحسب مدة السقاية الفعلية')), 
+          if (hybridEnabled) ...[
+            TextField(controller: customSolarHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — شمسي (ريال)')),
+            TextField(controller: customDieselHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — ديزل (ريال)')),
+          ] else
+            TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)', helperText: 'يُحسب بحسب مدة السقاية الفعلية')), 
           JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
           TextField(
             controller: a,
@@ -4714,7 +4722,9 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.createBeneficiary(
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
-          customHourlyRate: int.tryParse(customHourly.text.trim()),
+          customHourlyRate: hybridEnabled ? null : int.tryParse(customHourly.text.trim()),
+          customSolarHourlyRate: hybridEnabled ? int.tryParse(customSolarHourly.text.trim()) : null,
+          customDieselHourlyRate: hybridEnabled ? int.tryParse(customDieselHourly.text.trim()) : null,
           name: n.text,
           phone: p.text,
           jerba: j.text,
@@ -4733,12 +4743,17 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
   }
 
   Future<void> edit(Map<String, Object?> x) async {
-    final dieselEnabled = PartyDieselRate.enabledForSystemType((await widget.r.settings())['system_type']);
+    final stationType = '${(await widget.r.settings())['system_type'] ?? ''}';
+    final hybridEnabled = stationType == 'equivalent_hybrid';
+    final dieselEnabled = PartyDieselRate.enabledForSystemType(stationType);
     if (!mounted) {
       return;
     }
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
     final customHourly = TextEditingController(text: x['custom_hourly_rate'] == null ? '' : '${x['custom_hourly_rate']}');
+    final legacyRate = x['custom_hourly_rate'];
+    final customSolarHourly = TextEditingController(text: x['custom_solar_hourly_rate'] == null ? '${legacyRate ?? ''}' : '${x['custom_solar_hourly_rate']}');
+    final customDieselHourly = TextEditingController(text: x['custom_diesel_hourly_rate'] == null ? '${legacyRate ?? ''}' : '${x['custom_diesel_hourly_rate']}');
     final n = TextEditingController(text: '${x['name']}'),
         p = TextEditingController(text: '${x['phone'] ?? ''}'),
         j = TextEditingController(text: '${x['jerba_number'] ?? ''}'),
@@ -4759,7 +4774,11 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           ContactPhoneField(controller: p, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
           const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
-          TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)')),
+          if (hybridEnabled) ...[
+            TextField(controller: customSolarHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — شمسي (ريال)')),
+            TextField(controller: customDieselHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — ديزل (ريال)')),
+          ] else
+            TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)')),
           JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
           TextField(
             controller: a,
@@ -4796,7 +4815,9 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.updateBeneficiary(x['id'] as int, {
           if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
-          'custom_hourly_rate': int.tryParse(customHourly.text.trim()),
+          'custom_hourly_rate': hybridEnabled ? null : int.tryParse(customHourly.text.trim()),
+          'custom_solar_hourly_rate': hybridEnabled ? int.tryParse(customSolarHourly.text.trim()) : null,
+          'custom_diesel_hourly_rate': hybridEnabled ? int.tryParse(customDieselHourly.text.trim()) : null,
           'name': n.text.trim(),
           'phone': p.text,
           'jerba_number': j.text,
