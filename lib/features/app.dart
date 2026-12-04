@@ -18176,6 +18176,13 @@ class _BackupState extends State<BackupPage> {
       if (capturedDirty != null) {
         await widget.r.accounting.database.clearBackupDirtyIfUnchanged(capturedDirty);
       }
+      var removedOldBackups = 0;
+      String? retentionWarning;
+      try {
+        removedOldBackups = await driveApi.retainNewestBackups(authorization.token, keep: 10);
+      } catch (retentionError) {
+        retentionWarning = retentionError.toString();
+      }
       await widget.r.accounting.database.insert('backup_records', {
         'path': 'Google Drive personal: ${uploaded['id']}',
         'created_at': DateTime.now().toUtc().toIso8601String(),
@@ -18183,7 +18190,9 @@ class _BackupState extends State<BackupPage> {
         'notes': 'تم رفع النسخة ${uploaded['name'] ?? 'العربية'} إلى Drive الشخصي؛ المحطة: ${config['station_name'] ?? '-'}؛ النوع: ${config['system_type'] ?? 'diesel'}',
       });
       if (mounted) setState(() => driveAccount = authorization.email);
-      msg('اكتمل رفع النسخة «${uploaded['name'] ?? 'نسخة السقيا'}» بنجاح إلى Google Drive');
+      msg(retentionWarning == null
+          ? 'اكتمل رفع النسخة «${uploaded['name'] ?? 'نسخة السقيا'}» إلى Drive. تم الاحتفاظ بأحدث 10 نسخ وحذف $removedOldBackups نسخة أقدم.'
+          : 'تم رفع النسخة بنجاح، لكن تعذر تنظيف النسخ الأقدم من العشر: $retentionWarning');
       await load();
     } catch (e) {
       msg('تعذر رفع النسخة إلى Drive: ${friendlyError(e)}');
