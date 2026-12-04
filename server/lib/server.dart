@@ -21,11 +21,24 @@ class SaqiaServer {
     _ensureFinancialStationOwnership();
     _ensurePartyDieselSchema();
     _ensureWorkerSourceSchema();
+    _ensureJerbaNumberSchema();
     _ensureLoginRateLimitTable();
     _ensureSyncTables();
     _ensureDowntimeSchema();
     _ensureP1Schema();
     _ensureP2Schema();
+  }
+
+  // Older hosted SQLite files may lack jerba_number although clients already sync it.
+  // Add the nullable text column idempotently before accepting master-data events.
+  void _ensureJerbaNumberSchema() {
+    for (final table in const ['beneficiaries', 'workers', 'partners']) {
+      if (!_hasTable(table)) continue;
+      final columns = db.select('PRAGMA table_info($table)');
+      if (!columns.any((row) => row['name'] == 'jerba_number')) {
+        db.execute('ALTER TABLE $table ADD COLUMN jerba_number TEXT');
+      }
+    }
   }
 
   void _ensureLoginRateLimitTable() {
