@@ -18029,6 +18029,8 @@ class _BackupState extends State<BackupPage> {
   String? driveProgressMessage;
   String? driveAccount;
   bool automaticBackupEnabled = false;
+  String? automaticBackupLastSuccess;
+  String? automaticBackupError;
   static const schemaVersion = 15;
   BackupService get service => BackupService(widget.r.accounting);
   final PersonalDriveAuthorization driveAuthorization = PersonalDriveAuthorization();
@@ -18048,7 +18050,13 @@ class _BackupState extends State<BackupPage> {
 
   Future<void> _loadAutomaticBackupState() async {
     final enabled = await AutomaticDriveBackupScheduler.isEnabled();
-    if (mounted) setState(() => automaticBackupEnabled = enabled);
+    final lastSuccess = await AutomaticDriveBackupScheduler.lastSuccess();
+    final lastError = await AutomaticDriveBackupScheduler.lastError();
+    if (mounted) setState(() {
+      automaticBackupEnabled = enabled;
+      automaticBackupLastSuccess = lastSuccess;
+      automaticBackupError = lastError;
+    });
   }
 
   @override
@@ -18579,6 +18587,20 @@ class _BackupState extends State<BackupPage> {
                   label: const Text('فصل الحساب'),
                 ),
             ]),
+            if (automaticBackupEnabled)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Text(
+                  automaticBackupError != null
+                      ? 'حالة النسخ التلقائي: يحتاج إجراء — ${automaticBackupError}'
+                      : 'النسخ التلقائي مفعّل (كل 3 ساعات). آخر رفع ناجح: ${automaticBackupLastSuccess ?? 'لم يرفع بعد'}',
+                  style: TextStyle(
+                    color: automaticBackupError != null ? _reportOrange : _reportOliveDark,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
             if (busy && driveProgressMessage != null) ...[
               const SizedBox(height: 12),
               Container(
