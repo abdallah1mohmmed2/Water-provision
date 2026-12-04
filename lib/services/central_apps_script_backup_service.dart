@@ -10,7 +10,7 @@ class CentralAppsScriptBackupApi {
   CentralAppsScriptBackupApi({http.Client? client}) : _client = client ?? http.Client();
 
   static const endpoint =
-      'https://script.google.com/macros/s/AKfycbxR7U0JnlKC2voqcoFMBwpvhW0iQTV7GJHT2tpsoi6eUIxvHssykgv2MF-JNAOSAk4s/exec';
+      'https://script.google.com/macros/s/AKfycbyHgXWhE6xqPtV9T19hhTh2nLrv03ErD0n9WgIMMou7V00dd9hkkZT5IXo7uoKCm154/exec';
   static const baseSnapshotName = 'base_snapshot.saqia';
   final http.Client _client;
 
