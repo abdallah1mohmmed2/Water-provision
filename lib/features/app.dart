@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:path_provider/path_provider.dart';
 import '../services/beneficiary_irrigation_message_service.dart';
 import 'party_quick_actions.dart';
+import 'jerba_list_editor.dart';
 import '../core/message_time.dart';
 import '../services/irrigation_message_fuel_service.dart';
 import '../core/party_diesel_rate.dart';
@@ -4678,10 +4679,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
           TextField(controller: customFlat, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر السقاية الواحدة (ريال)', helperText: 'يُطبّق كقيمة ثابتة لكل سقاية إذا أُدخل')),
           TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)', helperText: 'يُستخدم إذا لم يُحدد سعر السقاية الواحدة')),
-          TextField(
-            controller: j,
-            decoration: const InputDecoration(labelText: 'رقم الجربة'),
-          ),
+          JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
           TextField(
             controller: a,
             decoration: const InputDecoration(labelText: 'المنطقة'),
@@ -4766,10 +4764,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
           TextField(controller: customFlat, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر السقاية الواحدة (ريال)')),
           TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)')),
-          TextField(
-            controller: j,
-            decoration: const InputDecoration(labelText: 'رقم الجربة'),
-          ),
+          JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
           TextField(
             controller: a,
             decoration: const InputDecoration(labelText: 'المنطقة'),
@@ -5171,6 +5166,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
       sessions = [],
       history = [];
   int? bid, workerId, operatorWorkerId, partnerId, pumpId, queueId, bookingId, sessionId;
+  String? selectedJerba;
   String partyType = 'beneficiary',
       type = 'diesel',
       queueType = 'circular',
@@ -5391,6 +5387,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     setState(() {
       partyType = 'beneficiary';
       bid = id;
+      selectedJerba = null;
       workerId = null;
       partnerId = null;
       partyBalance = bal['balance'] ?? 0;
@@ -5414,6 +5411,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         partyType = 'worker';
         bid = null;
         workerId = id;
+        selectedJerba = null;
         partnerId = null;
         history = [];
         partyDieselBalance = 0;
@@ -5425,6 +5423,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         bid = null;
         workerId = null;
         partnerId = id;
+        selectedJerba = null;
         history = [];
         partyDieselBalance = 0;
         _dropStaleLinks();
@@ -6514,6 +6513,22 @@ int? parseClock(String raw) {
                       TextField(controller: paid, keyboardType: TextInputType.number,
                         decoration: const InputDecoration(labelText: 'المدفوع مع السقاية (ريال)', border: OutlineInputBorder(), helperText: 'يُسجّل قبضًا محاسبيًا مرتبطًا بهذه السقاية')),
                     ],
+                    if (settings['irrigation_jerba_picker_enabled'] == 'true' && (partyType == 'beneficiary' || partyType == 'worker' || partyType == 'partner')) ...[
+                      Builder(builder: (_) {
+                        final list = partyType == 'beneficiary' ? beneficiaries : partyType == 'worker' ? workers : partners;
+                        final id = partyType == 'beneficiary' ? bid : partyType == 'worker' ? workerId : partnerId;
+                        final row = list.where((x) => x['id'] == id);
+                        final options = row.isEmpty ? <String>[] : JerbaListEditor.decode('${row.first['jerba_number']}');
+                        if (options.isEmpty) return const SizedBox.shrink();
+                        final current = options.contains(selectedJerba) ? selectedJerba : null;
+                        return DropdownButtonFormField<String>(
+                          initialValue: current,
+                          decoration: const InputDecoration(labelText: 'الجِربة المرتبطة بالسقاية', border: OutlineInputBorder()),
+                          items: options.map((value) => DropdownMenuItem(value: value, child: Text(value))).toList(),
+                          onChanged: (value) { selectedJerba = value; dialogSetState(() {}); },
+                        );
+                      }),
+                    ],
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
                       onPressed: () => chooseTime(true),
@@ -6617,6 +6632,7 @@ int? parseClock(String raw) {
                     search = '';
                     searchController.clear();
                     paid.text = '0';
+                    selectedJerba = null;
                     minuteDiscount = 0;
                     reason.clear();
                     cloudPeriods.clear();
@@ -6808,6 +6824,7 @@ int? parseClock(String raw) {
         sessionId: canLink ? sessionId : null,
         overrideWaitingPeriod: managerOverride,
         overrideReason: reason.text,
+        notes: selectedJerba == null ? null : 'الجِربة: $selectedJerba',
       );
       // لا ننقل الوقت إلا بعد نجاح حفظ السقاية والقيد المحاسبي.
       nextStartFromPreviousEnd = effectiveEnd;
