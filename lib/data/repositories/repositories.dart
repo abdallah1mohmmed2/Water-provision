@@ -3154,7 +3154,10 @@ class StationRepository {
                       COALESCE(i.hybrid_source,'') hybrid_source,
                       (SELECT COALESCE(SUM(dm.liters),0) FROM diesel_movements dm WHERE dm.irrigation_id=i.id AND dm.station_id=i.station_id AND dm.kind='consumption') diesel_consumption_liters,
                       COALESCE(i.cloud_minutes,0) cloud_minutes,
-                      CASE WHEN COALESCE(i.cloud_minutes,0)>0 THEN 'discounted' ELSE 'none' END cloud_status
+                      CASE WHEN COALESCE(i.cloud_minutes,0)>0 THEN 'discounted' ELSE 'none' END cloud_status,
+                      COALESCE(i.notes,'') notes,
+                      COALESCE(i.beneficiary_price_mode_snapshot,'station') beneficiary_price_mode_snapshot,
+                      COALESCE(i.beneficiary_price_value_snapshot,0) beneficiary_price_value_snapshot
                FROM irrigations i
                LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id
                LEFT JOIN workers wk ON wk.id=i.worker_id
