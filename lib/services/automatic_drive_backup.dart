@@ -71,11 +71,10 @@ class AutomaticDriveBackupScheduler {
     );
     if (centralPending.isEmpty) {
       final now = DateTime.now().toUtc().toIso8601String();
-      await AppDatabase.instance.insert('settings', {
-        'key': 'central_backup_dirty_since_utc',
-        'value': now,
-        'updated_at': now,
-      });
+      await (await AppDatabase.instance.db).rawInsert(
+        'INSERT OR IGNORE INTO settings (key,value,updated_at) VALUES (?,?,?)',
+        ['central_backup_dirty_since_utc', now, now],
+      );
     }
     await register();
     await Workmanager().registerOneOffTask(
@@ -129,11 +128,14 @@ Future<bool> _runAutomaticDriveBackup() async {
   final capturedPersonal = personalRows.isEmpty ? null : '${personalRows.first['value'] ?? ''}';
   // Backfill the central queue for a pending pre-integration personal backup.
   if (capturedPersonal != null && centralRows.isEmpty) {
-    await database.insert('settings', {
-      'key': 'central_backup_dirty_since_utc',
-      'value': capturedPersonal,
-      'updated_at': DateTime.now().toUtc().toIso8601String(),
-    });
+    await (await database.db).rawInsert(
+      'INSERT OR IGNORE INTO settings (key,value,updated_at) VALUES (?,?,?)',
+      [
+        'central_backup_dirty_since_utc',
+        capturedPersonal,
+        DateTime.now().toUtc().toIso8601String(),
+      ],
+    );
   }
   final refreshedCentralRows = centralRows.isEmpty && capturedPersonal != null
       ? await database.query(
