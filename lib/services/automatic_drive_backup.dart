@@ -39,6 +39,13 @@ class AutomaticDriveBackupScheduler {
     await _secureStorage.write(key: _passwordKey, value: password);
     await _secureStorage.write(key: _enabledKey, value: 'true');
     await register();
+    await Workmanager().registerOneOffTask(
+      'saqia-auto-drive-backup-initial-check', automaticDriveBackupTask,
+      constraints: Constraints(networkType: NetworkType.connected),
+      existingWorkPolicy: ExistingWorkPolicy.keep,
+      backoffPolicy: BackoffPolicy.exponential,
+      backoffPolicyDelay: const Duration(minutes: 1),
+    );
   }
   static Future<void> disable() async => _secureStorage.write(key: _enabledKey, value: 'false');
   static Future<bool> isEnabled() async => await _secureStorage.read(key: _enabledKey) == 'true';
@@ -70,7 +77,10 @@ Future<bool> _runAutomaticDriveBackup() async {
   }
   final database = AppDatabase.instance;
   final dirtyRows = await database.query('settings', columns: ['value'], where: 'key=?', whereArgs: ['backup_dirty_since_utc'], limit: 1);
-  if (dirtyRows.isEmpty) return true;
+  if (dirtyRows.isEmpty) {
+    await _secureStorage.delete(key: _lastErrorKey);
+    return true;
+  }
   final capturedDirty = '${dirtyRows.first['value'] ?? ''}';
   final dirtySince = DateTime.tryParse(capturedDirty);
   if (!const AutomaticBackupPolicy().isDue(dirtySinceUtc: dirtySince, nowUtc: DateTime.now().toUtc())) return true;
