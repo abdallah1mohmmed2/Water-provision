@@ -1469,13 +1469,19 @@ class AccountingService {
       if (workPriceEnabled && (workMinuteRate <= 0 || workMinuteRate > 1000000)) {
         throw StateError('اضبط سعر الدقيقة الخاص قبل تفعيل فارق العمل');
       }
-      final customHourly = partyType == 'beneficiary'
+      final legacyCustomHourly = partyType == 'beneficiary'
           ? (owner.first['custom_hourly_rate'] as num?)?.toInt()
           : null;
+      final sourceCustomHourly = partyType == 'beneficiary' && effectiveType == 'equivalent_hybrid'
+          ? ((hybridSource == 'diesel'
+                  ? owner.first['custom_diesel_hourly_rate']
+                  : owner.first['custom_solar_hourly_rate']) as num?)?.toInt() ?? legacyCustomHourly
+          : legacyCustomHourly;
+      final customHourly = sourceCustomHourly;
       if (customHourly != null && customHourly < 0) {
         throw StateError('السعر الخاص المحفوظ للمستفيد غير صالح');
       }
-      final customPriceMode = customHourly != null ? 'hourly' : 'station';
+      final customPriceMode = customHourly == null ? 'station' : effectiveType == 'equivalent_hybrid' ? (hybridSource == 'diesel' ? 'diesel_hourly' : 'solar_hourly') : 'hourly';
       final customPriceValue = customHourly ?? 0;
       int amountAtHourlyRate(int rate) {
         if (rate <= 0 || calc.chargeableMinutes <= 0) return 0;
@@ -1497,9 +1503,12 @@ class AccountingService {
               : calc.waterAmount;
       final workBaseTotal = calc.waterAmount;
       final totalCharged = billedWater;
-      // The difference is excluded from distributable profit, preserving the
-      // ordinary station tariff as the worker/partner profit basis.
-      final workDifference = billedWater - calc.waterAmount;
+      // Beneficiary custom hourly pricing is actual station revenue and is
+      // included in partner profit. Only the separate work-price policy keeps
+      // its configured difference outside the distribution basis.
+      final workDifference = workPriceEnabled && customHourly == null
+          ? billedWater - calc.waterAmount
+          : 0;
       final now = AppClock.now().toIso8601String();
       final id = await tx.insert('irrigations', {
         'station_id': stationId,
@@ -1525,6 +1534,9 @@ class AccountingService {
         'work_price_enabled_snapshot': workPriceEnabled ? 1 : 0,
         'work_base_water_amount_snapshot': calc.waterAmount,
         'work_difference_snapshot': workDifference,
+        'custom_price_profit_margin_snapshot': customHourly != null
+            ? (billedWater - calc.waterAmount).clamp(0, 1000000000).toInt()
+            : 0,
         'beneficiary_price_mode_snapshot': customPriceMode,
         'beneficiary_price_value_snapshot': customPriceValue,
         'diesel_liters_per_hour_snapshot': effectiveLiters,
