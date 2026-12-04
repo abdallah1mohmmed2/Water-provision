@@ -18034,6 +18034,7 @@ class _BackupState extends State<BackupPage> {
   String? driveAccount;
   bool automaticBackupEnabled = false;
   String? automaticBackupLastSuccess;
+  String? automaticCentralBackupLastSuccess;
   String? automaticBackupError;
   static const schemaVersion = 15;
   BackupService get service => BackupService(widget.r.accounting);
@@ -18055,10 +18056,12 @@ class _BackupState extends State<BackupPage> {
   Future<void> _loadAutomaticBackupState() async {
     final enabled = await AutomaticDriveBackupScheduler.isEnabled();
     final lastSuccess = await AutomaticDriveBackupScheduler.lastSuccess();
+    final centralLastSuccess = await AutomaticDriveBackupScheduler.lastCentralSuccess();
     final lastError = await AutomaticDriveBackupScheduler.lastError();
     if (mounted) setState(() {
       automaticBackupEnabled = enabled;
       automaticBackupLastSuccess = lastSuccess;
+      automaticCentralBackupLastSuccess = centralLastSuccess;
       automaticBackupError = lastError;
     });
   }
@@ -18614,7 +18617,7 @@ class _BackupState extends State<BackupPage> {
                 child: Text(
                   automaticBackupError != null
                       ? 'حالة النسخ التلقائي: يحتاج إجراء — ${automaticBackupError}'
-                      : 'النسخ التلقائي مفعّل (كل 3 ساعات). آخر رفع ناجح: ${automaticBackupLastSuccess ?? 'لم يرفع بعد'}',
+                      : 'النسخ التلقائي مفعّل كل 3 ساعات. الشخصي: ${automaticBackupLastSuccess ?? 'لم يرفع بعد'} • المركزي: ${automaticCentralBackupLastSuccess ?? 'لم يرفع بعد'}',
                   style: TextStyle(
                     color: automaticBackupError != null ? _reportOrange : _reportOliveDark,
                     fontSize: 11,
