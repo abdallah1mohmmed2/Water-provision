@@ -6535,7 +6535,7 @@ int? parseClock(String raw) {
                       TextField(controller: partnerCalculationAmount, keyboardType: TextInputType.number,
                         decoration: const InputDecoration(labelText: 'كم سيُحسب للشركاء؟ (اختياري)', helperText: 'يحدد أساس أرباح الشركاء لهذه السقاية فقط؛ اتركه فارغًا للحساب المعتاد', border: OutlineInputBorder())),
                     ],
-                    if (settings['irrigation_jerba_picker_enabled'] == 'true' && (partyType == 'beneficiary' || partyType == 'worker' || partyType == 'partner')) [
+                    if (settings['irrigation_jerba_picker_enabled'] == 'true' && (partyType == 'beneficiary' || partyType == 'worker' || partyType == 'partner')) ...[
                       Builder(builder: (_) {
                         final list = partyType == 'beneficiary' ? beneficiaries : partyType == 'worker' ? workers : partners;
                         final id = partyType == 'beneficiary' ? bid : partyType == 'worker' ? workerId : partnerId;
