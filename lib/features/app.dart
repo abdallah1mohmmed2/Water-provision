@@ -6862,6 +6862,8 @@ int? parseClock(String raw) {
             (irrigationRow['total_amount'] as num?)?.round() ?? 0;
         final paidAmount =
             (irrigationRow['paid_amount'] as num?)?.round() ?? 0;
+        final cloudMinutes =
+            (irrigationRow['cloud_minutes'] as num?)?.round() ?? 0;
         final fuelFields = await IrrigationMessageFuelService(widget.r).forIrrigation(irrigationId);
         final message = await _renderSavedMessageTemplate(
           widget.r,
@@ -6872,6 +6874,7 @@ int? parseClock(String raw) {
             'وقت البداية': MessageTime.time(messageStart),
             'وقت النهاية': MessageTime.time(messageEnd),
             'إجمالي الدقائق': '${irrigationRow['minutes'] ?? minutes}',
+            'مدة خصم الغيم': cloudMinutes > 0 ? '$cloudMinutes دقيقة' : 'لا يوجد خصم',
             'قيمة السقاية': money(totalAmount),
             'المبلغ المدفوع': money(paidAmount),
             'المتبقي من السقاية': money(totalAmount - paidAmount),
