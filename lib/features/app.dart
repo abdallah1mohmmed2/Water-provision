@@ -5593,15 +5593,42 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     // Match recordIrrigation's active work-minute tariff in the preview.
     // Only the beneficiary sees the special price; worker and partner
     // accruals continue using the ordinary hourly basis.
+    final selectedPartyRows = partyType == 'beneficiary'
+        ? beneficiaries
+        : partyType == 'worker' ? workers : partners;
+    final selectedPartyId = partyType == 'beneficiary'
+        ? bid : partyType == 'worker' ? workerId : partnerId;
+    final selectedParty = selectedPartyRows.where((row) => row['id'] == selectedPartyId);
+    final customFlat = isBeneficiary && selectedParty.isNotEmpty
+        ? (selectedParty.first['custom_irrigation_price'] as num?)?.toInt()
+        : null;
+    final customHourly = isBeneficiary && selectedParty.isNotEmpty
+        ? (selectedParty.first['custom_hourly_rate'] as num?)?.toInt()
+        : null;
     final specialPricing = isBeneficiary &&
         settings['work_price_difference_enabled'] == 'true';
     final workMinuteRate = int.tryParse(settings['work_minute_rate'] ?? '0') ?? 0;
-    final billedWater = specialPricing && workMinuteRate > 0
-        ? c.chargeableMinutes * workMinuteRate
-        : c.waterAmount;
+    int hourlyCustomAmount(int rate) {
+      final hrs = settings['partial_hour'] == 'false'
+          ? (c.chargeableMinutes ~/ 60).toDouble()
+          : c.chargeableMinutes / 60.0;
+      final raw = hrs * rate;
+      return switch (settings['rounding'] ?? 'nearest') {
+        'up' => raw.ceil(),
+        'down' => raw.floor(),
+        _ => raw.round(),
+      };
+    }
+    final billedWater = customFlat != null
+        ? customFlat
+        : customHourly != null
+            ? hourlyCustomAmount(customHourly)
+            : specialPricing && workMinuteRate > 0
+                ? c.chargeableMinutes * workMinuteRate
+                : c.waterAmount;
     final total = billedWater;
     // الدفعة المرافقة للمستفيد فقط (الخدمة ترفضها لغيره).
-    final paidValue = isBeneficiary ? (int.tryParse(paid.text) ?? 0) : 0;
+    final paidValue = isBeneficiary && settings['quick_irrigation_paid_enabled'] == 'true' ? (int.tryParse(paid.text) ?? 0) : 0;
     // المستفيد: رصيده + المستحق − المدفوع (الموجب عليه).
     // العامل/الشريك: رصيده − قيمة السقاية (الموجب له).
     final after = isBeneficiary
@@ -6482,6 +6509,11 @@ int? parseClock(String raw) {
                           return '$prefix: ${selected['name'] ?? 'غير معروف'} • $label';
                         }()),
                       ),
+                    if (settings['quick_irrigation_paid_enabled'] == 'true' && partyType == 'beneficiary') ...[
+                      const SizedBox(height: 10),
+                      TextField(controller: paid, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'المدفوع مع السقاية (ريال)', border: OutlineInputBorder(), helperText: 'يُسجّل قبضًا محاسبيًا مرتبطًا بهذه السقاية')),
+                    ],
                     const SizedBox(height: 12),
                     OutlinedButton.icon(
                       onPressed: () => chooseTime(true),
@@ -6767,7 +6799,7 @@ int? parseClock(String raw) {
               },
             )
             .toList(),
-        paidAmount: partyType == 'beneficiary'
+        paidAmount: partyType == 'beneficiary' && settings['quick_irrigation_paid_enabled'] == 'true'
             ? (int.tryParse(paid.text) ?? 0)
             : 0,
         paymentMethodId: payMethod,
@@ -6786,7 +6818,7 @@ int? parseClock(String raw) {
         runtimeMinutes,
         enabled: AppPrefs.current.sound && AppPrefs.current.irrigationDurationVoice,
       ));
-      final irrigationReceipt = partyType == 'beneficiary' ? (int.tryParse(paid.text) ?? 0) : 0;
+      final irrigationReceipt = partyType == 'beneficiary' && settings['quick_irrigation_paid_enabled'] == 'true' ? (int.tryParse(paid.text) ?? 0) : 0;
       if (irrigationReceipt > 0) {
         unawaited(ErpAlertAudioService.announceReceipt(irrigationReceipt, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
       }
@@ -17809,6 +17841,8 @@ class _SettingsState extends State<SettingsPage> {
                 ),
               ],
               boolTile('irrigation_minute_discount_enabled', 'إظهار زر خصم دقائق السقاية', defaultValue: false),
+              boolTile('quick_irrigation_paid_enabled', 'إظهار حقل المدفوع في السقاية السريعة', defaultValue: false),
+              boolTile('irrigation_jerba_picker_enabled', 'إظهار قائمة الجِرَب في السقاية السريعة', defaultValue: false),
               boolTile('partial_hour', 'محاسبة الجزء من الساعة'),
               dropdownTile('rounding', 'سياسة التقريب', const [
                 MapEntry('nearest', 'التقريب إلى أقرب عدد صحيح'),
