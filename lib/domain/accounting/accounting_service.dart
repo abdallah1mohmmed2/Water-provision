@@ -1227,7 +1227,7 @@ class AccountingService {
     final effectiveWaterRate = int.tryParse(set['diesel_hourly_water_rate'] ?? '0') ?? 0;
     final partyTable = const {'beneficiary':'beneficiaries', 'worker':'workers', 'partner':'partners'}[partyType]!;
     final ownerId = partyType == 'beneficiary' ? beneficiaryId : partyType == 'worker' ? workerId : partnerId;
-    final owner = await database.query('SELECT diesel_liters_per_hour FROM $partyTable WHERE id=? AND station_id=?', args: [ownerId, stationId]);
+    final owner = await database.query('SELECT diesel_liters_per_hour,custom_irrigation_price,custom_hourly_rate FROM $partyTable WHERE id=? AND station_id=?', args: [ownerId, stationId]);
     if (owner.isEmpty) {
       throw StateError('صاحب السقاية لا يتبع المحطة');
     }
@@ -1466,12 +1466,46 @@ class AccountingService {
       if (workPriceEnabled && (workMinuteRate <= 0 || workMinuteRate > 1000000)) {
         throw StateError('اضبط سعر الدقيقة الخاص قبل تفعيل فارق العمل');
       }
-      final billedWater = workPriceEnabled
-          ? ReportMinutePricing.amountAtMinuteRate(
-              calc.chargeableMinutes, workMinuteRate)
-          : calc.waterAmount;
+      final customFlat = partyType == 'beneficiary'
+          ? (owner.first['custom_irrigation_price'] as num?)?.toInt()
+          : null;
+      final customHourly = partyType == 'beneficiary'
+          ? (owner.first['custom_hourly_rate'] as num?)?.toInt()
+          : null;
+      if ((customFlat != null && customFlat < 0) ||
+          (customHourly != null && customHourly < 0)) {
+        throw StateError('السعر الخاص المحفوظ للمستفيد غير صالح');
+      }
+      final customPriceMode = customFlat != null
+          ? 'flat'
+          : customHourly != null
+              ? 'hourly'
+              : 'station';
+      final customPriceValue = customFlat ?? customHourly ?? 0;
+      int amountAtHourlyRate(int rate) {
+        if (rate <= 0 || calc.chargeableMinutes <= 0) return 0;
+        final hours = partialHour
+            ? calc.chargeableMinutes / 60.0
+            : (calc.chargeableMinutes ~/ 60).toDouble();
+        final raw = hours * rate;
+        return switch (rounding) {
+          'up' => raw.ceil(),
+          'down' => raw.floor(),
+          _ => raw.round(),
+        };
+      }
+      final billedWater = customFlat != null
+          ? customFlat
+          : customHourly != null
+              ? amountAtHourlyRate(customHourly)
+              : workPriceEnabled
+                  ? ReportMinutePricing.amountAtMinuteRate(
+                      calc.chargeableMinutes, workMinuteRate)
+                  : calc.waterAmount;
       final workBaseTotal = calc.waterAmount;
       final totalCharged = billedWater;
+      // The difference is excluded from distributable profit, preserving the
+      // ordinary station tariff as the worker/partner profit basis.
       final workDifference = billedWater - calc.waterAmount;
       final now = AppClock.now().toIso8601String();
       final id = await tx.insert('irrigations', {
@@ -1497,7 +1531,9 @@ class AccountingService {
             ? workMinuteRate.clamp(0, 1000000).toInt() : 0,
         'work_price_enabled_snapshot': workPriceEnabled ? 1 : 0,
         'work_base_water_amount_snapshot': calc.waterAmount,
-        'work_difference_snapshot': workPriceEnabled ? workDifference : 0,
+        'work_difference_snapshot': workDifference,
+        'beneficiary_price_mode_snapshot': customPriceMode,
+        'beneficiary_price_value_snapshot': customPriceValue,
         'diesel_liters_per_hour_snapshot': effectiveLiters,
         'diesel_price_snapshot': effectiveDieselPrice,
         'solar_hourly_rate_snapshot': effectiveType == 'solar' || (effectiveType == 'equivalent_hybrid' && hybridSource == 'solar') ? effectiveSolarRate : 0,
