@@ -5195,6 +5195,8 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
   DateTime? nextStartFromPreviousEnd;
   final paid = TextEditingController(text: '0'),
       reason = TextEditingController();
+  final beneficiaryAmountOverride = TextEditingController();
+  final partnerCalculationAmount = TextEditingController();
   final searchController = TextEditingController();
   final searchFocusNode = FocusNode();
   final quickFormSearchFocusNode = FocusNode();
@@ -5631,11 +5633,12 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         _ => raw.round(),
       };
     }
-    final billedWater = customHourly != null
+    final enteredBeneficiaryAmount = int.tryParse(beneficiaryAmountOverride.text.trim());
+    final billedWater = enteredBeneficiaryAmount ?? (customHourly != null
         ? hourlyCustomAmount(customHourly)
         : specialPricing && workMinuteRate > 0
             ? c.chargeableMinutes * workMinuteRate
-            : c.waterAmount;
+            : c.waterAmount);
     final total = billedWater;
     // الدفعة المرافقة للمستفيد فقط (الخدمة ترفضها لغيره).
     final paidValue = isBeneficiary && settings['quick_irrigation_paid_enabled'] == 'true' ? (int.tryParse(paid.text) ?? 0) : 0;
@@ -6524,7 +6527,15 @@ int? parseClock(String raw) {
                       TextField(controller: paid, keyboardType: TextInputType.number,
                         decoration: const InputDecoration(labelText: 'المدفوع مع السقاية (ريال)', border: OutlineInputBorder(), helperText: 'يُسجّل قبضًا محاسبيًا مرتبطًا بهذه السقاية')),
                     ],
-                    if (settings['irrigation_jerba_picker_enabled'] == 'true' && (partyType == 'beneficiary' || partyType == 'worker' || partyType == 'partner')) ...[
+                    if (settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary') ...[
+                      const SizedBox(height: 10),
+                      TextField(controller: beneficiaryAmountOverride, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'كم سيُحسب على الرعوي؟ (اختياري)', helperText: 'يستبدل مبلغ هذه السقاية فقط، ولا يغيّر سعر الساعة الخاص بالمستفيد', border: OutlineInputBorder())),
+                      const SizedBox(height: 8),
+                      TextField(controller: partnerCalculationAmount, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'كم سيُحسب للشركاء؟ (اختياري)', helperText: 'يحدد أساس أرباح الشركاء لهذه السقاية فقط؛ اتركه فارغًا للحساب المعتاد', border: OutlineInputBorder())),
+                    ],
+                    if (settings['irrigation_jerba_picker_enabled'] == 'true' && (partyType == 'beneficiary' || partyType == 'worker' || partyType == 'partner')) [
                       Builder(builder: (_) {
                         final list = partyType == 'beneficiary' ? beneficiaries : partyType == 'worker' ? workers : partners;
                         final id = partyType == 'beneficiary' ? bid : partyType == 'worker' ? workerId : partnerId;
@@ -6798,6 +6809,16 @@ int? parseClock(String raw) {
         recipientId!,
       );
       final effectiveEnd = discountedEnd;
+      if (settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary') {
+        for (final entry in {'مبلغ الرعوي': beneficiaryAmountOverride.text, 'مبلغ الشركاء': partnerCalculationAmount.text}.entries) {
+          if (entry.value.trim().isNotEmpty && int.tryParse(entry.value.trim()) == null) {
+            msg('${entry.key} يجب أن يكون عددًا صحيحًا غير سالب');
+            return;
+          }
+          final value = int.tryParse(entry.value.trim());
+          if (value != null && value < 0) { msg('${entry.key} لا يمكن أن يكون سالبًا'); return; }
+        }
+      }
       final irrigationId = await widget.r.accounting.recordIrrigation(
         stationId: stationId,
         pumpId: pumpId!,
@@ -6829,6 +6850,10 @@ int? parseClock(String raw) {
         paidAmount: partyType == 'beneficiary' && settings['quick_irrigation_paid_enabled'] == 'true'
             ? (int.tryParse(paid.text) ?? 0)
             : 0,
+        beneficiaryAmountOverride: settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary'
+            ? int.tryParse(beneficiaryAmountOverride.text.trim()) : null,
+        partnerCalculationAmount: settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary'
+            ? int.tryParse(partnerCalculationAmount.text.trim()) : null,
         paymentMethodId: payMethod,
         bookingId: canLink ? bookingId : null,
         queueId: canLink ? queueId : null,
@@ -17880,6 +17905,7 @@ class _SettingsState extends State<SettingsPage> {
               ],
               boolTile('irrigation_minute_discount_enabled', 'إظهار زر خصم دقائق السقاية', defaultValue: false),
               boolTile('quick_irrigation_paid_enabled', 'إظهار حقل المدفوع في السقاية السريعة', defaultValue: false),
+              boolTile('irrigation_custom_amount_fields_enabled', 'إظهار حقلي مبلغ الرعوي وأساس حساب الشركاء في فورم السقاية', defaultValue: false),
               boolTile('irrigation_jerba_picker_enabled', 'إظهار قائمة الجِرَب في السقاية السريعة', defaultValue: false),
               boolTile('partial_hour', 'محاسبة الجزء من الساعة'),
               dropdownTile('rounding', 'سياسة التقريب', const [
