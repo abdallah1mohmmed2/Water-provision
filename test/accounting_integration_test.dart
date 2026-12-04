@@ -2421,7 +2421,7 @@ void main() {
     expect(await cashboxBalance(1), baselineCash);
   });
 
-  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 43', () async {
+  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 45', () async {
     final opened = await db.db;
     await opened.execute('PRAGMA user_version=17');
     await db.close();
@@ -2443,7 +2443,7 @@ void main() {
     }));
     expect(cashIndex, isNotEmpty);
     expect(generalIndex, isNotEmpty);
-    expect((version.single.values.single as num).toInt(), 43);
+    expect((version.single.values.single as num).toInt(), 45);
     final downtimeColumns = (await upgraded.rawQuery('PRAGMA table_info(downtime_records)')).map((r) => r['name']).toSet();
     expect(downtimeColumns, containsAll({'station_id','start_datetime','end_datetime','notes','created_at','updated_at'}));
     final dieselColumns = (await upgraded.rawQuery('PRAGMA table_info(diesel_movements)')).map((r) => r['name']).toSet();
