@@ -4796,7 +4796,6 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.updateBeneficiary(x['id'] as int, {
           if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
-          'custom_irrigation_price': null,
           'custom_hourly_rate': int.tryParse(customHourly.text.trim()),
           'name': n.text.trim(),
           'phone': p.text,
