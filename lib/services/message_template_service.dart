@@ -22,6 +22,7 @@ class MessageTemplateService {
       'وقت البداية',
       'وقت النهاية',
       'إجمالي الدقائق',
+      'مدة خصم الغيم',
       'قيمة السقاية',
       'المبلغ المدفوع',
       'المتبقي من السقاية',
@@ -60,6 +61,7 @@ class MessageTemplateService {
 
   static List<String> availableFields(String key, {String? systemType}) => [
     ...(fields[key] ?? const <String>[]),
+    if (key == irrigationKey) 'مدة خصم الغيم',
     if (key == irrigationKey && _dieselCapable(systemType)) ...dieselFields,
   ];
 
@@ -91,6 +93,12 @@ class MessageTemplateService {
         return !tokens.any(dieselFields.contains);
       }).join('\n');
     }
+    // Backfill the cloud-duration field in previously customized templates.
+    // Keep an explicitly empty template disabled.
+    if (key == irrigationKey && template.trim().isNotEmpty &&
+        !template.contains('{مدة خصم الغيم}')) {
+      template = '$template${String.fromCharCode(10)}مدة خصم الغيم: {مدة خصم الغيم}';
+    }
     // Backfill newly introduced fuel fields for older saved templates.
     // Preserve explicitly empty templates; those are intentionally disabled.
     if (key == irrigationKey && fuelSelected && template.trim().isNotEmpty &&
@@ -119,6 +127,7 @@ class MessageTemplateService {
       'وقت البداية': '08:00 ص',
       'وقت النهاية': '09:30 ص',
       'إجمالي الدقائق': '90',
+      'مدة خصم الغيم': '15 دقيقة',
       'قيمة السقاية': '2000 ريال',
       'المبلغ المدفوع': '500 ريال',
       'المتبقي من السقاية': '1500 ريال',
