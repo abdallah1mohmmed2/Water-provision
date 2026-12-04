@@ -16,7 +16,8 @@ class PersonalDriveApi {
   static const _driveBase = 'https://www.googleapis.com/drive/v3';
   static const _uploadBase = 'https://www.googleapis.com/upload/drive/v3';
   static const folderName = 'SaqiaPersonalBackups';
-  static const backupPrefix = 'SaqiaBackup_';
+  static const backupPrefix = 'نسخة_السقيا_';
+  static const legacyBackupPrefix = 'SaqiaBackup_';
   static const folderMimeType = 'application/vnd.google-apps.folder';
 
   Map<String, String> _headers(String token) => {
@@ -92,7 +93,9 @@ class PersonalDriveApi {
 
     final folderId = await ensureBackupFolder(token);
     final now = DateTime.now().toUtc();
-    final filename = '${backupPrefix}${stationUuid}_${now.toIso8601String().replaceAll(':', '-')}.saqia';
+    final safeStationName = stationName.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final localTimestamp = now.toLocal().toIso8601String().substring(0, 16).replaceAll(':', '-');
+    final filename = '${backupPrefix}${safeStationName.isEmpty ? 'المحطة' : safeStationName}_${localTimestamp}_${stationUuid.substring(0, stationUuid.length.clamp(0, 8))}.saqia';
 
     final init = await _client.post(
       Uri.parse('$_uploadBase/files').replace(queryParameters: {
@@ -150,7 +153,7 @@ class PersonalDriveApi {
   /// was replaced or the local database was restored from another snapshot.
   Future<List<Map<String, dynamic>>> listBackups(String token) async {
     final folderId = await ensureBackupFolder(token);
-    final query = "'$folderId' in parents and name contains '$backupPrefix' and trashed=false";
+    final query = "'$folderId' in parents and trashed=false";
     final results = <Map<String, dynamic>>[];
     String? pageToken;
     // Bound the scan to 500 files so a very large Drive folder cannot make
@@ -172,7 +175,8 @@ class PersonalDriveApi {
           if (item is Map &&
               item['id'] is String &&
               item['name'] is String &&
-              (item['name'] as String).startsWith(backupPrefix) &&
+              ((item['name'] as String).startsWith(backupPrefix) ||
+                  (item['name'] as String).startsWith(legacyBackupPrefix)) &&
               item['mimeType'] != folderMimeType) {
             results.add(Map<String, dynamic>.from(item));
           }
