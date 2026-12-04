@@ -18167,18 +18167,92 @@ class _BackupState extends State<BackupPage> {
     }
   }
 
+  Future<Map<String, dynamic>?> _choosePersonalDriveBackup(
+    List<Map<String, dynamic>> backups,
+    String currentStationUuid,
+  ) {
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('اختيار نسخة من Google Drive'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 420,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'وجد التطبيق نسخًا في حسابك. اختر النسخة التي رفعتها لهذه المحطة. '
+                'سيتم فك تشفيرها وفحص نوع المنظومة وهوية النسخة قبل استبدال البيانات.',
+                style: TextStyle(fontSize: 12, height: 1.45),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: backups.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, index) {
+                    final item = backups[index];
+                    final name = '${item['name'] ?? 'نسخة Drive'}';
+                    final description = '${item['description'] ?? ''}';
+                    final uuidMatch = RegExp(r'station_uuid=([^;\\s]+)').firstMatch(description);
+                    final stationUuid = uuidMatch?.group(1) ?? '';
+                    final stationMatch = RegExp(r'station_name=(.*?);\\s*system_type=').firstMatch(description);
+                    final stationName = stationMatch?.group(1)?.trim();
+                    final typeMatch = RegExp(r'system_type=([^;\\s]+)').firstMatch(description);
+                    final systemType = typeMatch?.group(1) ?? 'غير محدد';
+                    final modified = DateTime.tryParse('${item['modifiedTime'] ?? ''}');
+                    final dateText = modified == null
+                        ? '${item['modifiedTime'] ?? 'تاريخ غير متوفر'}'
+                        : DateFormat('yyyy/MM/dd  HH:mm').format(modified.toLocal());
+                    final sameIdentity = stationUuid.isNotEmpty && stationUuid == currentStationUuid;
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(
+                        sameIdentity ? Icons.verified_user_outlined : Icons.backup_outlined,
+                        color: sameIdentity ? Colors.green : _reportOrange,
+                      ),
+                      title: Text(stationName?.isNotEmpty == true ? stationName! : name,
+                          maxLines: 2, overflow: TextOverflow.ellipsis),
+                      subtitle: Text(
+                        '$dateText\\nالنوع: $systemType • ${sameIdentity ? 'هوية المحطة الحالية' : 'نسخة بهوية محفوظة أخرى'}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      isThreeLine: true,
+                      onTap: () => Navigator.pop(dialogContext, item),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('إلغاء'),
+          ),
+        ],
+      ),
+    );
+  }
+
   Future<void> restoreLatestFromPersonalDrive() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('استعادة أحدث نسخة من Drive'),
-        content: const Text('سيتم تنزيل أحدث نسخة تخص معرّف المحطة الحالي فقط، والتحقق من نوع المنظومة وهوية المحطة وسلامة SQLite قبل الاستبدال. ستُنشأ نقطة رجوع تلقائية. هل تريد المتابعة؟'),
+        title: const Text('استعادة نسخة من Drive'),
+        content: const Text(
+          'سيبحث التطبيق في نسخ Drive الشخصية لهذا الحساب، وليس فقط عن النسخ التي تحمل معرّف المحطة الحالي. '
+          'بعد اختيار النسخة، سيتحقق من كلمة المرور ونوع المنظومة وسلامة قاعدة البيانات وهوية النسخة. '
+          'لن تُستبدل البيانات إلا بعد التحقق، وستُنشأ نقطة رجوع تلقائية. هل تريد المتابعة؟',
+        ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
           FilledButton(
             onPressed: () => Navigator.pop(d, true),
             style: FilledButton.styleFrom(backgroundColor: _reportOrange),
-            child: const Text('تنزيل واستعادة'),
+            child: const Text('البحث عن النسخ'),
           ),
         ],
       ),
@@ -18189,37 +18263,77 @@ class _BackupState extends State<BackupPage> {
     File? downloaded;
     File? decrypted;
     try {
-      final password = await _requestBackupPassword(confirm: false);
-      if (password == null) return;
       final authorization = await driveAuthorization.authorize();
       final db = await widget.r.accounting.database.db;
-      final stationUuid = await StationBackupIdentity.ensure(db);
-      final latest = await driveApi.latestBackup(
-        authorization.token,
-        stationUuid: stationUuid,
-      );
-      if (latest == null) {
-        msg('لا توجد نسخة Drive لمحطة هذا الجهاز. لا يمكن استعادة نسخة محطة أخرى بهذه الخطوة.');
+      final currentStationUuid = await StationBackupIdentity.ensure(db);
+      final config = await widget.r.settings();
+      final expectedSystemType = config['system_type'] ?? 'diesel';
+      final backups = await driveApi.listBackups(authorization.token);
+      if (backups.isEmpty) {
+        msg('لم يعثر التطبيق على ملفات نسخ شخصية في مجلد SaqiaPersonalBackups لهذا الحساب.');
         return;
       }
-      final fileId = latest['id'] as String;
+
+      final selected = await _choosePersonalDriveBackup(backups, currentStationUuid);
+      if (selected == null) return;
+
+      final description = '${selected['description'] ?? ''}';
+      final selectedUuidMatch = RegExp(r'station_uuid=([^;\\s]+)').firstMatch(description);
+      final selectedUuid = selectedUuidMatch?.group(1);
+      final fileId = selected['id'] as String?;
+      if (fileId == null || fileId.isEmpty) {
+        throw StateError('ملف النسخة المختارة لا يحتوي معرّف Drive صالحًا');
+      }
+
+      if (selectedUuid != null && selectedUuid != currentStationUuid) {
+        final adoptConfirmed = await showDialog<bool>(
+          context: context,
+          builder: (d) => AlertDialog(
+            title: const Text('تأكيد هوية النسخة'),
+            content: Text(
+              'النسخة المختارة تحمل معرّف محطة مختلفًا عن المعرّف الحالي. '
+              'إذا كانت هذه هي النسخة التي رفعتها لهذه المحطة قبل تغيّر المعرّف، فمتابعة الاستعادة ستعيد قاعدة البيانات ومعرّفها المحفوظ معًا. '
+              'لن يتم اعتماد الهوية إلا بعد نجاح فك التشفير والتحقق.\\n\\n'
+              'معرّف النسخة: $selectedUuid\\nمعرّف الجهاز الحالي: $currentStationUuid',
+            ),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('رجوع')),
+              FilledButton(
+                onPressed: () => Navigator.pop(d, true),
+                style: FilledButton.styleFrom(backgroundColor: _reportOrange),
+                child: const Text('هذه نسختي، متابعة'),
+              ),
+            ],
+          ),
+        ) ?? false;
+        if (!adoptConfirmed) return;
+      }
+
+      final password = await _requestBackupPassword(confirm: false);
+      if (password == null) return;
       downloaded = await driveApi.downloadBackup(
         token: authorization.token,
         fileId: fileId,
       );
-      final config = await widget.r.settings();
       decrypted = File('${downloaded.path}.decrypted.db');
-      await encryption.decryptDatabase(
+      final decryptedMetadata = await encryption.decryptDatabase(
         source: downloaded,
         destination: decrypted,
         password: password,
-        expectedStationUuid: stationUuid,
-        expectedSystemType: config['system_type'] ?? 'diesel',
+        expectedSystemType: expectedSystemType,
       );
+      final recoveredUuid = '${decryptedMetadata['station_uuid'] ?? ''}'.trim();
+      if (recoveredUuid.isEmpty) {
+        throw StateError('النسخة المفكوكة لا تحتوي معرّف محطة صالحًا');
+      }
+      if (selectedUuid != null && selectedUuid != recoveredUuid) {
+        throw StateError('معرّف النسخة داخل التشفير لا يطابق بيانات ملف Drive؛ أُوقفت الاستعادة للحماية');
+      }
+
       final validation = await service.validateDatabaseFile(
         decrypted.path,
-        expectedSystemType: config['system_type'] ?? 'diesel',
-        expectedStationUuid: stationUuid,
+        expectedSystemType: expectedSystemType,
+        expectedStationUuid: recoveredUuid,
       );
       if (validation['valid'] != true) {
         throw StateError('${validation['error'] ?? 'النسخة المنزّلة غير صالحة'}');
@@ -18232,7 +18346,7 @@ class _BackupState extends State<BackupPage> {
         throw StateError('${result['error'] ?? 'فشلت الاستعادة'}');
       }
       if (mounted) setState(() => driveAccount = authorization.email);
-      msg('تم تنزيل أحدث نسخة من Drive والتحقق منها واستعادتها بنجاح');
+      msg('تم استعادة النسخة المختارة بنجاح والتحقق من قاعدة البيانات. تم اعتماد هوية المحطة الموجودة داخل النسخة.');
       await load();
     } catch (e) {
       msg('تعذر استعادة نسخة Drive: ${friendlyError(e)}');
