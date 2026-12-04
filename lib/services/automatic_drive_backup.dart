@@ -85,6 +85,40 @@ class AutomaticDriveBackupScheduler {
       backoffPolicyDelay: const Duration(minutes: 1),
     );
   }
+  /// Queues an immediate central-only upload for diagnostics/manual verification.
+  /// It preserves the existing dirty marker and does not force a personal Drive upload.
+  static Future<void> requestCentralBackupNow() async {
+    if (await _secureStorage.read(key: _enabledKey) != 'true') {
+      throw StateError('فعّل النسخ التلقائي أولًا قبل طلب الرفع المركزي');
+    }
+    final password = await _secureStorage.read(key: _passwordKey);
+    if (password == null || password.length < BackupEncryptionService.minimumPasswordLength) {
+      throw StateError('أعد إعداد كلمة مرور النسخ التلقائي من داخل التطبيق');
+    }
+    final database = AppDatabase.instance;
+    final pending = await database.query(
+      'settings', columns: ['value'], where: 'key=?',
+      whereArgs: ['central_backup_dirty_since_utc'], limit: 1,
+    );
+    if (pending.isEmpty) {
+      final now = DateTime.now().toUtc().toIso8601String();
+      await (await database.db).rawInsert(
+        'INSERT OR IGNORE INTO settings (key,value,updated_at) VALUES (?,?,?)',
+        ['central_backup_dirty_since_utc', now, now],
+      );
+    }
+    await Workmanager().registerOneOffTask(
+      'saqia-central-drive-backup-now',
+      automaticDriveBackupTask,
+      inputData: const {'forceCentral': true},
+      initialDelay: Duration.zero,
+      constraints: Constraints(networkType: NetworkType.connected),
+      existingWorkPolicy: ExistingWorkPolicy.replace,
+      backoffPolicy: BackoffPolicy.exponential,
+      backoffPolicyDelay: const Duration(minutes: 1),
+    );
+  }
+
   static Future<void> disable() async => _secureStorage.write(key: _enabledKey, value: 'false');
   static Future<bool> isEnabled() async => await _secureStorage.read(key: _enabledKey) == 'true';
   static Future<String?> lastSuccess() => _secureStorage.read(key: _lastSuccessKey);
@@ -99,7 +133,9 @@ void automaticDriveBackupDispatcher() {
     ui.DartPluginRegistrant.ensureInitialized();
     try {
       if (taskName != automaticDriveBackupTask) return true;
-      return await _runAutomaticDriveBackup();
+      return await _runAutomaticDriveBackup(
+        forceCentral: inputData?['forceCentral'] == true,
+      );
     } catch (error) {
       await _secureStorage.write(key: _lastErrorKey, value: error.toString());
       return false;
@@ -107,7 +143,7 @@ void automaticDriveBackupDispatcher() {
   });
 }
 
-Future<bool> _runAutomaticDriveBackup() async {
+Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
   if (!Platform.isAndroid) return true;
   if (await _secureStorage.read(key: _enabledKey) != 'true') return true;
   final password = await _secureStorage.read(key: _passwordKey);
@@ -147,14 +183,14 @@ Future<bool> _runAutomaticDriveBackup() async {
       ? null
       : '${refreshedCentralRows.first['value'] ?? ''}';
   final nowUtc = DateTime.now().toUtc();
-  final personalDue = capturedPersonal != null &&
+  final personalDue = !forceCentral && capturedPersonal != null &&
       const AutomaticBackupPolicy().isDue(
         dirtySinceUtc: DateTime.tryParse(capturedPersonal), nowUtc: nowUtc,
       );
   final centralDue = capturedCentral != null &&
-      const AutomaticBackupPolicy().isDue(
+      (forceCentral || const AutomaticBackupPolicy().isDue(
         dirtySinceUtc: DateTime.tryParse(capturedCentral), nowUtc: nowUtc,
-      );
+      ));
   if (!personalDue && !centralDue) return true;
 
   String? driveToken;
