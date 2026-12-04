@@ -249,9 +249,7 @@ Future<bool> _runAutomaticDriveBackup() async {
         token: driveToken, file: encrypted, systemType: systemType,
         stationName: stationName, stationUuid: stationUuid,
       );
-      if (capturedPersonal != null) {
-        await database.clearBackupDirtyIfUnchanged(capturedPersonal);
-      }
+      await database.clearBackupDirtyIfUnchanged(capturedPersonal);
       try {
         await drive.retainNewestBackups(driveToken, keep: 10);
       } catch (retentionError) {
@@ -279,9 +277,7 @@ Future<bool> _runAutomaticDriveBackup() async {
         systemType: systemType,
         idToken: firebaseToken,
       );
-      if (capturedCentral != null) {
-        await database.clearCentralBackupDirtyIfUnchanged(capturedCentral);
-      }
+      await database.clearCentralBackupDirtyIfUnchanged(capturedCentral);
       await database.insert('backup_records', {
         'path': 'Google Drive central Apps Script: ${uploaded['fileId']}',
         'created_at': DateTime.now().toUtc().toIso8601String(),
