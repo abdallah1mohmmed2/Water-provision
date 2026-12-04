@@ -79,7 +79,7 @@ void main() {
         }
         driveQuery = query;
         return http.Response(jsonEncode({'files': [
-          {'id': 'latest-id', 'name': 'SaqiaBackup_station-uuid_2026.saqia', 'mimeType': 'application/octet-stream'},
+          {'id': 'latest-id', 'name': 'نسخة_السقيا_station-uuid_2026.saqia', 'mimeType': 'application/octet-stream'},
         ]}), 200);
       }
       return http.Response('unexpected request', 500);
@@ -87,7 +87,7 @@ void main() {
     final api = PersonalDriveApi(client: client);
     final latest = await api.latestBackup('test-token', stationUuid: 'station-uuid');
     expect(latest?['id'], 'latest-id');
-    expect(driveQuery, contains('SaqiaBackup_station-uuid'));
+    expect(driveQuery, contains('نسخة_السقيا_station-uuid'));
     api.close();
   });
 }
@@ -146,7 +146,7 @@ class _DriveUploadTestClient extends http.BaseClient {
       // before uploadBackup returns and the byte-count assertion runs.
       return _json({
         'id': 'backup-123',
-        'name': 'SaqiaBackup_station_2026.saqia',
+        'name': 'نسخة_السقيا_Station_2026.saqia',
         'mimeType': 'application/octet-stream',
       });
     }
