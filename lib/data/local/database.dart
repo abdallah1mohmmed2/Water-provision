@@ -19,7 +19,11 @@ class AppDatabase {
   Stream<void> get irrigationChanges => _irrigationChanges.stream;
   Database? _db;
   Future<Database> get db async {
-    if (_db != null) return _db!;
+    // A restore/backup flow can close SQLite through a lower-level handle.
+    // Never reuse a stale closed handle: reopen it before returning to any
+    // queued backup or settings operation.
+    if (_db != null && _db!.isOpen) return _db!;
+    _db = null;
     if (kIsWeb) {
       databaseFactory = databaseFactoryFfiWeb;
     } else if (defaultTargetPlatform == TargetPlatform.windows ||
