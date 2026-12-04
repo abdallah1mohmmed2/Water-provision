@@ -36,7 +36,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     _db = await openDatabase(
       path,
-      version: 43,
+      version: 44,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -689,6 +689,19 @@ class AppDatabase {
       final fields = await d.rawQuery('PRAGMA table_info($table)');
       if (!fields.any((row) => row['name'] == 'diesel_liters_per_hour')) {
         await d.execute('ALTER TABLE $table ADD COLUMN diesel_liters_per_hour REAL CHECK(diesel_liters_per_hour IS NULL OR diesel_liters_per_hour>0)');
+      }
+    }
+
+    // V44: optional beneficiary tariffs plus immutable invoice snapshots.
+    for (final item in const [
+      ['beneficiaries', 'custom_irrigation_price', 'INTEGER CHECK(custom_irrigation_price IS NULL OR custom_irrigation_price>=0)'],
+      ['beneficiaries', 'custom_hourly_rate', 'INTEGER CHECK(custom_hourly_rate IS NULL OR custom_hourly_rate>=0)'],
+      ['irrigations', 'beneficiary_price_mode_snapshot', "TEXT NOT NULL DEFAULT 'station'"],
+      ['irrigations', 'beneficiary_price_value_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
+    ]) {
+      final cols = await d.rawQuery('PRAGMA table_info(\u0024{item[0]})');
+      if (!cols.any((row) => row['name'] == item[1])) {
+        await d.execute('ALTER TABLE \u0024{item[0]} ADD COLUMN \u0024{item[1]} \u0024{item[2]}');
       }
     }
 
