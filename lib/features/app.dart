@@ -4649,7 +4649,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
       return;
     }
     final fuelRate = TextEditingController(text: '');
-    final customFlat = TextEditingController(), customHourly = TextEditingController();
+    final customHourly = TextEditingController();
     final n = TextEditingController(),
         p = TextEditingController(),
         j = TextEditingController(),
@@ -4676,9 +4676,8 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
             hintText: 'رقم التواصل',
           ),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-          const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
-          TextField(controller: customFlat, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر السقاية الواحدة (ريال)', helperText: 'يُطبّق كقيمة ثابتة لكل سقاية إذا أُدخل')),
-          TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)', helperText: 'يُستخدم إذا لم يُحدد سعر السقاية الواحدة')),
+          const ListTile(title: Text('السعر الخاص بالمستفيد (اختياري)')),
+          TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)', helperText: 'يُحسب بحسب مدة السقاية الفعلية')), 
           JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
           TextField(
             controller: a,
@@ -4715,7 +4714,6 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.createBeneficiary(
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
-          customIrrigationPrice: int.tryParse(customFlat.text.trim()),
           customHourlyRate: int.tryParse(customHourly.text.trim()),
           name: n.text,
           phone: p.text,
@@ -4740,8 +4738,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
       return;
     }
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
-    final customFlat = TextEditingController(text: x['custom_irrigation_price'] == null ? '' : '${x['custom_irrigation_price']}'),
-        customHourly = TextEditingController(text: x['custom_hourly_rate'] == null ? '' : '${x['custom_hourly_rate']}');
+    final customHourly = TextEditingController(text: x['custom_hourly_rate'] == null ? '' : '${x['custom_hourly_rate']}');
     final n = TextEditingController(text: '${x['name']}'),
         p = TextEditingController(text: '${x['phone'] ?? ''}'),
         j = TextEditingController(text: '${x['jerba_number'] ?? ''}'),
@@ -4762,7 +4759,6 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           ContactPhoneField(controller: p, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
           const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
-          TextField(controller: customFlat, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر السقاية الواحدة (ريال)')),
           TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)')),
           JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
           TextField(
@@ -4800,7 +4796,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.updateBeneficiary(x['id'] as int, {
           if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
-          'custom_irrigation_price': int.tryParse(customFlat.text.trim()),
+          'custom_irrigation_price': null,
           'custom_hourly_rate': int.tryParse(customHourly.text.trim()),
           'name': n.text.trim(),
           'phone': p.text,
@@ -5598,9 +5594,6 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     final selectedPartyId = partyType == 'beneficiary'
         ? bid : partyType == 'worker' ? workerId : partnerId;
     final selectedParty = selectedPartyRows.where((row) => row['id'] == selectedPartyId);
-    final customFlat = isBeneficiary && selectedParty.isNotEmpty
-        ? (selectedParty.first['custom_irrigation_price'] as num?)?.toInt()
-        : null;
     final customHourly = isBeneficiary && selectedParty.isNotEmpty
         ? (selectedParty.first['custom_hourly_rate'] as num?)?.toInt()
         : null;
@@ -5618,13 +5611,11 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         _ => raw.round(),
       };
     }
-    final billedWater = customFlat != null
-        ? customFlat
-        : customHourly != null
-            ? hourlyCustomAmount(customHourly)
-            : specialPricing && workMinuteRate > 0
-                ? c.chargeableMinutes * workMinuteRate
-                : c.waterAmount;
+    final billedWater = customHourly != null
+        ? hourlyCustomAmount(customHourly)
+        : specialPricing && workMinuteRate > 0
+            ? c.chargeableMinutes * workMinuteRate
+            : c.waterAmount;
     final total = billedWater;
     // الدفعة المرافقة للمستفيد فقط (الخدمة ترفضها لغيره).
     final paidValue = isBeneficiary && settings['quick_irrigation_paid_enabled'] == 'true' ? (int.tryParse(paid.text) ?? 0) : 0;
