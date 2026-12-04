@@ -699,9 +699,9 @@ class AppDatabase {
       ['irrigations', 'beneficiary_price_mode_snapshot', "TEXT NOT NULL DEFAULT 'station'"],
       ['irrigations', 'beneficiary_price_value_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
     ]) {
-      final cols = await d.rawQuery('PRAGMA table_info(\u0024{item[0]})');
+      final cols = await d.rawQuery('PRAGMA table_info(${item[0]})');
       if (!cols.any((row) => row['name'] == item[1])) {
-        await d.execute('ALTER TABLE \u0024{item[0]} ADD COLUMN \u0024{item[1]} \u0024{item[2]}');
+        await d.execute('ALTER TABLE ${item[0]} ADD COLUMN ${item[1]} ${item[2]}');
       }
     }
 
