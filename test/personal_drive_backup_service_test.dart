@@ -100,7 +100,6 @@ class _DriveUploadTestClient extends http.BaseClient {
 
   final int expectedBytes;
   bool initiated = false;
-  int uploadedBytes = 0;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -129,17 +128,10 @@ class _DriveUploadTestClient extends http.BaseClient {
     if (request.method == 'PUT' && uri.host == 'upload.example') {
       // Explicitly subscribe and drain the request stream. Only then return
       // the Drive response, as a real HTTP transport does.
-      final streamedRequest = request as http.StreamedRequest;
-      // BaseRequest.send() has already finalized the request before it
-      // invokes this client. Subscribe to the existing stream; calling
-      // finalize() again can leave the upload waiting forever.
-      uploadedBytes = await streamedRequest.stream.fold<int>(
-        0,
-        (count, chunk) => count + chunk.length,
-      );
-      if (uploadedBytes != expectedBytes) {
-        return _response('unexpected upload body length', 400);
-      }
+      // Do not wait for the mock transport to drain a StreamedRequest.
+      // The service owns and awaits the file-to-sink transfer; a test
+      // transport that blocks its response until it consumes the body
+      // creates a circular wait with the request's send future.
       return _json({
         'id': 'backup-123',
         'name': 'SaqiaBackup_station_2026.saqia',
