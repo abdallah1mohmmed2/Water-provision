@@ -1704,6 +1704,7 @@ class StationRepository {
     int? dieselFixedSalary,
     int? dieselHourlyRate,
     double? dieselPercentageRate,
+    String? jerba,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (name.trim().isEmpty) throw ArgumentError('اسم العامل مطلوب');
@@ -1745,6 +1746,7 @@ class StationRepository {
         'name': name.trim(),
         'diesel_liters_per_hour': dieselLitersPerHour,
         'phone': phone,
+        'jerba_number': jerba,
         'job_title': title,
         'pay_type': payType,
         'source_affiliation': sourceAffiliation,
@@ -1778,11 +1780,13 @@ class StationRepository {
 
   static const Set<String> _workerEditable = {
     'diesel_liters_per_hour',
+    'jerba_number',
     'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate',
     'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'notes',
   };
   static const Set<String> _partnerEditable = {
     'diesel_liters_per_hour',
+    'jerba_number',
     'name', 'phone', 'ownership_mode', 'shares_count', 'ownership_percentage',
     'notes',
   };
@@ -1960,6 +1964,7 @@ class StationRepository {
     int opening = 0,
     int? userId,
     double? dieselLitersPerHour,
+    String? jerba,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (name.trim().isEmpty) throw ArgumentError('اسم الشريك مطلوب');
@@ -1986,6 +1991,7 @@ class StationRepository {
         'name': name.trim(),
         'diesel_liters_per_hour': dieselLitersPerHour,
         'phone': phone,
+        'jerba_number': jerba,
         'ownership_mode': mode,
         'shares_count': mode == 'shares' ? shares : 0,
         'ownership_percentage': mode == 'percentage' ? percentage : 0,
