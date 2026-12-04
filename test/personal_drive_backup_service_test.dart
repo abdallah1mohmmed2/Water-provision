@@ -58,8 +58,7 @@ void main() {
         stationUuid: 'station-uuid',
       );
       expect(client.initiated, isTrue);
-      // The mock returns the resumable-session response. The service awaits
-      // completion of the file-to-sink transfer before accepting this result.
+      expect(client.uploadedBytes, bytes.length);
       expect(result['id'], 'backup-123');
       api.close();
     } finally {
@@ -101,6 +100,7 @@ class _DriveUploadTestClient extends http.BaseClient {
 
   final int expectedBytes;
   bool initiated = false;
+  int uploadedBytes = 0;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) async {
@@ -127,12 +127,15 @@ class _DriveUploadTestClient extends http.BaseClient {
       );
     }
     if (request.method == 'PUT' && uri.host == 'upload.example') {
-      // Explicitly subscribe and drain the request stream. Only then return
-      // the Drive response, as a real HTTP transport does.
-      // Do not wait for the mock transport to drain a StreamedRequest.
-      // The service owns and awaits the file-to-sink transfer; a test
-      // transport that blocks its response until it consumes the body
-      // creates a circular wait with the request's send future.
+      // Subscribe to the body concurrently with the service writing to the
+      // sink, matching the transport-side contract of a real PUT request.
+      uploadedBytes = await request.finalize().fold<int>(
+        0,
+        (total, chunk) => total + chunk.length,
+      );
+      if (uploadedBytes != expectedBytes) {
+        return _response('wrong uploaded byte count', 400);
+      }
       return _json({
         'id': 'backup-123',
         'name': 'SaqiaBackup_station_2026.saqia',
