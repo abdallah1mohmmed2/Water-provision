@@ -127,7 +127,7 @@ class PersonalDriveApi {
     // Start the transport before feeding the body. addStream gives us an
     // explicit completion point for the file bytes; close the request sink
     // only after the source stream has been fully consumed.
-    final responseFuture = request.send();
+    final responseFuture = _client.send(request);
     try {
       await request.sink.addStream(file.openRead());
     } finally {
