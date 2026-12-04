@@ -127,15 +127,20 @@ class _DriveUploadTestClient extends http.BaseClient {
       );
     }
     if (request.method == 'PUT' && uri.host == 'upload.example') {
-      // Subscribe to the body concurrently with the service writing to the
-      // sink, matching the transport-side contract of a real PUT request.
-      uploadedBytes = await request.finalize().fold<int>(
+      // Attach the consumer before returning the response, so the service's
+      // sink can stream without waiting for this mock's response future.
+      // Awaiting the body here deadlocks: the service awaits sink.addStream
+      // and only closes the request sink after that transfer completes.
+      final bodyDrain = request.finalize().fold<int>(
         0,
         (total, chunk) => total + chunk.length,
       );
-      if (uploadedBytes != expectedBytes) {
-        return _response('wrong uploaded byte count', 400);
-      }
+      bodyDrain.then((count) {
+        uploadedBytes = count;
+      });
+      // Return immediately while the body is drained concurrently. The
+      // service awaits sink.close(), which guarantees the drain is complete
+      // before uploadBackup returns and the byte-count assertion runs.
       return _json({
         'id': 'backup-123',
         'name': 'SaqiaBackup_station_2026.saqia',
