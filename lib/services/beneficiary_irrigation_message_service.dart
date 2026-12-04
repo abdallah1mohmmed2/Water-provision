@@ -82,6 +82,7 @@ class BeneficiaryIrrigationMessageService {
         'وقت البداية': MessageTime.time(start),
         'وقت النهاية': MessageTime.time(end),
         'إجمالي الدقائق': '${row['minutes']}',
+        'مدة خصم الغيم': '${((row['cloud_minutes'] as num?)?.toInt() ?? 0)} دقيقة',
         'قيمة السقاية': money(total),
         'المبلغ المدفوع': money(paid),
         'المتبقي من السقاية': money(total - paid),
