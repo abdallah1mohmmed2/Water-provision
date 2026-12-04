@@ -70,7 +70,7 @@
 - الرفع المركزي عبر Apps Script/الخادم ليس جزءًا من هذا التنفيذ.
 - الاستعادة التلقائية على جهاز جديد، والتحقق السحابي المستقل من سلامة الملف بعد الرفع، وسياسة retention/repair مركزية، ما زالت مراحل لاحقة.
 
-**قاعدة المنتج المعتمدة:** لا رفع بلا تعديل؛ بعد أول تعديل غير منسوخ تنتظر الخدمة 3 ساعات، ثم تحاول النسخ. يبقى الاستحقاق محفوظاً عند انقطاع الإنترنت أو إغلاق التطبيق، ويُصفّر فقط بعد تأكيد رفع نسخة صحيحة. وإذا طرأ تعديل أثناء إنشاء/رفع النسخة، فلا يمسح نجاح النسخة علامة التعديل الأحدث.
+**قاعدة المنتج المعتمدة:** لا رفع بلا تعديل؛ بعد أول تعديل غير منسوخ تُسجل مهمة مؤجلة 3 ساعات. يبقى الاستحقاق محفوظًا عند انقطاع الإنترنت أو إغلاق التطبيق، ويُصفّر فقط بعد تأكيد رفع نسخة صحيحة. وإذا طرأ تعديل أثناء إنشاء/رفع النسخة، فلا يمسح نجاح النسخة علامة التعديل الأحدث. WorkManager قد يؤخر التنفيذ بسبب قيود النظام.
 
 ## 4. البنية المقترحة
 
@@ -471,12 +471,12 @@ Required before release (unit + integration + CI; Android device tests for backg
 ### Delivered in source
 - Google sign-in 7.x uses the Web OAuth client already present in the Android Firebase config; user-facing actions request only the narrow drive.file scope.
 - PersonalDriveApi uses Drive REST through the existing HTTP dependency. It creates/reuses an app-owned folder, streams a resumable upload, and queries the newest backup scoped to the current station UUID.
-- A portable encrypted container is created before upload. Format v1 uses AES-256-GCM authenticated chunks (1 MiB), PBKDF2-HMAC-SHA256 (310,000 iterations), a fresh salt and nonce per chunk, and authenticated header fields for station UUID/type/total length. The passphrase must be at least 12 characters and is not saved by the app.
+- A portable encrypted container is created before upload. Format v1 uses AES-256-GCM authenticated chunks (1 MiB), PBKDF2-HMAC-SHA256 (310,000 iterations), a fresh salt and nonce per chunk, and authenticated header fields for station UUID/type/total length. The passphrase must be at least 12 characters. Manual upload asks each time; auto mode stores it in device secure storage only, and users must retain it for cross-device restore.
 - Backup screen provides user-triggered Drive upload, download-and-restore of the latest backup for the same station UUID, and Google authorization disconnect. Existing local snapshot/SQLite validation and rollback remain in use.
 - The Drive file is an encrypted .saqia package; raw SQLite is not uploaded.
 
 ### Scope and limitations
-- This step is manual/on-demand. It does not yet implement a durable offline upload queue, WorkManager scheduling, periodic/automatic backup, repair/retention, central owner Drive, Apps Script, or automatic recovery for a newly installed device.
+- Manual upload/restore remains available. Automatic personal Drive backup is now implemented on the development branch with a durable SQLite dirty marker, a delayed WorkManager task, network constraints, and WorkManager retry for transport failures. It still requires explicit first-time user setup and valid Google authorization. Repair/retention, central owner Drive, Apps Script, and automatic recovery for a newly installed device are not implemented.
 - Restore currently requires the current local station UUID and system type to match. New-device recovery must wait for trusted station registration/binding; do not bypass this check or accept a station UUID from an arbitrary downloaded file.
 - The user must keep the backup passphrase separately. Losing it makes the encrypted file unrecoverable.
 - OAuth approval, upload/download, account revocation, and restore must be exercised on the user's Android device. CI compilation/tests alone cannot prove the Google account flow works.
