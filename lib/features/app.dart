@@ -18143,6 +18143,11 @@ class _BackupState extends State<BackupPage> {
       if (mounted) setState(() => driveProgressMessage = 'الاتصال بحساب Google…');
       final authorization = await driveAuthorization.authorize();
       final db = await widget.r.accounting.database.db;
+      final dirtyRows = await widget.r.accounting.database.query(
+        'settings', columns: ['value'], where: 'key=?',
+        whereArgs: ['backup_dirty_since_utc'], limit: 1,
+      );
+      final capturedDirty = dirtyRows.isEmpty ? null : '${dirtyRows.first['value'] ?? ''}';
       final stationUuid = await StationBackupIdentity.ensure(db);
       final config = await widget.r.settings();
       if (mounted) setState(() => driveProgressMessage = 'إنشاء نسخة من قاعدة البيانات…');
@@ -18164,6 +18169,9 @@ class _BackupState extends State<BackupPage> {
         stationName: config['station_name'] ?? 'المحطة',
         stationUuid: stationUuid,
       );
+      if (capturedDirty != null) {
+        await widget.r.accounting.database.clearBackupDirtyIfUnchanged(capturedDirty);
+      }
       await widget.r.accounting.database.insert('backup_records', {
         'path': 'Google Drive personal: ${uploaded['id']}',
         'created_at': DateTime.now().toUtc().toIso8601String(),
