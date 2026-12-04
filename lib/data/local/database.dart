@@ -36,7 +36,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     _db = await openDatabase(
       path,
-      version: 44,
+      version: 45,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -696,6 +696,8 @@ class AppDatabase {
     for (final item in const [
       ['beneficiaries', 'custom_irrigation_price', 'INTEGER CHECK(custom_irrigation_price IS NULL OR custom_irrigation_price>=0)'],
       ['beneficiaries', 'custom_hourly_rate', 'INTEGER CHECK(custom_hourly_rate IS NULL OR custom_hourly_rate>=0)'],
+      ['partners', 'jerba_number', 'TEXT'],
+      ['workers', 'jerba_number', 'TEXT'],
       ['irrigations', 'beneficiary_price_mode_snapshot', "TEXT NOT NULL DEFAULT 'station'"],
       ['irrigations', 'beneficiary_price_value_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
     ]) {
