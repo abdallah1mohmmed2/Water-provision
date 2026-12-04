@@ -5,6 +5,7 @@ import 'global_identity.dart';
 import 'business_sync_payload.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
+import 'package:workmanager/workmanager.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -1054,6 +1055,7 @@ class AppDatabase {
   }) async {
     final database = await db;
     var irrigationChanged = false;
+    var backupBecameDirty = false;
     final committed = await database.transaction((tx) async {
       await tx.delete('sync_change_log');
       final result = await action(tx);
@@ -1076,6 +1078,7 @@ class AppDatabase {
           limit: 1,
         );
         if (dirty.isEmpty) {
+          backupBecameDirty = true;
           await tx.insert('settings', {
             'key': 'backup_dirty_since_utc',
             'value': DateTime.now().toUtc().toIso8601String(),
@@ -1186,6 +1189,24 @@ class AppDatabase {
     // Publish only after COMMIT, never for reads or rolled-back writes.
     if (irrigationChanged) {
       _irrigationChanges.add(null);
+    }
+    // Schedule the first pending change exactly three hours later. The durable
+    // SQLite marker remains the queue if WorkManager or the network is absent;
+    // a periodic worker is also registered as a safety net on app startup.
+    if (backupBecameDirty && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await Workmanager().registerOneOffTask(
+          'saqia-auto-drive-backup-after-dirty',
+          'saqia.automatic_personal_drive_backup',
+          initialDelay: const Duration(hours: 3),
+          constraints: Constraints(networkType: NetworkType.connected),
+          existingWorkPolicy: ExistingWorkPolicy.keep,
+          backoffPolicy: BackoffPolicy.exponential,
+          backoffPolicyDelay: const Duration(minutes: 1),
+        );
+      } catch (_) {
+        // Keep the SQLite queue intact; the periodic schedule retries later.
+      }
     }
     return committed;
   }
