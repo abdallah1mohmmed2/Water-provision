@@ -78,9 +78,9 @@ void main() {
           ]}), 200);
         }
         driveQuery = query;
-        return http.Response(jsonEncode({'files': [
+        return http.Response.bytes(utf8.encode(jsonEncode({'files': [
           {'id': 'latest-id', 'name': 'نسخة_السقيا_station-uuid_2026.saqia', 'mimeType': 'application/octet-stream'},
-        ]}), 200);
+        ]})), 200, headers: {'content-type': 'application/json; charset=utf-8'});
       }
       return http.Response('unexpected request', 500);
     });
