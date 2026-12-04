@@ -18026,6 +18026,7 @@ class _BackupState extends State<BackupPage> {
   List<Map<String, Object?>> history = [];
   Map<String, String> settings = {};
   bool busy = false;
+  String? driveProgressMessage;
   String? driveAccount;
   static const schemaVersion = 15;
   BackupService get service => BackupService(widget.r.accounting);
@@ -18119,18 +18120,21 @@ class _BackupState extends State<BackupPage> {
   }
 
   Future<void> backupToPersonalDrive() async {
-    setState(() => busy = true);
+    setState(() { busy = true; driveProgressMessage = 'تهيئة النسخة الاحتياطية…'; });
     File? snapshot;
     File? encryptedSnapshot;
     try {
       final password = await _requestBackupPassword(confirm: true);
       if (password == null) return;
+      if (mounted) setState(() => driveProgressMessage = 'الاتصال بحساب Google…');
       final authorization = await driveAuthorization.authorize();
       final db = await widget.r.accounting.database.db;
       final stationUuid = await StationBackupIdentity.ensure(db);
       final config = await widget.r.settings();
+      if (mounted) setState(() => driveProgressMessage = 'إنشاء نسخة من قاعدة البيانات…');
       snapshot = await service.createDatabaseBackup();
       encryptedSnapshot = File('${snapshot.path}.saqia');
+      if (mounted) setState(() => driveProgressMessage = 'تشفير النسخة وحمايتها…');
       await encryption.encryptDatabase(
         source: snapshot,
         destination: encryptedSnapshot,
@@ -18138,6 +18142,7 @@ class _BackupState extends State<BackupPage> {
         stationUuid: stationUuid,
         systemType: config['system_type'] ?? 'diesel',
       );
+      if (mounted) setState(() => driveProgressMessage = 'رفع الملف إلى Google Drive… لا تغلق التطبيق');
       final uploaded = await driveApi.uploadBackup(
         token: authorization.token,
         file: encryptedSnapshot,
@@ -18149,10 +18154,10 @@ class _BackupState extends State<BackupPage> {
         'path': 'Google Drive personal: ${uploaded['id']}',
         'created_at': DateTime.now().toUtc().toIso8601String(),
         'status': 'drive_uploaded',
-        'notes': 'تم رفع نسخة SQLite والتحقق منها إلى Drive الشخصي؛ المحطة: ${config['station_name'] ?? '-'}؛ النوع: ${config['system_type'] ?? 'diesel'}',
+        'notes': 'تم رفع النسخة ${uploaded['name'] ?? 'العربية'} إلى Drive الشخصي؛ المحطة: ${config['station_name'] ?? '-'}؛ النوع: ${config['system_type'] ?? 'diesel'}',
       });
       if (mounted) setState(() => driveAccount = authorization.email);
-      msg('تم رفع النسخة الشخصية إلى Google Drive للحساب ${authorization.email}');
+      msg('اكتمل رفع النسخة «${uploaded['name'] ?? 'نسخة السقيا'}» بنجاح إلى Google Drive');
       await load();
     } catch (e) {
       msg('تعذر رفع النسخة إلى Drive: ${friendlyError(e)}');
@@ -18163,7 +18168,7 @@ class _BackupState extends State<BackupPage> {
       if (snapshot != null && await snapshot.exists()) {
         try { await snapshot.delete(); } catch (_) {}
       }
-      if (mounted) setState(() => busy = false);
+      if (mounted) setState(() { busy = false; driveProgressMessage = null; });
     }
   }
 
@@ -18519,7 +18524,7 @@ class _BackupState extends State<BackupPage> {
               FilledButton.icon(
                 onPressed: busy ? null : backupToPersonalDrive,
                 icon: const Icon(Icons.cloud_upload_rounded),
-                label: const Text('نسخ إلى Drive الشخصي'),
+                label: Text(busy && driveProgressMessage != null ? 'جاري الرفع…' : 'رفع نسخة احتياطية إلى Google Drive'),
               ),
               OutlinedButton.icon(
                 onPressed: busy ? null : restoreLatestFromPersonalDrive,
@@ -18533,13 +18538,25 @@ class _BackupState extends State<BackupPage> {
                   label: const Text('فصل الحساب'),
                 ),
             ]),
+            if (busy && driveProgressMessage != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: _reportOlive.withValues(alpha: .09), borderRadius: BorderRadius.circular(14), border: Border.all(color: _reportOlive.withValues(alpha: .28))),
+                child: Row(children: [
+                  const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(driveProgressMessage!, style: TextStyle(color: _reportInk, fontSize: 12, fontWeight: FontWeight.w800))),
+                ]),
+              ),
+            ],
           ]),
         ),
         const SizedBox(height: 14),
         Container(padding: const EdgeInsets.all(17), decoration: BoxDecoration(color: _reportOrange.withValues(alpha: .08), borderRadius: BorderRadius.circular(19), border: Border.all(color: _reportOrange.withValues(alpha: .22))), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Icon(Icons.warning_amber_rounded, color: _reportOrange),
           const SizedBox(width: 9),
-          Expanded(child: Text('الاستعادة تستبدل البيانات الحالية بعد إنشاء نقطة رجوع تلقائية. لا يمكن استعادة نسخة من نوع منظومة مختلف. استعادة Drive في هذه المرحلة مقيدة بمعرّف المحطة الحالي؛ استعادة جهاز جديد ستضاف بعد توثيق ربط هوية المحطة.', style: TextStyle(color: _reportInk.withValues(alpha: .75), fontSize: 11, fontWeight: FontWeight.w800, height: 1.45))),
+          Expanded(child: Text('الاستعادة تستبدل البيانات الحالية بعد إنشاء نقطة رجوع تلقائية. افحص اسم النسخة ونوع المنظومة وهوية المحطة قبل تأكيد الاستعادة. يدعم البحث الآن النسخ التي تحمل هوية محطة محفوظة سابقًا.', style: TextStyle(color: _reportInk.withValues(alpha: .75), fontSize: 11, fontWeight: FontWeight.w800, height: 1.45))),
         ])),
         const SizedBox(height: 20),
         Row(children: [
