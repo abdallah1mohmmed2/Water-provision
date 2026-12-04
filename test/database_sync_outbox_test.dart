@@ -764,4 +764,27 @@ void main() {
     }, captureSync: false);
   });
 
+
+  test('backup dirty marker clears only for the uploaded snapshot timestamp', () async {
+    const first = '2026-12-04T10:00:00.000Z';
+    const newer = '2026-12-04T11:00:00.000Z';
+    await database.insert(
+      'settings',
+      {'key': 'backup_dirty_since_utc', 'value': first, 'updated_at': first},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    expect(await database.clearBackupDirtyIfUnchanged('not-the-captured-value'), isFalse);
+    expect(
+      (await database.query('settings', where: 'key=?', whereArgs: ['backup_dirty_since_utc'])).single['value'],
+      first,
+    );
+    await database.update('settings', {'value': newer, 'updated_at': newer}, 'key=?', ['backup_dirty_since_utc']);
+    expect(await database.clearBackupDirtyIfUnchanged(first), isFalse);
+    expect(
+      (await database.query('settings', where: 'key=?', whereArgs: ['backup_dirty_since_utc'])).single['value'],
+      newer,
+    );
+    expect(await database.clearBackupDirtyIfUnchanged(newer), isTrue);
+  });
+
 }
