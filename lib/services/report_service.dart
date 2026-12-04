@@ -95,7 +95,7 @@ class ReportService {
   };
 
   static const reportColumns = <String, List<String>>{
-  'irrigations': ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status'],
+  'irrigations': ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status', 'notes', 'beneficiary_price_mode_snapshot', 'beneficiary_price_value_snapshot'],
   'invoices': ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'total_amount', 'paid_amount', 'notes'],
   'cash_flow': ['date', 'kind', 'amount', 'title'],
   'time_comparison': ['month', 'system_type', 'minutes', 'chargeable_minutes', 'operations', 'total'],
@@ -594,6 +594,9 @@ class ReportService {
                   'total_amount': 'القيمة الإجمالية',
                   'cloud_minutes': 'الغيم',
                   'cloud_status': 'حالة الخصم',
+                  'notes': 'ملاحظة / الجِربة',
+                  'beneficiary_price_mode_snapshot': 'نوع السعر الخاص',
+                  'beneficiary_price_value_snapshot': 'قيمة السعر الخاص',
                   'diesel_consumption_liters': 'استهلاك الديزل (لتر)',
                 }[header] ?? _fieldName(header))
               : _fieldName(header);
