@@ -18330,6 +18330,7 @@ class _BackupState extends State<BackupPage> {
         throw StateError('معرّف النسخة داخل التشفير لا يطابق بيانات ملف Drive؛ أُوقفت الاستعادة للحماية');
       }
 
+      await service.ensureBackupIdentityInDatabaseFile(decrypted.path, recoveredUuid);
       final validation = await service.validateDatabaseFile(
         decrypted.path,
         expectedSystemType: expectedSystemType,
