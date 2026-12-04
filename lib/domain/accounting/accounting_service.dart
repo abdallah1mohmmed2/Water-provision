@@ -1228,7 +1228,7 @@ class AccountingService {
     final partyTable = const {'beneficiary':'beneficiaries', 'worker':'workers', 'partner':'partners'}[partyType]!;
     final ownerId = partyType == 'beneficiary' ? beneficiaryId : partyType == 'worker' ? workerId : partnerId;
     final ownerColumns = partyType == 'beneficiary'
-        ? 'diesel_liters_per_hour,custom_irrigation_price,custom_hourly_rate'
+        ? 'diesel_liters_per_hour,custom_hourly_rate'
         : 'diesel_liters_per_hour';
     final owner = await database.query('SELECT $ownerColumns FROM $partyTable WHERE id=? AND station_id=?', args: [ownerId, stationId]);
     if (owner.isEmpty) {
@@ -1469,22 +1469,14 @@ class AccountingService {
       if (workPriceEnabled && (workMinuteRate <= 0 || workMinuteRate > 1000000)) {
         throw StateError('اضبط سعر الدقيقة الخاص قبل تفعيل فارق العمل');
       }
-      final customFlat = partyType == 'beneficiary'
-          ? (owner.first['custom_irrigation_price'] as num?)?.toInt()
-          : null;
       final customHourly = partyType == 'beneficiary'
           ? (owner.first['custom_hourly_rate'] as num?)?.toInt()
           : null;
-      if ((customFlat != null && customFlat < 0) ||
-          (customHourly != null && customHourly < 0)) {
+      if (customHourly != null && customHourly < 0) {
         throw StateError('السعر الخاص المحفوظ للمستفيد غير صالح');
       }
-      final customPriceMode = customFlat != null
-          ? 'flat'
-          : customHourly != null
-              ? 'hourly'
-              : 'station';
-      final customPriceValue = customFlat ?? customHourly ?? 0;
+      final customPriceMode = customHourly != null ? 'hourly' : 'station';
+      final customPriceValue = customHourly ?? 0;
       int amountAtHourlyRate(int rate) {
         if (rate <= 0 || calc.chargeableMinutes <= 0) return 0;
         final hours = partialHour
@@ -1497,14 +1489,12 @@ class AccountingService {
           _ => raw.round(),
         };
       }
-      final billedWater = customFlat != null
-          ? customFlat
-          : customHourly != null
-              ? amountAtHourlyRate(customHourly)
-              : workPriceEnabled
-                  ? ReportMinutePricing.amountAtMinuteRate(
-                      calc.chargeableMinutes, workMinuteRate)
-                  : calc.waterAmount;
+      final billedWater = customHourly != null
+          ? amountAtHourlyRate(customHourly)
+          : workPriceEnabled
+              ? ReportMinutePricing.amountAtMinuteRate(
+                  calc.chargeableMinutes, workMinuteRate)
+              : calc.waterAmount;
       final workBaseTotal = calc.waterAmount;
       final totalCharged = billedWater;
       // The difference is excluded from distributable profit, preserving the
@@ -3701,6 +3691,9 @@ class AccountingService {
           _ => raw.round(),
         };
       }
+      // Compatibility for existing records: keep a historical flat snapshot
+      // unchanged when editing that legacy record. New irrigations use hourly
+      // custom pricing only; the flat-price option is no longer available.
       final editedBilledWater = savedCustomMode == 'flat'
           ? savedCustomValue
           : savedCustomMode == 'hourly'
