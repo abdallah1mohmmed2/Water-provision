@@ -18028,6 +18028,7 @@ class _BackupState extends State<BackupPage> {
   bool busy = false;
   String? driveProgressMessage;
   String? driveAccount;
+  bool automaticBackupEnabled = false;
   static const schemaVersion = 15;
   BackupService get service => BackupService(widget.r.accounting);
   final PersonalDriveAuthorization driveAuthorization = PersonalDriveAuthorization();
@@ -18043,7 +18044,12 @@ class _BackupState extends State<BackupPage> {
   }
 
   @override
-  void initState() { super.initState(); load(); }
+  void initState() { super.initState(); load(); _loadAutomaticBackupState(); }
+
+  Future<void> _loadAutomaticBackupState() async {
+    final enabled = await AutomaticDriveBackupScheduler.isEnabled();
+    if (mounted) setState(() => automaticBackupEnabled = enabled);
+  }
 
   @override
   void dispose() {
@@ -18170,6 +18176,29 @@ class _BackupState extends State<BackupPage> {
       }
       if (mounted) setState(() { busy = false; driveProgressMessage = null; });
     }
+  }
+
+  Future<void> enableAutomaticDriveBackup() async {
+    setState(() => busy = true);
+    try {
+      final password = await _requestBackupPassword(confirm: true);
+      if (password == null) return;
+      final authorization = await driveAuthorization.authorize();
+      await driveApi.ensureBackupFolder(authorization.token);
+      await AutomaticDriveBackupScheduler.enableWithPassword(password);
+      if (mounted) setState(() { automaticBackupEnabled = true; driveAccount = authorization.email; });
+      msg('تم تفعيل النسخ التلقائي كل 3 ساعات؛ ستبقى المهمة معلّقة عند انقطاع الإنترنت.');
+    } catch (e) {
+      msg('تعذر تفعيل النسخ التلقائي: ' + e.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> disableAutomaticDriveBackup() async {
+    await AutomaticDriveBackupScheduler.disable();
+    if (mounted) setState(() => automaticBackupEnabled = false);
+    msg('تم إيقاف النسخ التلقائي دون حذف النسخ الموجودة في Drive.');
   }
 
   Future<Map<String, dynamic>?> _choosePersonalDriveBackup(
@@ -18515,7 +18544,7 @@ class _BackupState extends State<BackupPage> {
             const SizedBox(height: 8),
             Text(
               driveAccount == null
-                  ? 'عند الضغط يطلب التطبيق حساب Google وكلمة مرور النسخة. تُشفّر قاعدة SQLite محليًا قبل الرفع بصيغة AES-256-GCM، مع صلاحية Drive المحدودة drive.file. لا يحفظ التطبيق كلمة المرور.'
+                  ? 'النسخ اليدوي يطلب كلمة المرور عند كل رفع. وللرفع التلقائي، يحفظ التطبيق كلمة المرور في التخزين الآمن على الجهاز فقط، ويطلب موافقة Google مرة لتفعيل المهمة الخلفية؛ لا تُخزّن في قاعدة البيانات.'
                   : 'آخر حساب تم استخدامه: $driveAccount',
               style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 11, height: 1.5),
             ),
@@ -18526,6 +18555,18 @@ class _BackupState extends State<BackupPage> {
                 icon: const Icon(Icons.cloud_upload_rounded),
                 label: Text(busy && driveProgressMessage != null ? 'جاري الرفع…' : 'رفع نسخة احتياطية إلى Google Drive'),
               ),
+              if (automaticBackupEnabled)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : disableAutomaticDriveBackup,
+                  icon: const Icon(Icons.cloud_off_rounded),
+                  label: const Text('إيقاف النسخ التلقائي'),
+                )
+              else
+                FilledButton.icon(
+                  onPressed: busy ? null : enableAutomaticDriveBackup,
+                  icon: const Icon(Icons.schedule_rounded),
+                  label: const Text('تفعيل الرفع التلقائي كل 3 ساعات'),
+                ),
               OutlinedButton.icon(
                 onPressed: busy ? null : restoreLatestFromPersonalDrive,
                 icon: const Icon(Icons.cloud_download_rounded),
