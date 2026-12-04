@@ -1174,6 +1174,8 @@ class AccountingService {
     required int cloudMinutes,
     List<Map<String, String>> cloudPeriods = const [],
     required int paidAmount,
+    int? beneficiaryAmountOverride,
+    int? partnerCalculationAmount,
     int? paymentMethodId,
     int? cashboxId,
     int? bookingId,
@@ -1190,6 +1192,8 @@ class AccountingService {
       throw ArgumentError('يجب تحديد صاحب حساب السقاية');
     }
     if (paidAmount < 0) throw ArgumentError('المبلغ المدفوع لا يمكن أن يكون سالبًا');
+    if (beneficiaryAmountOverride != null && (partyType != 'beneficiary' || beneficiaryAmountOverride < 0)) throw ArgumentError('مبلغ الرعوي المخصص غير صالح');
+    if (partnerCalculationAmount != null && (partyType != 'beneficiary' || partnerCalculationAmount < 0)) throw ArgumentError('أساس حساب الشركاء المخصص غير صالح');
     // الدفعة المرافقة للسقاية تخص المستفيد فقط؛ العامل/الشريك يُسدَّد حسابهما من شاشة الدفع.
     if (paidAmount > 0 && partyType != 'beneficiary') {
       throw ArgumentError('الدفعة المرافقة للسقاية متاحة للمستفيد فقط');
@@ -1495,20 +1499,23 @@ class AccountingService {
           _ => raw.round(),
         };
       }
-      final billedWater = customHourly != null
+      final standardBilledWater = customHourly != null
           ? amountAtHourlyRate(customHourly)
           : workPriceEnabled
               ? ReportMinutePricing.amountAtMinuteRate(
                   calc.chargeableMinutes, workMinuteRate)
               : calc.waterAmount;
+      final billedWater = beneficiaryAmountOverride ?? standardBilledWater;
       final workBaseTotal = calc.waterAmount;
       final totalCharged = billedWater;
       // Beneficiary custom hourly pricing is actual station revenue and is
       // included in partner profit. Only the separate work-price policy keeps
       // its configured difference outside the distribution basis.
-      final workDifference = workPriceEnabled && customHourly == null
-          ? billedWater - calc.waterAmount
-          : 0;
+      final workDifference = partnerCalculationAmount != null
+          ? billedWater - partnerCalculationAmount
+          : workPriceEnabled && customHourly == null
+              ? billedWater - calc.waterAmount
+              : 0;
       final now = AppClock.now().toIso8601String();
       final id = await tx.insert('irrigations', {
         'station_id': stationId,
@@ -1537,6 +1544,7 @@ class AccountingService {
         'custom_price_profit_margin_snapshot': customHourly != null
             ? (billedWater - calc.waterAmount).clamp(0, 1000000000).toInt()
             : 0,
+        'partner_calculation_amount_snapshot': partnerCalculationAmount ?? (billedWater - workDifference),
         'beneficiary_price_mode_snapshot': customPriceMode,
         'beneficiary_price_value_snapshot': customPriceValue,
         'diesel_liters_per_hour_snapshot': effectiveLiters,
