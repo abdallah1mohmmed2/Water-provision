@@ -1035,6 +1035,32 @@ class AppDatabase {
     final committed = await database.transaction((tx) async {
       await tx.delete('sync_change_log');
       final result = await action(tx);
+      final changedRows = await tx.rawQuery("""
+        SELECT 1 FROM sync_change_log
+        WHERE operation!='noop'
+          AND table_name NOT IN ('sync_queue','sync_change_log','sync_entity_versions',
+            'sync_global_identities','audit_logs','backup_records')
+        LIMIT 1
+      """);
+      // A business-data change starts a persistent backup-dirty window. Keep
+      // the first timestamp until a verified cloud upload clears it, so
+      // repeated edits do not postpone the three-hour backup indefinitely.
+      if (changedRows.isNotEmpty) {
+        final dirty = await tx.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: ['backup_dirty_since_utc'],
+          limit: 1,
+        );
+        if (dirty.isEmpty) {
+          await tx.insert('settings', {
+            'key': 'backup_dirty_since_utc',
+            'value': DateTime.now().toUtc().toIso8601String(),
+            'updated_at': DateTime.now().toUtc().toIso8601String(),
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+      }
       irrigationChanged = (await tx.rawQuery(
         "SELECT 1 FROM sync_change_log WHERE table_name='irrigations' AND operation!='noop' LIMIT 1",
       )).isNotEmpty;
