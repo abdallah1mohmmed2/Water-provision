@@ -93,7 +93,9 @@ Future<bool> _runAutomaticDriveBackup() async {
   final database = AppDatabase.instance;
   final dirtyRows = await database.query('settings', columns: ['value'], where: 'key=?', whereArgs: ['backup_dirty_since_utc'], limit: 1);
   if (dirtyRows.isEmpty) {
-    await _secureStorage.delete(key: _lastErrorKey);
+    if ((await _secureStorage.read(key: _lastErrorKey)) == null) {
+      await _secureStorage.delete(key: _lastErrorKey);
+    }
     return true;
   }
   final capturedDirty = '${dirtyRows.first['value'] ?? ''}';
@@ -134,6 +136,11 @@ Future<bool> _runAutomaticDriveBackup() async {
     await BackupEncryptionService().encryptDatabase(source: snapshot, destination: encrypted, password: password, stationUuid: stationUuid, systemType: systemType);
     final uploaded = await drive.uploadBackup(token: authorization.accessToken, file: encrypted, systemType: systemType, stationName: stationName, stationUuid: stationUuid);
     await database.clearBackupDirtyIfUnchanged(capturedDirty);
+    try {
+      await drive.retainNewestBackups(authorization.accessToken, keep: 10);
+    } catch (retentionError) {
+      await _secureStorage.write(key: _lastErrorKey, value: 'تم رفع النسخة، لكن تعذر تنظيف النسخ القديمة: $retentionError');
+    }
     await database.insert('backup_records', {
       'path': 'Google Drive personal: ${uploaded['id']}',
       'created_at': DateTime.now().toUtc().toIso8601String(),
