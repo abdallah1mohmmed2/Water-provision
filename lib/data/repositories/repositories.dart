@@ -229,6 +229,8 @@ class StationRepository {
     int? userId,
     double? dieselLitersPerHour,
     int? customHourlyRate,
+    int? customSolarHourlyRate,
+    int? customDieselHourlyRate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (customHourlyRate != null && customHourlyRate < 0) throw ArgumentError('سعر الساعة الخاص لا يمكن أن يكون سالبًا');
@@ -250,6 +252,8 @@ class StationRepository {
         'jerba_number': jerba,
         'area': area,
         'custom_hourly_rate': customHourlyRate,
+        'custom_solar_hourly_rate': customSolarHourlyRate,
+        'custom_diesel_hourly_rate': customDieselHourlyRate,
         'is_needy': needy ? 1 : 0,
         'opening_balance': opening,
         'carried_balance': carried,
@@ -291,6 +295,8 @@ class StationRepository {
   static const Set<String> _beneficiaryEditable = {
     'diesel_liters_per_hour',
     'custom_hourly_rate',
+    'custom_solar_hourly_rate',
+    'custom_diesel_hourly_rate',
     'name',
     'phone',
     'address',
@@ -311,7 +317,7 @@ class StationRepository {
     if (values.containsKey('diesel_liters_per_hour')) {
       PartyDieselRate.validate(values['diesel_liters_per_hour']);
     }
-    for (final key in const ['custom_hourly_rate']) {
+    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate']) {
       final value = values[key];
       if (values.containsKey(key) && value != null && (value is! num || value < 0 || value != value.roundToDouble())) {
         throw ArgumentError('السعر الخاص يجب أن يكون عددًا صحيحًا موجبًا أو صفرًا');
