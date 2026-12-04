@@ -95,7 +95,7 @@ class PersonalDriveApi {
     final now = DateTime.now().toUtc();
     final safeStationName = stationName.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final localTimestamp = now.toLocal().toIso8601String().substring(0, 16).replaceAll(':', '-');
-    final filename = '${backupPrefix}${safeStationName.isEmpty ? 'المحطة' : safeStationName}_${localTimestamp}_${stationUuid.substring(0, stationUuid.length.clamp(0, 8))}.saqia';
+    final filename = '${backupPrefix}${safeStationName.isEmpty ? 'المحطة' : safeStationName}_${localTimestamp}_${(stationUuid.length >= 8 ? stationUuid.substring(0, 8) : stationUuid)}.saqia';
 
     final init = await _client.post(
       Uri.parse('$_uploadBase/files').replace(queryParameters: {
