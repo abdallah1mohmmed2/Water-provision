@@ -90,6 +90,47 @@ void main() {
     expect(driveQuery, contains('نسخة_السقيا_station-uuid'));
     api.close();
   });
+
+  test('retention keeps newest ten app backups and deletes only older owned files', () async {
+    final deletedIds = <String>[];
+    final backupFiles = List.generate(12, (index) => {
+      'id': 'backup-$index',
+      'name': '\${PersonalDriveApi.backupPrefix}station_\${index}.saqia',
+      'mimeType': 'application/octet-stream',
+      'modifiedTime': DateTime.utc(2026, 12, 4, 12 - index).toIso8601String(),
+    });
+    backupFiles.add({
+      'id': 'unrelated-file',
+      'name': 'personal-photo.jpg',
+      'mimeType': 'image/jpeg',
+      'modifiedTime': DateTime.utc(2026, 12, 4, 1).toIso8601String(),
+    });
+    final client = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path.endsWith('/drive/v3/files')) {
+        final query = request.url.queryParameters['q'] ?? '';
+        if (query.contains("name='\${PersonalDriveApi.folderName}'")) {
+          return http.Response(jsonEncode({'files': [{
+            'id': 'folder-abc',
+            'name': PersonalDriveApi.folderName,
+            'mimeType': PersonalDriveApi.folderMimeType,
+          }]}), 200);
+        }
+        return http.Response(jsonEncode({'files': backupFiles}), 200);
+      }
+      if (request.method == 'DELETE' && request.url.path.contains('/drive/v3/files/')) {
+        deletedIds.add(request.url.path.split('/').last);
+        return http.Response('', 204);
+      }
+      return http.Response('unexpected request', 500);
+    });
+    final api = PersonalDriveApi(client: client);
+    final deleted = await api.retainNewestBackups('test-token', keep: 10);
+    expect(deleted, 2);
+    expect(deletedIds, containsAll(['backup-10', 'backup-11']));
+    expect(deletedIds, isNot(contains('unrelated-file')));
+    api.close();
+  });
+
 }
 
 
