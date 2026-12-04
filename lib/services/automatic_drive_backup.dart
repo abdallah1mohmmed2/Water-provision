@@ -24,12 +24,25 @@ class AutomaticDriveBackupScheduler {
     await Workmanager().initialize(automaticDriveBackupDispatcher);
     await register();
   }
+  /// Re-queues a due check from the persisted first-dirty time. This one-off
+  /// task is unique, survives reboot, and waits for connectivity.
   static Future<void> register() async {
-    await Workmanager().registerPeriodicTask(
+    if (await _secureStorage.read(key: _enabledKey) != 'true') return;
+    final rows = await AppDatabase.instance.query(
+      'settings', columns: ['value'], where: 'key=?',
+      whereArgs: ['backup_dirty_since_utc'], limit: 1,
+    );
+    if (rows.isEmpty) return;
+    final dirty = DateTime.tryParse('${rows.first['value'] ?? ''}');
+    final elapsed = dirty == null ? Duration.zero : DateTime.now().toUtc().difference(dirty.toUtc());
+    final remaining = const AutomaticBackupPolicy().interval - elapsed;
+    await Workmanager().registerOneOffTask(
       automaticDriveBackupUniqueName, automaticDriveBackupTask,
-      frequency: const Duration(hours: 3),
+      initialDelay: remaining.isNegative ? Duration.zero : remaining,
       constraints: Constraints(networkType: NetworkType.connected),
-      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
+      existingWorkPolicy: ExistingWorkPolicy.keep,
+      backoffPolicy: BackoffPolicy.exponential,
+      backoffPolicyDelay: const Duration(minutes: 1),
     );
   }
   static Future<void> enableWithPassword(String password) async {
@@ -40,7 +53,7 @@ class AutomaticDriveBackupScheduler {
     await _secureStorage.write(key: _enabledKey, value: 'true');
     await register();
     await Workmanager().registerOneOffTask(
-      'saqia-auto-drive-backup-initial-check', automaticDriveBackupTask,
+      automaticDriveBackupUniqueName, automaticDriveBackupTask,
       constraints: Constraints(networkType: NetworkType.connected),
       existingWorkPolicy: ExistingWorkPolicy.keep,
       backoffPolicy: BackoffPolicy.exponential,
