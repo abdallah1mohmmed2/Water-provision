@@ -2,6 +2,8 @@ import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:workmanager/workmanager.dart';
 import '../data/local/database.dart';
@@ -11,6 +13,8 @@ import 'backup_encryption_service.dart';
 import 'backup_service.dart';
 import 'personal_drive_backup_service.dart';
 import 'station_backup_identity.dart';
+import 'central_apps_script_backup_service.dart';
+import '../firebase/station_firebase_config.dart';
 
 const automaticDriveBackupTask = 'saqia.automatic_personal_drive_backup';
 const automaticDriveBackupUniqueName = 'saqia-personal-drive-backup-every-3h';
@@ -19,6 +23,7 @@ const _enabledKey = 'saqia.auto_drive_backup.enabled';
 const _passwordKey = 'saqia.auto_drive_backup.encryption_password';
 const _lastSuccessKey = 'saqia.auto_drive_backup.last_success_utc';
 const _lastErrorKey = 'saqia.auto_drive_backup.last_error';
+const _lastCentralSuccessKey = 'saqia.auto_central_backup.last_success_utc';
 
 class AutomaticDriveBackupScheduler {
   static Future<void> initializeAndSchedule() async {
@@ -90,69 +95,185 @@ Future<bool> _runAutomaticDriveBackup() async {
     await _secureStorage.write(key: _lastErrorKey, value: 'يلزم إعادة إعداد كلمة مرور النسخ التلقائي من داخل التطبيق');
     return true;
   }
-  final database = AppDatabase.instance;
-  final dirtyRows = await database.query('settings', columns: ['value'], where: 'key=?', whereArgs: ['backup_dirty_since_utc'], limit: 1);
-  if (dirtyRows.isEmpty) {
-    if ((await _secureStorage.read(key: _lastErrorKey)) == null) {
-      await _secureStorage.delete(key: _lastErrorKey);
-    }
-    return true;
-  }
-  final capturedDirty = '${dirtyRows.first['value'] ?? ''}';
-  final dirtySince = DateTime.tryParse(capturedDirty);
-  if (!const AutomaticBackupPolicy().isDue(dirtySinceUtc: dirtySince, nowUtc: DateTime.now().toUtc())) return true;
 
-  final google = GoogleSignIn.instance;
-  await google.initialize(serverClientId: PersonalDriveAuthorization.webClientId);
-  final lightweight = google.attemptLightweightAuthentication();
-  if (lightweight == null) {
-    await _secureStorage.write(key: _lastErrorKey, value: 'تعذر استعادة جلسة Google في الخلفية؛ افتح التطبيق وأعد ربط Drive');
+  final database = AppDatabase.instance;
+  final personalRows = await database.query(
+    'settings', columns: ['value'], where: 'key=?',
+    whereArgs: ['backup_dirty_since_utc'], limit: 1,
+  );
+  final centralRows = await database.query(
+    'settings', columns: ['value'], where: 'key=?',
+    whereArgs: ['central_backup_dirty_since_utc'], limit: 1,
+  );
+  final capturedPersonal = personalRows.isEmpty ? null : '${personalRows.first['value'] ?? ''}';
+  final capturedCentral = centralRows.isEmpty ? null : '${centralRows.first['value'] ?? ''}';
+  final nowUtc = DateTime.now().toUtc();
+  final personalDue = capturedPersonal != null &&
+      const AutomaticBackupPolicy().isDue(
+        dirtySinceUtc: DateTime.tryParse(capturedPersonal), nowUtc: nowUtc,
+      );
+  final centralDue = capturedCentral != null &&
+      const AutomaticBackupPolicy().isDue(
+        dirtySinceUtc: DateTime.tryParse(capturedCentral), nowUtc: nowUtc,
+      );
+  if (!personalDue && !centralDue) return true;
+
+  String? driveToken;
+  if (personalDue) {
+    try {
+      final google = GoogleSignIn.instance;
+      await google.initialize(serverClientId: PersonalDriveAuthorization.webClientId);
+      final lightweight = google.attemptLightweightAuthentication();
+      final account = lightweight == null ? null : await lightweight;
+      final authorization = account == null
+          ? null
+          : await account.authorizationClient.authorizationForScopes(
+              const [PersonalDriveAuthorization.driveFileScope],
+            );
+      if (authorization != null && authorization.accessToken.isNotEmpty) {
+        driveToken = authorization.accessToken;
+      } else {
+        await _secureStorage.write(
+          key: _lastErrorKey,
+          value: 'نسخة Drive الشخصية معلّقة: افتح التطبيق وأعد ربط حساب Google',
+        );
+      }
+    } catch (error) {
+      await _secureStorage.write(
+        key: _lastErrorKey,
+        value: 'تعذر تجهيز Drive الشخصي في الخلفية: $error',
+      );
+    }
+  }
+
+  String? firebaseToken;
+  if (centralDue) {
+    try {
+      if (Firebase.apps.isEmpty) {
+        final options = StationFirebaseConfig.androidOptions;
+        if (options == null) throw StateError('إعداد Firebase للمحطة غير متوفر');
+        await Firebase.initializeApp(options: options);
+      }
+      firebaseToken = await FirebaseAuth.instance.currentUser?.getIdToken(true);
+      if (firebaseToken == null || firebaseToken.isEmpty) {
+        throw StateError('جلسة Firebase غير متاحة؛ سجّل الدخول ثم أعد المحاولة');
+      }
+    } catch (error) {
+      await _secureStorage.write(
+        key: _lastErrorKey,
+        value: 'النسخة المركزية معلّقة: $error',
+      );
+      // Personal Drive can still finish; the central marker is retained.
+    }
+  }
+
+  // Do not create/upload a snapshot unless at least one destination can run.
+  if (!personalDue || driveToken == null) {
+    if (!centralDue || firebaseToken == null) return true;
+  }
+  if (personalDue && driveToken == null && (!centralDue || firebaseToken == null)) {
     return true;
   }
-  final account = await lightweight;
-  if (account == null) {
-    await _secureStorage.write(key: _lastErrorKey, value: 'جلسة Google غير متاحة؛ افتح التطبيق وأعد ربط Drive');
-    return true;
-  }
-  final authorization = await account.authorizationClient.authorizationForScopes(const [PersonalDriveAuthorization.driveFileScope]);
-  if (authorization == null || authorization.accessToken.isEmpty) {
-    await _secureStorage.write(key: _lastErrorKey, value: 'انتهت صلاحية Drive؛ افتح التطبيق وأعد منح الصلاحية');
+  if (centralDue && firebaseToken == null && (!personalDue || driveToken == null)) {
     return true;
   }
 
   final accounting = AccountingService(database);
   final backup = BackupService(accounting);
-  final drive = PersonalDriveApi();
+  final drive = driveToken == null ? null : PersonalDriveApi();
+  final central = CentralAppsScriptBackupApi();
   File? snapshot;
   File? encrypted;
   try {
     final stationUuid = await StationBackupIdentity.ensure(await database.db);
-    final configRows = await database.query('settings', columns: ['key', 'value'], where: "key IN ('system_type','station_name')");
-    final config = <String, String>{for (final row in configRows) '${row['key']}': '${row['value'] ?? ''}'};
+    final configRows = await database.query(
+      'settings', columns: ['key', 'value'],
+      where: "key IN ('system_type','station_name')",
+    );
+    final config = <String, String>{
+      for (final row in configRows) '${row['key']}': '${row['value'] ?? ''}',
+    };
     final systemType = config['system_type'] ?? 'diesel';
     final stationName = config['station_name'] ?? 'المحطة';
     snapshot = await backup.createDatabaseBackup();
     encrypted = File('${snapshot.path}.saqia');
-    await BackupEncryptionService().encryptDatabase(source: snapshot, destination: encrypted, password: password, stationUuid: stationUuid, systemType: systemType);
-    final uploaded = await drive.uploadBackup(token: authorization.accessToken, file: encrypted, systemType: systemType, stationName: stationName, stationUuid: stationUuid);
-    await database.clearBackupDirtyIfUnchanged(capturedDirty);
-    try {
-      await drive.retainNewestBackups(authorization.accessToken, keep: 10);
-    } catch (retentionError) {
-      await _secureStorage.write(key: _lastErrorKey, value: 'تم رفع النسخة، لكن تعذر تنظيف النسخ القديمة: $retentionError');
+    await BackupEncryptionService().encryptDatabase(
+      source: snapshot,
+      destination: encrypted,
+      password: password,
+      stationUuid: stationUuid,
+      systemType: systemType,
+    );
+
+    if (personalDue && driveToken != null && drive != null) {
+      final uploaded = await drive.uploadBackup(
+        token: driveToken, file: encrypted, systemType: systemType,
+        stationName: stationName, stationUuid: stationUuid,
+      );
+      if (capturedPersonal != null) {
+        await database.clearBackupDirtyIfUnchanged(capturedPersonal);
+      }
+      try {
+        await drive.retainNewestBackups(driveToken, keep: 10);
+      } catch (retentionError) {
+        await _secureStorage.write(
+          key: _lastErrorKey,
+          value: 'تم رفع النسخة الشخصية، لكن تعذر تنظيف النسخ القديمة: $retentionError',
+        );
+      }
+      await database.insert('backup_records', {
+        'path': 'Google Drive personal: ${uploaded['id']}',
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'status': 'drive_uploaded',
+        'notes': 'رفع تلقائي إلى Drive الشخصي؛ اسم النسخة: ${uploaded['name'] ?? 'نسخة السقيا'}',
+      });
+      await _secureStorage.write(
+        key: _lastSuccessKey,
+        value: DateTime.now().toUtc().toIso8601String(),
+      );
     }
-    await database.insert('backup_records', {
-      'path': 'Google Drive personal: ${uploaded['id']}',
-      'created_at': DateTime.now().toUtc().toIso8601String(),
-      'status': 'drive_uploaded',
-      'notes': 'رفع تلقائي إلى Drive؛ اسم النسخة: ${uploaded['name'] ?? 'نسخة السقيا'}',
-    });
-    await _secureStorage.write(key: _lastSuccessKey, value: DateTime.now().toUtc().toIso8601String());
+
+    if (centralDue && firebaseToken != null) {
+      final uploaded = await central.uploadEncryptedBackup(
+        file: encrypted,
+        stationUuid: stationUuid,
+        systemType: systemType,
+        idToken: firebaseToken,
+      );
+      if (capturedCentral != null) {
+        await database.clearCentralBackupDirtyIfUnchanged(capturedCentral);
+      }
+      await database.insert('backup_records', {
+        'path': 'Google Drive central Apps Script: ${uploaded['fileId']}',
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'status': 'central_drive_uploaded',
+        'notes': 'رفع تلقائي مركزي؛ station_uuid=$stationUuid؛ system_type=$systemType؛ اسم الملف: ${uploaded['fileName'] ?? CentralAppsScriptBackupApi.baseSnapshotName}',
+      });
+      await _secureStorage.write(
+        key: _lastCentralSuccessKey,
+        value: DateTime.now().toUtc().toIso8601String(),
+      );
+    }
+
+    if (personalDue && driveToken == null) {
+      // Keep personal dirty state to retry when the user reconnects Drive.
+      return true;
+    }
+    if (centralDue && firebaseToken == null) {
+      // Keep central dirty state; a later WorkManager retry/app resume will
+      // attempt again without requiring the personal marker to still exist.
+      return false;
+    }
     await _secureStorage.delete(key: _lastErrorKey);
     return true;
   } finally {
-    drive.close();
-    if (encrypted != null && await encrypted.exists()) { try { await encrypted.delete(); } catch (_) {} }
-    if (snapshot != null && await snapshot.exists()) { try { await snapshot.delete(); } catch (_) {} }
+    drive?.close();
+    central.close();
+    if (encrypted != null && await encrypted.exists()) {
+      try { await encrypted.delete(); } catch (_) {}
+    }
+    if (snapshot != null && await snapshot.exists()) {
+      try { await snapshot.delete(); } catch (_) {}
+    }
   }
 }
