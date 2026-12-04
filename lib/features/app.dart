@@ -18195,9 +18195,9 @@ class _BackupState extends State<BackupPage> {
                     final item = backups[index];
                     final name = '${item['name'] ?? 'نسخة Drive'}';
                     final description = '${item['description'] ?? ''}';
-                    final uuidMatch = RegExp(r'station_uuid=([^;\\s]+)').firstMatch(description);
+                    final uuidMatch = RegExp(r'station_uuid=([^;\s]+)').firstMatch(description);
                     final stationUuid = uuidMatch?.group(1) ?? '';
-                    final stationMatch = RegExp(r'station_name=(.*?);\\s*system_type=').firstMatch(description);
+                    final stationMatch = RegExp(r'station_name=(.*?);\s*system_type=').firstMatch(description);
                     final stationName = stationMatch?.group(1)?.trim();
                     final typeMatch = RegExp(r'system_type=([^;\\s]+)').firstMatch(description);
                     final systemType = typeMatch?.group(1) ?? 'غير محدد';
@@ -18278,7 +18278,7 @@ class _BackupState extends State<BackupPage> {
       if (selected == null) return;
 
       final description = '${selected['description'] ?? ''}';
-      final selectedUuidMatch = RegExp(r'station_uuid=([^;\\s]+)').firstMatch(description);
+      final selectedUuidMatch = RegExp(r'station_uuid=([^;\s]+)').firstMatch(description);
       final selectedUuid = selectedUuidMatch?.group(1);
       final fileId = selected['id'] as String?;
       if (fileId == null || fileId.isEmpty) {
