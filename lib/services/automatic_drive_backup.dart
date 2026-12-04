@@ -75,6 +75,7 @@ class AutomaticDriveBackupScheduler {
   static Future<void> disable() async => _secureStorage.write(key: _enabledKey, value: 'false');
   static Future<bool> isEnabled() async => await _secureStorage.read(key: _enabledKey) == 'true';
   static Future<String?> lastSuccess() => _secureStorage.read(key: _lastSuccessKey);
+  static Future<String?> lastCentralSuccess() => _secureStorage.read(key: _lastCentralSuccessKey);
   static Future<String?> lastError() => _secureStorage.read(key: _lastErrorKey);
 }
 
