@@ -3683,10 +3683,29 @@ class AccountingService {
         throw StateError('لقطة فارق العمل غير صالحة؛ يلزم مراجعة السجل');
       }
       final editedWorkBase = result.waterAmount + result.dieselAmount;
-      final editedBilledWater = oldWorkPriceEnabled
-          ? ReportMinutePricing.amountAtMinuteRate(
-              result.chargeableMinutes, oldWorkMinuteRate)
-          : result.waterAmount;
+      final savedCustomMode = '${old['beneficiary_price_mode_snapshot'] ?? 'station'}';
+      final savedCustomValue =
+          (old['beneficiary_price_value_snapshot'] as num?)?.toInt() ?? 0;
+      int editedCustomHourlyAmount(int rate) {
+        if (rate <= 0 || result.chargeableMinutes <= 0) return 0;
+        final hours = partialHour
+            ? result.chargeableMinutes / 60.0
+            : (result.chargeableMinutes ~/ 60).toDouble();
+        final raw = hours * rate;
+        return switch (rounding) {
+          'up' => raw.ceil(),
+          'down' => raw.floor(),
+          _ => raw.round(),
+        };
+      }
+      final editedBilledWater = savedCustomMode == 'flat'
+          ? savedCustomValue
+          : savedCustomMode == 'hourly'
+              ? editedCustomHourlyAmount(savedCustomValue)
+              : oldWorkPriceEnabled
+                  ? ReportMinutePricing.amountAtMinuteRate(
+                      result.chargeableMinutes, oldWorkMinuteRate)
+                  : result.waterAmount;
       final editedTotal = editedBilledWater + result.dieselAmount;
       final editedDifference = editedBilledWater - result.waterAmount;
 
@@ -3797,7 +3816,9 @@ class AccountingService {
         'work_price_enabled_snapshot': oldWorkPriceEnabled ? 1 : 0,
         'work_minute_rate_snapshot': oldWorkMinuteRate,
         'work_base_water_amount_snapshot': result.waterAmount,
-        'work_difference_snapshot': oldWorkPriceEnabled ? editedDifference : 0,
+        'work_difference_snapshot': editedDifference,
+        'beneficiary_price_mode_snapshot': savedCustomMode,
+        'beneficiary_price_value_snapshot': savedCustomValue,
         'diesel_amount': result.dieselAmount,
         'total_amount': editedTotal,
         'updated_at': now,
