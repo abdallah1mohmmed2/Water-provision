@@ -1,0 +1,95 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:saqia_station/services/central_apps_script_backup_service.dart';
+
+void main() {
+  test('uploads encrypted bytes with authenticated station and type metadata', () async {
+    late Map<String, dynamic> request;
+    final api = CentralAppsScriptBackupApi(
+      client: MockClient((http.Request req) async {
+        expect(req.method, 'POST');
+        request = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'status': 'success',
+            'fileId': 'central-file-1',
+            'fileName': 'base_snapshot.saqia',
+            'sizeBytes': 3,
+          }),
+          200,
+        );
+      }),
+    );
+    final file = File('${Directory.systemTemp.path}/central-upload-test.saqia');
+    await file.writeAsBytes([1, 2, 3]);
+    try {
+      final result = await api.uploadEncryptedBackup(
+        file: file,
+        stationUuid: '01234567-89ab-cdef-0123-456789abcdef',
+        systemType: 'equivalent_hybrid',
+        idToken: 'test-firebase-id-token',
+      );
+      expect(result['fileId'], 'central-file-1');
+      expect(request['action'], 'upload');
+      expect(request['idToken'], 'test-firebase-id-token');
+      expect(request['stationUuid'], '01234567-89ab-cdef-0123-456789abcdef');
+      expect(request['systemType'], 'equivalent_hybrid');
+      expect(request['fileName'], 'base_snapshot.saqia');
+      expect(base64Decode(request['fileBase64'] as String), [1, 2, 3]);
+    } finally {
+      api.close();
+      if (await file.exists()) await file.delete();
+    }
+  });
+
+  test('rejects unsupported system type before sending', () async {
+    final api = CentralAppsScriptBackupApi(
+      client: MockClient((_) async => http.Response('{}', 200)),
+    );
+    final file = File('${Directory.systemTemp.path}/central-invalid-type.saqia');
+    await file.writeAsBytes([1]);
+    try {
+      expect(
+        () => api.uploadEncryptedBackup(
+          file: file,
+          stationUuid: 'station',
+          systemType: 'other',
+          idToken: 'token',
+        ),
+        throwsStateError,
+      );
+    } finally {
+      api.close();
+      if (await file.exists()) await file.delete();
+    }
+  });
+
+  test('does not acknowledge a non-success Apps Script response', () async {
+    final api = CentralAppsScriptBackupApi(
+      client: MockClient((_) async => http.Response(
+        jsonEncode({'status': 'error', 'message': 'Unauthorized'}),
+        200,
+      )),
+    );
+    final file = File('${Directory.systemTemp.path}/central-error.saqia');
+    await file.writeAsBytes([1]);
+    try {
+      expect(
+        api.uploadEncryptedBackup(
+          file: file,
+          stationUuid: '01234567-89ab-cdef-0123-456789abcdef',
+          systemType: 'diesel',
+          idToken: 'bad-token',
+        ),
+        throwsStateError,
+      );
+    } finally {
+      api.close();
+      if (await file.exists()) await file.delete();
+    }
+  });
+}
