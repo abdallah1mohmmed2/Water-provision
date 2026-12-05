@@ -636,6 +636,14 @@ void main() {
         "SELECT global_id FROM sync_global_identities WHERE table_name='beneficiaries' AND local_id=?",
         args: [originPartyId],
       )).single['global_id'] as String;
+      final originKnownVersionRows = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(originKnownVersionRows, hasLength(1),
+          reason: 'يجب أن يعرف الجهاز A إصدار السجل الذي سحبه قبل تعديله');
+      final originBaseVersion =
+          (originKnownVersionRows.single['server_version'] as num).toInt();
       await db.update(
         'beneficiaries',
         {'name': 'P0 newer edit from device A'},
@@ -647,14 +655,22 @@ void main() {
         'beneficiaries',
         originPartyId,
         {'_global_id': originGlobalId, 'name': 'P0 newer edit from device A'},
-        baseVersion: 1,
+        baseVersion: originBaseVersion,
       );
       await originSync.push();
+      final originUpdateStatus = await db.query(
+        "SELECT status FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
+        args: [originPartyId],
+      );
+      expect(originUpdateStatus.single['status'], 'acknowledged',
+          reason: 'يجب قبول تعديل الجهاز A قبل اختبار تعديل الجهاز B القديم');
       final originVersion = await db.query(
         "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
         args: ['beneficiaries:$originGlobalId'],
       );
-      expect(originVersion.single['server_version'], 2);
+      final winningVersion =
+          (originVersion.single['server_version'] as num).toInt();
+      expect(winningVersion, originBaseVersion + 1);
 
       // Device B edits the same record from its stale v1 copy.
       await db.close();
@@ -666,6 +682,15 @@ void main() {
         whereArgs: ['P0 actual origin party'],
       )).single;
       final peerSharedPartyId = (peerSharedParty['id'] as num).toInt();
+      final peerKnownVersionRows = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(peerKnownVersionRows, hasLength(1));
+      final peerBaseVersion =
+          (peerKnownVersionRows.single['server_version'] as num).toInt();
+      expect(peerBaseVersion, lessThan(winningVersion),
+          reason: 'يجب أن يحتفظ الجهاز B بنسخة أقدم من تعديل الجهاز A');
       await db.update(
         'beneficiaries',
         {'name': 'P0 stale edit from device B'},
@@ -677,7 +702,7 @@ void main() {
         'beneficiaries',
         peerSharedPartyId,
         {'_global_id': originGlobalId, 'name': 'P0 stale edit from device B'},
-        baseVersion: 1,
+        baseVersion: peerBaseVersion,
       );
       await peerSync.push();
       final conflictRow = (await db.query(
@@ -685,10 +710,10 @@ void main() {
         args: [peerSharedPartyId],
       )).single;
       expect(conflictRow['status'], 'conflict');
-      expect(conflictRow['conflict_version'], 2);
+      expect(conflictRow['conflict_version'], winningVersion);
       expect('${conflictRow['last_error']}', contains('تعارض'));
 
-      // The winning v2 event reaches B, but cannot overwrite B's unsaved edit.
+      // The winning event reaches B, but cannot overwrite B's unsaved edit.
       await peerSync.pull();
       expect(await peerSync.applyInbox(), 0);
       final heldLocalValue = await db.query(
@@ -721,7 +746,7 @@ void main() {
         'acknowledged',
       );
 
-      // A receives v3; both clients converge to the explicitly merged value.
+      // A receives the next version; both clients converge to the explicitly merged value.
       await db.close();
       await databaseFactory.setDatabasesPath(origin.path);
       await db.db;
@@ -741,17 +766,17 @@ void main() {
         args: ['beneficiaries:$originGlobalId'],
       );
       expect(
-        mergedInboxRows.where((row) => row['server_version'] == 3),
+        mergedInboxRows.where((row) => row['server_version'] == winningVersion + 1),
         hasLength(1),
-        reason: 'يجب أن يصل حدث الدمج v3 إلى Inbox الجهاز A؛ الأحداث: $mergedInboxRows',
+        reason: 'يجب أن يصل حدث الدمج بالإصدار ${winningVersion + 1} إلى Inbox الجهاز A؛ الأحداث: $mergedInboxRows',
       );
       expect(
-        mergedInboxRows.singleWhere((row) => row['server_version'] == 3)['status'],
+        mergedInboxRows.singleWhere((row) => row['server_version'] == winningVersion + 1)['status'],
         'applied',
-        reason: 'يجب تطبيق حدث الدمج v3 على الجهاز A؛ الأحداث: $mergedInboxRows؛ طابور المستفيدين المحلي النشط: $activeOriginBeneficiaryQueue',
+        reason: 'يجب تطبيق حدث الدمج بالإصدار ${winningVersion + 1} على الجهاز A؛ الأحداث: $mergedInboxRows؛ طابور المستفيدين المحلي النشط: $activeOriginBeneficiaryQueue',
       );
-      expect(mergedServerVersion.single['server_version'], 3,
-          reason: 'يجب أن يثبت الجهاز A الإصدار الثالث بعد الدمج');
+      expect(mergedServerVersion.single['server_version'], winningVersion + 1,
+          reason: 'يجب أن يثبت الجهاز A إصدار الدمج بعد استلامه');
       final convergedOrigin = await db.query(
         'beneficiaries',
         columns: ['name'],
