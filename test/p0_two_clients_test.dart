@@ -708,13 +708,17 @@ void main() {
         'id=?',
         [peerSharedPartyId],
       );
-      await peerSync.enqueue(
-        'update',
-        'beneficiaries',
-        peerSharedPartyId,
-        {'_global_id': originGlobalId, 'name': 'P0 stale edit from device B'},
-        baseVersion: peerBaseVersion,
+      // The database transaction already creates the durable Outbox event.
+      // Assert its version instead of enqueueing a duplicate conflict event.
+      final peerPendingUpdates = await db.query(
+        "SELECT event_id,base_version,status,payload FROM sync_queue "
+        "WHERE table_name='beneficiaries' AND record_id=? AND status='pending' "
+        "ORDER BY id",
+        args: [peerSharedPartyId],
       );
+      expect(peerPendingUpdates, hasLength(1),
+          reason: 'يجب أن ينتج تعديل الجهاز B حدث Outbox واحداً فقط');
+      expect(peerPendingUpdates.single['base_version'], peerBaseVersion);
       await peerSync.push();
       final conflictRow = (await db.query(
         "SELECT event_id,status,conflict_version,last_error FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
