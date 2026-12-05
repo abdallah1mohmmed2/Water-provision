@@ -230,7 +230,7 @@ class SyncService {
             where: 'event_id=?',
             whereArgs: [eventId],
           );
-          if (nextStatus == 'acknowledged' || nextStatus == 'conflict') {
+          if (nextStatus == 'acknowledged') {
             final eventRows = await tx.query(
               'sync_queue',
               columns: ['table_name', 'record_id', 'payload'],
