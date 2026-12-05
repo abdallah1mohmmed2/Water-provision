@@ -24,7 +24,19 @@ class AppDatabase {
   /// Share a single open operation between concurrent UI/background callers.
   /// The previous getter could launch multiple openDatabase calls while _db was
   /// still null, then retain a handle closed by a backup/restore operation.
-  Future<Database> get db async {
+  Completer<void>? _maintenanceGate;
+
+  Future<Database> get db => _getDatabase(waitForMaintenance: true);
+
+  /// Bypasses the maintenance gate only for the exclusive restore operation.
+  Future<Database> get maintenanceDb => _getDatabase(waitForMaintenance: false);
+
+  Future<Database> _getDatabase({required bool waitForMaintenance}) async {
+    if (waitForMaintenance) {
+      while (_maintenanceGate != null) {
+        await _maintenanceGate!.future;
+      }
+    }
     final closing = _closing;
     if (closing != null) await closing;
     final current = _db;
@@ -41,6 +53,30 @@ class AppDatabase {
       return opened;
     } finally {
       if (identical(_opening, opening)) _opening = null;
+    }
+  }
+
+  /// Prevents new app/background callers from opening the database while a
+  /// file-level restore closes and replaces it.
+  Future<T> runExclusiveMaintenance<T>(Future<T> Function() action) async {
+    while (_maintenanceGate != null) {
+      await _maintenanceGate!.future;
+    }
+    final gate = Completer<void>();
+    _maintenanceGate = gate;
+    try {
+      final opening = _opening;
+      if (opening != null) {
+        try {
+          await opening;
+        } catch (_) {
+          // The maintenance action will report any subsequent open failure.
+        }
+      }
+      return await action();
+    } finally {
+      if (identical(_maintenanceGate, gate)) _maintenanceGate = null;
+      if (!gate.isCompleted) gate.complete();
     }
   }
 
