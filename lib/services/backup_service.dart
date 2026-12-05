@@ -266,78 +266,102 @@ class BackupService {
     String source, {
     Directory? rollbackDirectory,
   }) async {
-    final currentSettings = await accounting.database.query(
-      "SELECT value FROM settings WHERE key='system_type' LIMIT 1",
-    );
-    final expectedSystemType = currentSettings.isEmpty
-        ? 'diesel'
-        : '${currentSettings.first['value']}';
-    final check = await validateDatabaseFile(
-      source,
-      expectedSystemType: expectedSystemType,
-    );
-    if (check['valid'] != true) return {'restored': false, ...check};
-    final restoredSystemType = expectedSystemType;
+    final candidateCheck = await validateDatabaseFile(source);
+    if (candidateCheck['valid'] != true) {
+      return {'restored': false, ...candidateCheck};
+    }
 
-    final dbPath = await databasePath();
-    final current = File(dbPath);
-    final wal = File('$dbPath-wal');
-    final shm = File('$dbPath-shm');
-    final dir = rollbackDirectory ?? await getTemporaryDirectory();
-    final rollback = File(
-      p.join(
-        dir.path,
-        'ساقية_قبل_الاستعادة_${DateTime.now().millisecondsSinceEpoch}.db',
-      ),
-    );
-    // أنشئ نقطة الرجوع بعد تثبيت WAL وإغلاق الاتصال، لا قبل ذلك؛ وإلا قد تكون
-    // النسخة السابقة ناقصة عند استخدام وضع WAL.
-    await accounting.database.query('PRAGMA wal_checkpoint(TRUNCATE)');
-    await accounting.database.close();
-    if (await current.exists()) await current.copy(rollback.path);
-
-    try {
-      // لا يجوز أن تختلط النسخة الجديدة مع WAL/SHM قديمين من القاعدة السابقة.
-      // SQLite يعيد إنشاءهما عند الحاجة بعد فتح النسخة الجديدة.
-      if (await wal.exists()) await wal.delete();
-      if (await shm.exists()) await shm.delete();
-      await File(source).copy(dbPath);
-
-      // فتح قاعدة النسخة فعليًا قبل إعلان النجاح.
-      await accounting.database.db;
-      await accounting.database.query('PRAGMA wal_checkpoint(TRUNCATE)');
-      await accounting.database.close();
-      // افحص الملف وهو مغلق؛ فتحه للقراءة فقط ثم إغلاقه أثناء بقاء اتصال
-      // التطبيق مفتوحًا قد يغلق مقبض SQLite الذي يحتفظ به AppDatabase.
-      final installedCheck = await validateDatabaseFile(dbPath, expectedSystemType: restoredSystemType);
-      if (installedCheck['valid'] != true) {
-        throw StateError('${installedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}');
+    return accounting.database.runExclusiveMaintenance(() async {
+      // The exclusive gate blocks new UI/background DB acquisitions until the
+      // replacement, validation, and final reopen have all completed.
+      final liveDb = await accounting.database.maintenanceDb;
+      final currentSettings = await liveDb.query(
+        'settings',
+        columns: ['value'],
+        where: 'key=?',
+        whereArgs: ['system_type'],
+        limit: 1,
+      );
+      final expectedSystemType = currentSettings.isEmpty
+          ? 'diesel'
+          : '${currentSettings.first['value']}';
+      if (candidateCheck['system_type'] != expectedSystemType) {
+        return {
+          'restored': false,
+          'valid': false,
+          'error': 'النسخة تخص منظومة ${candidateCheck['system_type']} بينما هذه المحطة تعمل على $expectedSystemType',
+        };
       }
-      await accounting.database.db;
-      await accounting.database.insert('backup_records', {
-        'path': source,
-        'created_at': DateTime.now().toIso8601String(),
-        'status': 'restored',
-        'notes': 'تم استعادة قاعدة SQLite والتحقق منها؛ نوع المنظومة: $restoredSystemType',
-      });
-      return {'restored': true, 'path': source, 'system_type': restoredSystemType};
-    } catch (e) {
+
+      final dbPath = await databasePath();
+      final current = File(dbPath);
+      final wal = File('$dbPath-wal');
+      final shm = File('$dbPath-shm');
+      final dir = rollbackDirectory ?? await getTemporaryDirectory();
+      final rollback = File(
+        p.join(
+          dir.path,
+          'ساقية_قبل_الاستعادة_${DateTime.now().millisecondsSinceEpoch}.db',
+        ),
+      );
+
+      await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+      await accounting.database.close();
+      if (await current.exists()) await current.copy(rollback.path);
+
       try {
-        await accounting.database.close();
         if (await wal.exists()) await wal.delete();
         if (await shm.exists()) await shm.delete();
-        if (await rollback.exists()) await rollback.copy(dbPath);
-        final rollbackWal = File('${rollback.path}-wal');
-        final rollbackShm = File('${rollback.path}-shm');
-        if (await rollbackWal.exists()) await rollbackWal.copy('$dbPath-wal');
-        if (await rollbackShm.exists()) await rollbackShm.copy('$dbPath-shm');
-        await accounting.database.db;
-      } catch (_) {}
-      return {
-        'restored': false,
-        'error': 'فشل الاسترجاع وتمت استعادة قاعدة البيانات السابقة: $e',
-      };
-    }
+        await File(source).copy(dbPath);
+
+        final installed = await accounting.database.maintenanceDb;
+        await installed.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        await accounting.database.close();
+
+        final installedCheck = await validateDatabaseFile(
+          dbPath,
+          expectedSystemType: expectedSystemType,
+        );
+        if (installedCheck['valid'] != true) {
+          throw StateError(
+            '${installedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}',
+          );
+        }
+
+        final reopened = await accounting.database.maintenanceDb;
+        await reopened.insert('backup_records', {
+          'path': source,
+          'created_at': DateTime.now().toIso8601String(),
+          'status': 'restored',
+          'notes': 'تم استعادة قاعدة SQLite والتحقق منها؛ نوع المنظومة: $expectedSystemType',
+        });
+        return {
+          'restored': true,
+          'path': source,
+          'system_type': expectedSystemType,
+        };
+      } catch (e) {
+        try {
+          await accounting.database.close();
+          if (await wal.exists()) await wal.delete();
+          if (await shm.exists()) await shm.delete();
+          if (await rollback.exists()) await rollback.copy(dbPath);
+          final rollbackWal = File('${rollback.path}-wal');
+          final rollbackShm = File('${rollback.path}-shm');
+          if (await rollbackWal.exists()) {
+            await rollbackWal.copy('$dbPath-wal');
+          }
+          if (await rollbackShm.exists()) {
+            await rollbackShm.copy('$dbPath-shm');
+          }
+          await accounting.database.maintenanceDb;
+        } catch (_) {}
+        return {
+          'restored': false,
+          'error': 'فشل الاسترجاع وتمت استعادة قاعدة البيانات السابقة: $e',
+        };
+      }
+    });
   }
 
   Future<List<Map<String, Object?>>> history() => accounting.database.query(
