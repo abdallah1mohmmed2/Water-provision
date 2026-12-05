@@ -725,8 +725,16 @@ void main() {
       await db.close();
       await databaseFactory.setDatabasesPath(origin.path);
       await db.db;
-      await originSync.pull();
+      final mergedInboxCount = await originSync.pull();
+      expect(mergedInboxCount, greaterThan(0),
+          reason: 'يجب أن يصل حدث الدمج من الجهاز B إلى Inbox الجهاز A');
       while (await originSync.applyInbox() > 0) {}
+      final mergedServerVersion = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(mergedServerVersion.single['server_version'], 3,
+          reason: 'يجب أن يثبت الجهاز A الإصدار الثالث بعد الدمج');
       final convergedOrigin = await db.query(
         'beneficiaries',
         columns: ['name'],
