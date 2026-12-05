@@ -3,7 +3,9 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:dart_jsonwebtoken/dart_jsonwebtoken.dart';
+import 'package:shelf/shelf.dart';
 import 'package:shelf/shelf_io.dart' as io;
+import 'package:shelf_router/shelf_router.dart';
 import 'package:sqlite3/sqlite3.dart';
 import '../lib/server.dart';
 
@@ -28,8 +30,26 @@ Future<void> main(List<String> args) async {
     WHERE table_name IN ('accounts','pumps','cashboxes','payment_methods','workers','partners')""",
   );
   db.execute('PRAGMA foreign_keys=ON');
+  // Test-only diagnostics on the disposable fixture; never mounted in production.
+  final diagnostics = Router()
+    ..get('/api/v1/__test/sync-debug', (Request request) {
+      final entityKey = request.url.queryParameters['entity_key'];
+      if (entityKey == null || entityKey.isEmpty) {
+        return Response(400, body: 'entity_key is required');
+      }
+      final versions = db.select(
+        "SELECT station_id,entity_type,entity_key,version FROM sync_entity_versions WHERE station_id=1 AND entity_type='beneficiaries' AND entity_key=?",
+        [entityKey],
+      );
+      final events = db.select(
+        "SELECT server_sequence,event_id,source_device,entity_type,entity_key,operation,base_version,server_version,status,payload_json FROM sync_event_log WHERE station_id=1 AND entity_type='beneficiaries' AND entity_key=? ORDER BY server_sequence",
+        [entityKey],
+      );
+      return Response.ok(jsonEncode({'versions': versions, 'events': events}),
+          headers: {'content-type': 'application/json; charset=utf-8'});
+    });
   final listener = await io.serve(
-    server.router(),
+    Cascade().add(server.router()).add(diagnostics).handler,
     InternetAddress.loopbackIPv4,
     0,
   );
