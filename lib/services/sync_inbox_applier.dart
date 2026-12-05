@@ -182,21 +182,21 @@ class SyncInboxApplier {
       if (((pending.first['n'] as num?)?.toInt() ?? 0) > 0) {
         return InboxApplyResult.conflict;
       }
-    } else {
-      // Identity rows can be absent on databases upgraded from older sync
-      // schemas. Match the immutable global ID in queued payloads as a safe
-      // fallback rather than treating the record as clean.
-      final queued = await tx.query(
-        'sync_queue',
-        columns: ['payload'],
-        where: "table_name=? AND status IN ('pending','sending','conflict')",
-        whereArgs: [table],
-      );
-      for (final row in queued) {
-        final queuedPayload = jsonDecode(row['payload'] as String);
-        if (queuedPayload is Map && queuedPayload['_global_id'] == globalId) {
-          return InboxApplyResult.conflict;
-        }
+    }
+
+    // Also match by global ID, even when a stale or incomplete local identity
+    // mapping exists. Queue record IDs are device-local; the global ID is the
+    // cross-device identity and is the authoritative conflict key.
+    final queued = await tx.query(
+      'sync_queue',
+      columns: ['payload'],
+      where: "table_name=? AND status IN ('pending','sending','conflict')",
+      whereArgs: [table],
+    );
+    for (final row in queued) {
+      final queuedPayload = jsonDecode(row['payload'] as String);
+      if (queuedPayload is Map && queuedPayload['_global_id'] == globalId) {
+        return InboxApplyResult.conflict;
       }
     }
 
