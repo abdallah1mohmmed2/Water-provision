@@ -639,8 +639,8 @@ void main() {
       await db.update(
         'beneficiaries',
         {'name': 'P0 newer edit from device A'},
-        where: 'id=?',
-        whereArgs: [originPartyId],
+        'id=?',
+        [originPartyId],
       );
       await originSync.enqueue(
         'update',
@@ -669,8 +669,8 @@ void main() {
       await db.update(
         'beneficiaries',
         {'name': 'P0 stale edit from device B'},
-        where: 'id=?',
-        whereArgs: [peerSharedPartyId],
+        'id=?',
+        [peerSharedPartyId],
       );
       await peerSync.enqueue(
         'update',
@@ -686,7 +686,7 @@ void main() {
       )).single;
       expect(conflictRow['status'], 'conflict');
       expect(conflictRow['conflict_version'], 2);
-      expect('\${conflictRow['last_error']}', contains('تعارض'));
+      expect('${conflictRow['last_error']}', contains('تعارض'));
 
       // The winning v2 event reaches B, but cannot overwrite B's unsaved edit.
       await peerSync.pull();
@@ -694,8 +694,8 @@ void main() {
       final heldLocalValue = await db.query(
         'beneficiaries',
         columns: ['name'],
-        where: 'id=?',
-        whereArgs: [peerSharedPartyId],
+        'id=?',
+        [peerSharedPartyId],
       );
       expect(heldLocalValue.single['name'], 'P0 stale edit from device B');
       final inboxConflict = await db.query(
@@ -730,8 +730,8 @@ void main() {
       final convergedOrigin = await db.query(
         'beneficiaries',
         columns: ['name'],
-        where: 'id=?',
-        whereArgs: [originPartyId],
+        'id=?',
+        [originPartyId],
       );
       expect(convergedOrigin.single['name'], 'P0 merged edit from both devices');
       await db.close();
@@ -740,8 +740,8 @@ void main() {
       final convergedPeer = await db.query(
         'beneficiaries',
         columns: ['name'],
-        where: 'id=?',
-        whereArgs: [peerSharedPartyId],
+        'id=?',
+        [peerSharedPartyId],
       );
       expect(convergedPeer.single['name'], 'P0 merged edit from both devices');
       expect(await db.query('PRAGMA integrity_check').then((r) => r.single.values.single), 'ok');
