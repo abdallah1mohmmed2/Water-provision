@@ -717,7 +717,8 @@ void main() {
         expect(button, findsOneWidget);
         await tester.ensureVisible(button);
         await tester.tap(button);
-        await tester.pumpAndSettle();
+        // The destination page may contain an indeterminate progress indicator.
+        // Do not wait for every animation to settle; wait for the actual form.
         await waitForUi(
           tester,
           () => find.text('الاسم').evaluate().isNotEmpty,
