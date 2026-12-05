@@ -630,6 +630,120 @@ void main() {
         await db.query('beneficiaries', where: 'name=?', whereArgs: ['P0 peer offline then reconnect']),
         hasLength(1),
       );
+      // Device A updates the shared beneficiary while device B still holds v1.
+      final originPartyId = (returnedPeerRecord.single['id'] as num).toInt();
+      final originGlobalId = (await db.query(
+        "SELECT global_id FROM sync_global_identities WHERE table_name='beneficiaries' AND local_id=?",
+        args: [originPartyId],
+      )).single['global_id'] as String;
+      await db.update(
+        'beneficiaries',
+        {'name': 'P0 newer edit from device A'},
+        where: 'id=?',
+        whereArgs: [originPartyId],
+      );
+      await originSync.enqueue(
+        'update',
+        'beneficiaries',
+        originPartyId,
+        {'_global_id': originGlobalId, 'name': 'P0 newer edit from device A'},
+        baseVersion: 1,
+      );
+      await originSync.push();
+      final originVersion = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(originVersion.single['server_version'], 2);
+
+      // Device B edits the same record from its stale v1 copy.
+      await db.close();
+      await databaseFactory.setDatabasesPath(peer.path);
+      await db.db;
+      final peerSharedParty = (await db.query(
+        'beneficiaries',
+        where: 'name=?',
+        whereArgs: ['P0 actual origin party'],
+      )).single;
+      final peerSharedPartyId = (peerSharedParty['id'] as num).toInt();
+      await db.update(
+        'beneficiaries',
+        {'name': 'P0 stale edit from device B'},
+        where: 'id=?',
+        whereArgs: [peerSharedPartyId],
+      );
+      await peerSync.enqueue(
+        'update',
+        'beneficiaries',
+        peerSharedPartyId,
+        {'_global_id': originGlobalId, 'name': 'P0 stale edit from device B'},
+        baseVersion: 1,
+      );
+      await peerSync.push();
+      final conflictRow = (await db.query(
+        "SELECT event_id,status,conflict_version,last_error FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
+        args: [peerSharedPartyId],
+      )).single;
+      expect(conflictRow['status'], 'conflict');
+      expect(conflictRow['conflict_version'], 2);
+      expect('\${conflictRow['last_error']}', contains('تعارض'));
+
+      // The winning v2 event reaches B, but cannot overwrite B's unsaved edit.
+      await peerSync.pull();
+      expect(await peerSync.applyInbox(), 0);
+      final heldLocalValue = await db.query(
+        'beneficiaries',
+        columns: ['name'],
+        where: 'id=?',
+        whereArgs: [peerSharedPartyId],
+      );
+      expect(heldLocalValue.single['name'], 'P0 stale edit from device B');
+      final inboxConflict = await db.query(
+        "SELECT status FROM sync_inbox WHERE entity_type='beneficiaries' AND entity_key=? ORDER BY server_sequence DESC LIMIT 1",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(inboxConflict.single['status'], 'conflict');
+
+      // Explicitly merge the local intent with the winning server version.
+      await peerSync.resolveConflict(
+        conflictRow['event_id'] as String,
+        resolvedPayload: {
+          '_global_id': originGlobalId,
+          'name': 'P0 merged edit from both devices',
+        },
+      );
+      await peerSync.push();
+      expect(
+        await db.query(
+          "SELECT status FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
+          args: [peerSharedPartyId],
+        ).then((rows) => rows.single['status']),
+        'acknowledged',
+      );
+
+      // A receives v3; both clients converge to the explicitly merged value.
+      await db.close();
+      await databaseFactory.setDatabasesPath(origin.path);
+      await db.db;
+      await originSync.pull();
+      while (await originSync.applyInbox() > 0) {}
+      final convergedOrigin = await db.query(
+        'beneficiaries',
+        columns: ['name'],
+        where: 'id=?',
+        whereArgs: [originPartyId],
+      );
+      expect(convergedOrigin.single['name'], 'P0 merged edit from both devices');
+      await db.close();
+      await databaseFactory.setDatabasesPath(peer.path);
+      await db.db;
+      final convergedPeer = await db.query(
+        'beneficiaries',
+        columns: ['name'],
+        where: 'id=?',
+        whereArgs: [peerSharedPartyId],
+      );
+      expect(convergedPeer.single['name'], 'P0 merged edit from both devices');
       expect(await db.query('PRAGMA integrity_check').then((r) => r.single.values.single), 'ok');
       expect(await db.query('PRAGMA foreign_key_check'), isEmpty);
     },
