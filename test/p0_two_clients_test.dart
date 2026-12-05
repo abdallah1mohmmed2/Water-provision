@@ -667,7 +667,7 @@ void main() {
       );
       expect(originUpdateStatus.single['status'], 'acknowledged',
           reason: 'يجب قبول تعديل الجهاز A قبل اختبار تعديل الجهاز B القديم. '
-              'baseVersion=$originBaseVersion; localVersion=$originVersion; '
+              'baseVersion=$originBaseVersion; localVersion=$originKnownVersionRows; '
               'queue=$originUpdateStatus; server=$originDebug');
       final originVersion = await db.query(
         "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
