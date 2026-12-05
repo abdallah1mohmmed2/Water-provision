@@ -113,21 +113,10 @@ class SyncInboxApplier {
     }
 
     final entityKey = '$table:$globalId';
-    final versionRows = await tx.query(
-      'sync_entity_versions',
-      columns: ['server_version'],
-      where: 'entity_type=? AND entity_key=?',
-      whereArgs: [table, entityKey],
-      limit: 1,
-    );
-    final currentVersion = versionRows.isEmpty
-        ? 0
-        : (versionRows.single['server_version'] as num).toInt();
-    if (serverVersion <= currentVersion) return InboxApplyResult.applied;
-    if (serverVersion != currentVersion + 1) {
-      throw StateError('تسلسل إصدار $table غير مكتمل.');
-    }
 
+    // Resolve the local row and protect unsent local intent BEFORE the
+    // duplicate/old-version fast path. A conflict response must never allow
+    // an incoming event to overwrite the edit that caused that conflict.
     final identityRows = await tx.query(
       'sync_global_identities',
       columns: ['local_id', 'retired_at'],
@@ -193,6 +182,37 @@ class SyncInboxApplier {
       if (((pending.first['n'] as num?)?.toInt() ?? 0) > 0) {
         return InboxApplyResult.conflict;
       }
+    } else {
+      // Identity rows can be absent on databases upgraded from older sync
+      // schemas. Match the immutable global ID in queued payloads as a safe
+      // fallback rather than treating the record as clean.
+      final queued = await tx.query(
+        'sync_queue',
+        columns: ['payload'],
+        where: "table_name=? AND status IN ('pending','sending','conflict')",
+        whereArgs: [table],
+      );
+      for (final row in queued) {
+        final queuedPayload = jsonDecode(row['payload'] as String);
+        if (queuedPayload is Map && queuedPayload['_global_id'] == globalId) {
+          return InboxApplyResult.conflict;
+        }
+      }
+    }
+
+    final versionRows = await tx.query(
+      'sync_entity_versions',
+      columns: ['server_version'],
+      where: 'entity_type=? AND entity_key=?',
+      whereArgs: [table, entityKey],
+      limit: 1,
+    );
+    final currentVersion = versionRows.isEmpty
+        ? 0
+        : (versionRows.single['server_version'] as num).toInt();
+    if (serverVersion <= currentVersion) return InboxApplyResult.applied;
+    if (serverVersion != currentVersion + 1) {
+      throw StateError('تسلسل إصدار $table غير مكتمل.');
     }
 
     if (operation == 'delete') {
