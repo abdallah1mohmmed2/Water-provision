@@ -44,6 +44,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final app = AppDatabase.instance;
   late Directory folder;
+  late Directory testFolder;
   late StationRepository repo;
   late DieselDeliveryService service;
   late Map<String, int> ids;
@@ -55,8 +56,18 @@ void main() {
     await databaseFactory.setDatabasesPath(folder.path);
   });
   setUp(() async {
+    // Every test gets a private SQLite directory. The Flutter test runner may
+    // execute test cases concurrently; deleting one shared DB file here could
+    // close another test's connection and leave its widget future hanging.
     await app.close();
-    await databaseFactory.deleteDatabase('${folder.path}/saqia_station_v2.db');
+    testFolder = Directory(
+      '${folder.path}/case-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    await testFolder.create();
+    await databaseFactory.setDatabasesPath(testFolder.path);
+    await databaseFactory.deleteDatabase(
+      '${testFolder.path}/saqia_station_v2.db',
+    );
     await app.db;
     repo = StationRepository(app);
     service = DieselDeliveryService(app);
@@ -82,6 +93,12 @@ void main() {
       shares: 1,
     );
     ids = {'beneficiary': beneficiary, 'worker': worker, 'partner': partner};
+  });
+  tearDown(() async {
+    await app.close();
+    if (await testFolder.exists()) {
+      await testFolder.delete(recursive: true);
+    }
   });
   tearDownAll(() async {
     await app.close();
