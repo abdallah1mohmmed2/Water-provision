@@ -18,12 +18,33 @@ class AppDatabase {
   final _irrigationChanges = StreamController<void>.broadcast();
   Stream<void> get irrigationChanges => _irrigationChanges.stream;
   Database? _db;
+  Future<Database>? _opening;
+  Future<void>? _closing;
+
+  /// Share a single open operation between concurrent UI/background callers.
+  /// The previous getter could launch multiple openDatabase calls while _db was
+  /// still null, then retain a handle closed by a backup/restore operation.
   Future<Database> get db async {
-    // A restore/backup flow can close SQLite through a lower-level handle.
-    // Never reuse a stale closed handle: reopen it before returning to any
-    // queued backup or settings operation.
-    if (_db != null && _db!.isOpen) return _db!;
-    _db = null;
+    final closing = _closing;
+    if (closing != null) await closing;
+    final current = _db;
+    if (current != null && current.isOpen) return current;
+
+    final pending = _opening;
+    if (pending != null) return pending;
+
+    final opening = _openDatabase();
+    _opening = opening;
+    try {
+      final opened = await opening;
+      _db = opened;
+      return opened;
+    } finally {
+      if (identical(_opening, opening)) _opening = null;
+    }
+  }
+
+  Future<Database> _openDatabase() async {
     if (kIsWeb) {
       databaseFactory = databaseFactoryFfiWeb;
     } else if (defaultTargetPlatform == TargetPlatform.windows ||
@@ -34,7 +55,7 @@ class AppDatabase {
     }
     final dir = await getDatabasesPath();
     final path = p.join(dir, 'saqia_station_v2.db');
-    _db = await openDatabase(
+    return openDatabase(
       path,
       version: 46,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
@@ -52,7 +73,6 @@ class AppDatabase {
         await GlobalIdentity.ensure(d);
       },
     );
-    return _db!;
   }
 
   Future<void> _ensureStationSettingsSchema(Database d) async {
@@ -1289,9 +1309,26 @@ class AppDatabase {
     return committed;
   }
   Future<void> close() async {
+    final alreadyClosing = _closing;
+    if (alreadyClosing != null) {
+      await alreadyClosing;
+      return;
+    }
+    final opening = _opening;
+    if (opening != null) {
+      try { await opening; } catch (_) {}
+    }
     final d = _db;
     _db = null;
-    if (d != null) await d.close();
+    if (d == null || !d.isOpen) return;
+
+    final closing = d.close();
+    _closing = closing;
+    try {
+      await closing;
+    } finally {
+      if (identical(_closing, closing)) _closing = null;
+    }
   }
 
   Future<void> auditTx(
