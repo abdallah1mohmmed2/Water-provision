@@ -571,6 +571,67 @@ void main() {
       await peerSync.pull();
       expect(await peerSync.applyInbox(), 0);
       expect(await db.query('sync_queue'), isEmpty);
+
+      // Device B creates a local change while its network endpoint is unavailable.
+      final peerOnlyId = await db.insert('beneficiaries', {
+        'name': 'P0 peer offline then reconnect',
+        'created_at': now.toIso8601String(),
+        'updated_at': now.toIso8601String(),
+      });
+      final offlineSync = SyncService.withInboxHandler(
+        ApiClient('http://127.0.0.1:1', token: connection['token'] as String),
+        database: db,
+        applyIncoming: SyncInboxApplier.apply,
+      );
+      await expectLater(offlineSync.push(), throwsA(anything));
+      final queuedOffline = await db.query(
+        "SELECT id,status,attempts,event_id FROM sync_queue WHERE table_name='beneficiaries' AND record_id=?",
+        args: [peerOnlyId],
+      );
+      expect(queuedOffline, hasLength(1));
+      expect(queuedOffline.single['status'], 'pending');
+      expect(queuedOffline.single['attempts'], 1);
+      final offlineEventId = queuedOffline.single['event_id'];
+
+      // Reconnect: the exact durable event is accepted, not recreated.
+      await peerSync.push();
+      expect(await db.query("SELECT * FROM sync_queue WHERE status<>'acknowledged'"), isEmpty);
+      final acknowledged = await db.query(
+        'SELECT event_id,status FROM sync_queue WHERE id=?',
+        args: [queuedOffline.single['id']],
+      );
+      expect(acknowledged.single['event_id'], offlineEventId);
+      expect(acknowledged.single['status'], 'acknowledged');
+      await peerSync.push();
+      expect(await db.query("SELECT * FROM sync_queue WHERE status<>'acknowledged'"), isEmpty);
+
+      // Device A pulls the peer's change and applies it to its own database.
+      await db.close();
+      await databaseFactory.setDatabasesPath(origin.path);
+      await db.db;
+      final originInboxSync = SyncService.withInboxHandler(
+        newClient(),
+        database: db,
+        applyIncoming: SyncInboxApplier.apply,
+      );
+      await originInboxSync.pull();
+      while (await originInboxSync.applyInbox() > 0) {}
+      final returnedPeerRecord = await db.query(
+        'beneficiaries',
+        where: 'name=?',
+        whereArgs: ['P0 peer offline then reconnect'],
+      );
+      expect(returnedPeerRecord, hasLength(1));
+      expect(returnedPeerRecord.single['id'], isNot(peerOnlyId));
+      expect(await db.query("SELECT * FROM sync_inbox WHERE status<>'applied'"), isEmpty);
+      expect(await originInboxSync.pull(), 0);
+      while (await originInboxSync.applyInbox() > 0) {}
+      expect(
+        await db.query('beneficiaries', where: 'name=?', whereArgs: ['P0 peer offline then reconnect']),
+        hasLength(1),
+      );
+      expect(await db.query('PRAGMA integrity_check').then((r) => r.single.values.single), 'ok');
+      expect(await db.query('PRAGMA foreign_key_check'), isEmpty);
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );
