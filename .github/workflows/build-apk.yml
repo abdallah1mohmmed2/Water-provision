@@ -101,5 +101,11 @@ jobs:
       - name: Isolated database close and restore-lock lifecycle regressions
         run: flutter test test/database_maintenance_lock_test.dart --timeout 2m --reporter expanded
 
+      - name: Isolated restore under concurrent SQLite reads and writes
+        run: flutter test test/restore_concurrent_access_test.dart --timeout 3m --reporter expanded
+
+      - name: Isolated two-device stale-write conflict regression
+        working-directory: ./server
+        run: dart test test/sync_protocol_test.dart --timeout 3m
       - name: Flutter tests
         run: timeout 20m flutter test --timeout 90s --reporter expanded
