@@ -694,8 +694,8 @@ void main() {
       final heldLocalValue = await db.query(
         'beneficiaries',
         columns: ['name'],
-        'id=?',
-        [peerSharedPartyId],
+        where: 'id=?',
+        whereArgs: [peerSharedPartyId],
       );
       expect(heldLocalValue.single['name'], 'P0 stale edit from device B');
       final inboxConflict = await db.query(
@@ -730,8 +730,8 @@ void main() {
       final convergedOrigin = await db.query(
         'beneficiaries',
         columns: ['name'],
-        'id=?',
-        [originPartyId],
+        where: 'id=?',
+        whereArgs: [originPartyId],
       );
       expect(convergedOrigin.single['name'], 'P0 merged edit from both devices');
       await db.close();
@@ -740,8 +740,8 @@ void main() {
       final convergedPeer = await db.query(
         'beneficiaries',
         columns: ['name'],
-        'id=?',
-        [peerSharedPartyId],
+        where: 'id=?',
+        whereArgs: [peerSharedPartyId],
       );
       expect(convergedPeer.single['name'], 'P0 merged edit from both devices');
       expect(await db.query('PRAGMA integrity_check').then((r) => r.single.values.single), 'ok');
