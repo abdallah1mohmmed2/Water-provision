@@ -66,4 +66,30 @@ void main() {
     expect(reopened.isOpen, isTrue);
     expect(await reopened.rawQuery('SELECT 1'), isNotEmpty);
   });
+
+  test('concurrent database access shares one handle and reopens after close',
+      () async {
+    final handles = await Future.wait(
+      List.generate(12, (_) => appDatabase.db),
+    );
+    final first = handles.first;
+    expect(first.isOpen, isTrue);
+    for (final handle in handles) {
+      expect(identical(handle, first), isTrue);
+    }
+
+    // Multiple lifecycle callers may request shutdown at the same time.
+    await Future.wait([
+      appDatabase.close(),
+      appDatabase.close(),
+      appDatabase.close(),
+    ]);
+    expect(first.isOpen, isFalse);
+
+    final reopened = await appDatabase.db;
+    expect(reopened.isOpen, isTrue);
+    expect(identical(reopened, first), isFalse);
+    expect(await reopened.rawQuery('SELECT 1'), isNotEmpty);
+  });
+
 }
