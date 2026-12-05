@@ -731,7 +731,13 @@ void main() {
           find.byType(DropdownButtonFormField<int>).first,
         );
         expect(personSelector.initialValue, target);
-        expect(find.text('إضافة تسليم ديزل'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('إضافة تسليم ديزل'),
+          ),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },
