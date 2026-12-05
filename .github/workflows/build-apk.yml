@@ -95,5 +95,11 @@ jobs:
       - name: Test Google Drive backup service independently
         run: flutter test test/personal_drive_backup_service_test.dart --timeout 20s --reporter expanded
 
+      - name: Isolated real uploaded-database migration regression
+        run: flutter test test/database_uploaded_station_upgrade_test.dart --timeout 3m --reporter expanded
+
+      - name: Isolated database close and restore-lock lifecycle regressions
+        run: flutter test test/database_maintenance_lock_test.dart --timeout 2m --reporter expanded
+
       - name: Flutter tests
         run: timeout 20m flutter test --timeout 90s --reporter expanded
