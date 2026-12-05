@@ -725,6 +725,9 @@ void main() {
       await db.close();
       await databaseFactory.setDatabasesPath(origin.path);
       await db.db;
+      final activeOriginBeneficiaryQueue = await db.query(
+        "SELECT id,event_id,record_id,status,payload FROM sync_queue WHERE table_name='beneficiaries' AND status IN ('pending','sending','conflict') ORDER BY id",
+      );
       final mergedInboxCount = await originSync.pull();
       expect(mergedInboxCount, greaterThan(0),
           reason: 'يجب أن يصل حدث الدمج من الجهاز B إلى Inbox الجهاز A');
@@ -745,7 +748,7 @@ void main() {
       expect(
         mergedInboxRows.singleWhere((row) => row['server_version'] == 3)['status'],
         'applied',
-        reason: 'يجب تطبيق حدث الدمج v3 على الجهاز A؛ الأحداث: $mergedInboxRows',
+        reason: 'يجب تطبيق حدث الدمج v3 على الجهاز A؛ الأحداث: $mergedInboxRows؛ طابور المستفيدين المحلي النشط: $activeOriginBeneficiaryQueue',
       );
       expect(mergedServerVersion.single['server_version'], 3,
           reason: 'يجب أن يثبت الجهاز A الإصدار الثالث بعد الدمج');
