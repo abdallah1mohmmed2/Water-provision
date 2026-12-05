@@ -729,9 +729,23 @@ void main() {
       expect(mergedInboxCount, greaterThan(0),
           reason: 'يجب أن يصل حدث الدمج من الجهاز B إلى Inbox الجهاز A');
       while (await originSync.applyInbox() > 0) {}
+      final mergedInboxRows = await db.query(
+        "SELECT event_id,server_version,source_device,status,last_error FROM sync_inbox WHERE entity_type='beneficiaries' AND entity_key=? ORDER BY server_sequence",
+        args: ['beneficiaries:$originGlobalId'],
+      );
       final mergedServerVersion = await db.query(
         "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
         args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(
+        mergedInboxRows.where((row) => row['server_version'] == 3),
+        hasLength(1),
+        reason: 'يجب أن يصل حدث الدمج v3 إلى Inbox الجهاز A؛ الأحداث: $mergedInboxRows',
+      );
+      expect(
+        mergedInboxRows.singleWhere((row) => row['server_version'] == 3)['status'],
+        'applied',
+        reason: 'يجب تطبيق حدث الدمج v3 على الجهاز A؛ الأحداث: $mergedInboxRows',
       );
       expect(mergedServerVersion.single['server_version'], 3,
           reason: 'يجب أن يثبت الجهاز A الإصدار الثالث بعد الدمج');
