@@ -38,17 +38,18 @@ class BackupService {
     final rawStationName = stationRows.isEmpty ? '' : '${stationRows.first['value']}';
     final stationName = rawStationName.trim().replaceAll(RegExp(r'[\\/:*?\"<>|\\\\]'), '_');
 
-    // تثبيت ملف SQLite قبل نسخه، ثم إغلاق الاتصال حتى لا ننسخ حالة WAL ناقصة.
-    await accounting.database.query('PRAGMA wal_checkpoint(TRUNCATE)');
-    await accounting.database.close();
-
+    // خذ snapshot متسقة عبر SQLite نفسها (تشمل معاملات WAL المكتملة)
+    // دون إغلاق اتصال قاعدة التطبيق. الإغلاق السابق كان يسبب database_closed
+    // عندما يقرأ قفل الشاشة أو أي واجهة أثناء مهمة النسخ الخلفية.
+    final liveDb = await accounting.database.db;
     final dir = await getTemporaryDirectory();
     final createdAt = DateTime.now();
     final name = 'نسخة_${stationName.isEmpty ? 'المنظومة' : stationName}_${_backupTimestamp(createdAt)}.db';
     final target = File(p.join(dir.path, name));
+    if (await target.exists()) await target.delete();
     var completed = false;
     try {
-      await source.copy(target.path);
+      await liveDb.execute('VACUUM INTO ?', [target.path]);
       // Store this backup's manifest in the snapshot, not the live database.
       final snapshotDb = await openDatabase(target.path);
       try {
@@ -73,9 +74,7 @@ class BackupService {
       }
       completed = true;
     } finally {
-      // createDatabaseBackup must never leave the live application DB closed.
-      // Reopen it on both success and failure before returning/propagating.
-      await accounting.database.db;
+      // The live connection remains open throughout snapshot creation.
       if (!completed && await target.exists()) {
         await target.delete();
       }
