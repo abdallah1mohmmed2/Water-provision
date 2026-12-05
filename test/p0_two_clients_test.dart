@@ -721,10 +721,16 @@ void main() {
       expect(peerPendingUpdates.single['base_version'], peerBaseVersion);
       await peerSync.push();
       final conflictRow = (await db.query(
-        "SELECT event_id,status,conflict_version,last_error FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
+        "SELECT event_id,status,base_version,conflict_version,last_error,payload FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
         args: [peerSharedPartyId],
       )).single;
-      expect(conflictRow['status'], 'conflict');
+      final peerConflictDebug = await newClient().get(
+        '/__test/sync-debug?entity_key=beneficiaries:$originGlobalId',
+      );
+      expect(conflictRow['status'], 'conflict',
+          reason: 'يجب رفض تعديل B بإصدار قديم. peerBaseVersion=$peerBaseVersion; '
+              'winningVersion=$winningVersion; queue=$conflictRow; '
+              'server=$peerConflictDebug');
       expect(conflictRow['conflict_version'], winningVersion);
       expect('${conflictRow['last_error']}', contains('تعارض'));
 
