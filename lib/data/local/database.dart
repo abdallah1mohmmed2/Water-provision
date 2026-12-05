@@ -39,6 +39,13 @@ class AppDatabase {
     }
     final closing = _closing;
     if (closing != null) await closing;
+    // Maintenance may have started while this caller was awaiting a close.
+    // Re-check before returning or opening a handle.
+    if (waitForMaintenance) {
+      while (_maintenanceGate != null) {
+        await _maintenanceGate!.future;
+      }
+    }
     final current = _db;
     if (current != null && current.isOpen) return current;
 
