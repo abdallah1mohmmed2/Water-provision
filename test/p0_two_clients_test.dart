@@ -650,13 +650,19 @@ void main() {
         'id=?',
         [originPartyId],
       );
-      await originSync.enqueue(
-        'update',
-        'beneficiaries',
-        originPartyId,
-        {'_global_id': originGlobalId, 'name': 'P0 newer edit from device A'},
-        baseVersion: originBaseVersion,
+      // AppDatabase.update captures the SQL trigger change and writes one
+      // durable Outbox event in the same transaction. Do not enqueue a second
+      // copy manually: that duplicate would be accepted once, then correctly
+      // rejected as stale by the server.
+      final originPendingUpdates = await db.query(
+        "SELECT id,base_version,status,payload FROM sync_queue "
+        "WHERE table_name='beneficiaries' AND record_id=? AND status='pending' "
+        "ORDER BY id",
+        args: [originPartyId],
       );
+      expect(originPendingUpdates, hasLength(1),
+          reason: 'يجب أن ينتج تعديل الجهاز A حدث Outbox واحداً فقط');
+      expect(originPendingUpdates.single['base_version'], originBaseVersion);
       await originSync.push();
       final originUpdateStatus = await db.query(
         "SELECT status FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
