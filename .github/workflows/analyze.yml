@@ -39,6 +39,9 @@ jobs:
       - name: Test Firebase activation gate
         run: flutter test test/firebase_access_gate_test.dart
 
+      - name: Verify two-client conflict resolution regression
+        run: flutter test test/p0_two_clients_test.dart --reporter expanded
+
       - name: Run audio feedback and local preference tests
         run: flutter test test/audio_feedback_service_test.dart test/audio_feedback_persistence_test.dart
 
