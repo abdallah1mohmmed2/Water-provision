@@ -1,0 +1,88 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+import 'package:saqia_station/data/local/database.dart';
+import 'package:saqia_station/domain/accounting/accounting_service.dart';
+import 'package:saqia_station/services/backup_service.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  final database = AppDatabase.instance;
+  late Directory root;
+  late Directory rollback;
+  late File snapshot;
+
+  setUpAll(() async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    root = await Directory.systemTemp.createTemp('saqia_restore_race_');
+    rollback = await Directory('${root.path}/rollback').create();
+    await Directory('${root.path}/live').create();
+    await databaseFactory.setDatabasesPath('${root.path}/live');
+    await database.db;
+    await database.transaction((tx) async {
+      await tx.execute('CREATE TABLE restore_concurrency_probe (id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT NOT NULL)');
+      await tx.insert('restore_concurrency_probe', {'value': 'snapshot'});
+    }, captureSync: false);
+    final service = BackupService(AccountingService(database));
+    final path = await service.databasePath();
+    await database.query('PRAGMA wal_checkpoint(TRUNCATE)');
+    await database.close();
+    snapshot = await File(path).copy('${root.path}/restore-source.db');
+    await database.db;
+  });
+
+  tearDownAll(() async {
+    await database.close();
+    await root.delete(recursive: true);
+  });
+
+  test('restore gates concurrent reads and writes without database_closed', () async {
+    final service = BackupService(AccountingService(database));
+    final errors = <Object>[];
+    var readCount = 0;
+    var writeCount = 0;
+    Future<void> reader(int id) async {
+      try {
+        for (var i = 0; i < 35; i++) {
+          await database.query('SELECT COUNT(*) AS n FROM restore_concurrency_probe');
+          readCount++;
+          await Future<void>.delayed(Duration(microseconds: (id % 4) * 150));
+        }
+      } catch (error) { errors.add(error); }
+    }
+    Future<void> writer(int id) async {
+      try {
+        for (var i = 0; i < 20; i++) {
+          await database.transaction((tx) => tx.insert('restore_concurrency_probe',
+            {'value': 'concurrent-$id-$i'}), captureSync: false);
+          writeCount++;
+          await Future<void>.delayed(Duration(microseconds: (id % 3) * 200));
+        }
+      } catch (error) { errors.add(error); }
+    }
+    final activity = <Future<void>>[
+      for (var i = 0; i < 5; i++) reader(i),
+      for (var i = 0; i < 5; i++) writer(i),
+    ];
+    final restoring = service.restoreDatabaseFromFile(snapshot.path, rollbackDirectory: rollback);
+    await Future.wait([...activity, restoring.then((_) {})]);
+    final result = await restoring;
+    expect(result['restored'], isTrue, reason: '${result['error']}');
+    expect(errors, isEmpty, reason: 'Concurrent SQLite operations must not fail: $errors');
+    expect(readCount, 175);
+    expect(writeCount, 100);
+    await database.transaction((tx) async {
+      for (var i = 0; i < 10; i++) {
+        await tx.insert('restore_concurrency_probe', {'value': 'after-restore-$i'});
+      }
+    }, captureSync: false);
+    final rows = await database.query("SELECT COUNT(*) AS n FROM restore_concurrency_probe WHERE value LIKE 'after-restore-%'");
+    expect((rows.single['n'] as num).toInt(), 10);
+    expect((await database.query('PRAGMA integrity_check')).single.values.single, 'ok');
+    expect(await database.query('PRAGMA foreign_key_check'), isEmpty);
+    expect(await File(await service.databasePath()).exists(), isTrue);
+  });
+}
