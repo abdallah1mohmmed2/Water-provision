@@ -662,8 +662,13 @@ void main() {
         "SELECT status FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
         args: [originPartyId],
       );
+      final originDebug = await newClient().get(
+        '/__test/sync-debug?entity_key=beneficiaries:$originGlobalId',
+      );
       expect(originUpdateStatus.single['status'], 'acknowledged',
-          reason: 'يجب قبول تعديل الجهاز A قبل اختبار تعديل الجهاز B القديم');
+          reason: 'يجب قبول تعديل الجهاز A قبل اختبار تعديل الجهاز B القديم. '
+              'baseVersion=$originBaseVersion; localVersion=$originVersion; '
+              'queue=$originUpdateStatus; server=$originDebug');
       final originVersion = await db.query(
         "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
         args: ['beneficiaries:$originGlobalId'],
