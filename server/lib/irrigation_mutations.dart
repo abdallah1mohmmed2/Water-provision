@@ -611,9 +611,11 @@ class _P1Mutations {
               : oldWorkPriceEnabled
                   ? oldChargeableMinutes * oldWorkMinuteRate
                   : oldBaseWater;
-      final hasManualBeneficiaryAmount = partyType == 'beneficiary' &&
-          savedCustomMode != 'flat' &&
-          oldBilledWater != expectedOldBilledWater;
+      final hasManualBeneficiaryAmount =
+          (old['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
+          (partyType == 'beneficiary' &&
+              savedCustomMode != 'flat' &&
+              oldBilledWater != expectedOldBilledWater);
       final editedBilledWater = savedCustomMode == 'flat'
           ? savedCustomValue
           : hasManualBeneficiaryAmount
@@ -628,6 +630,7 @@ class _P1Mutations {
               ? oldBaseWater
               : oldBilledWater;
       final hasExplicitPartnerBasis =
+          (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
           savedPartnerBasis != defaultOldPartnerBasis;
       final editedDifference = hasExplicitPartnerBasis
           ? editedBilledWater - savedPartnerBasis
@@ -807,6 +810,10 @@ class _P1Mutations {
         'work_base_water_amount_snapshot': result.waterAmount,
         'work_difference_snapshot': editedDifference,
         'partner_calculation_amount_snapshot': editedWorkBase,
+        'beneficiary_amount_override_enabled_snapshot':
+            hasManualBeneficiaryAmount ? 1 : 0,
+        'partner_calculation_override_enabled_snapshot':
+            hasExplicitPartnerBasis ? 1 : 0,
         'custom_price_profit_margin_snapshot': customHourlyMode
             ? (editedBilledWater - result.waterAmount).clamp(0, 1000000000).toInt()
             : 0,
@@ -1429,6 +1436,8 @@ extension _P1Sync on SaqiaServer {
       ['irrigations', 'custom_price_profit_margin_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
       ['irrigations', 'beneficiary_price_mode_snapshot', "TEXT NOT NULL DEFAULT 'station'"],
       ['irrigations', 'beneficiary_price_value_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
+      ['irrigations', 'beneficiary_amount_override_enabled_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
+      ['irrigations', 'partner_calculation_override_enabled_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
       ['irrigations', 'hybrid_source', 'TEXT'],
       ['irrigations', 'hybrid_diesel_hourly_rate_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
       ['payments', 'irrigation_id', 'INTEGER REFERENCES irrigations(id)'],
@@ -1555,6 +1564,8 @@ extension _P1Sync on SaqiaServer {
       'system_type', 'party_type',
       'work_price_enabled_snapshot', 'work_minute_rate_snapshot',
       'beneficiary_price_mode_snapshot', 'beneficiary_price_value_snapshot',
+      'beneficiary_amount_override_enabled_snapshot',
+      'partner_calculation_override_enabled_snapshot',
     ];
     switch (old['system_type']) {
       case 'diesel':
@@ -1585,6 +1596,11 @@ extension _P1Sync on SaqiaServer {
               (key == 'beneficiary_price_mode_snapshot' &&
                   old[key] == 'station') ||
               (key == 'beneficiary_price_value_snapshot' &&
+                  (old[key] as num?)?.toInt() == 0) ||
+              (const {
+                    'beneficiary_amount_override_enabled_snapshot',
+                    'partner_calculation_override_enabled_snapshot',
+                  }.contains(key) &&
                   (old[key] as num?)?.toInt() == 0))) {
         continue;
       }
@@ -1630,6 +1646,8 @@ extension _P1Sync on SaqiaServer {
       'work_difference_snapshot',
       'partner_calculation_amount_snapshot',
       'custom_price_profit_margin_snapshot',
+      'beneficiary_amount_override_enabled_snapshot',
+      'partner_calculation_override_enabled_snapshot',
       'beneficiary_price_mode_snapshot',
       'beneficiary_price_value_snapshot',
       'paid_amount',
@@ -1650,6 +1668,11 @@ extension _P1Sync on SaqiaServer {
               (key == 'beneficiary_price_mode_snapshot' &&
                   saved[key] == 'station') ||
               (key == 'beneficiary_price_value_snapshot' &&
+                  (saved[key] as num?)?.toInt() == 0) ||
+              (const {
+                    'beneficiary_amount_override_enabled_snapshot',
+                    'partner_calculation_override_enabled_snapshot',
+                  }.contains(key) &&
                   (saved[key] as num?)?.toInt() == 0))) {
         continue;
       }
