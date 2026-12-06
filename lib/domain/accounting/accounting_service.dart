@@ -1506,11 +1506,6 @@ class AccountingService {
                   calc.chargeableMinutes, workMinuteRate)
               : calc.waterAmount;
       final billedWater = beneficiaryAmountOverride ?? standardBilledWater;
-      // The saved beneficiary calculation basis is the single source for
-      // worker entitlements and partner profit. Preserve the existing work-price
-      // difference policy by subtracting only its explicitly excluded margin.
-      final workBaseTotal = partnerCalculationAmount ??
-          (billedWater - workDifference);
       final totalCharged = billedWater;
       // Beneficiary custom hourly pricing is actual station revenue and is
       // included in partner profit. Only the separate work-price policy keeps
@@ -1520,6 +1515,11 @@ class AccountingService {
           : workPriceEnabled && customHourly == null
               ? billedWater - calc.waterAmount
               : 0;
+      // The saved beneficiary calculation basis is the single source for
+      // worker entitlements and partner profit. Preserve the existing work-price
+      // difference policy by subtracting only its explicitly excluded margin.
+      final workBaseTotal =
+          (partnerCalculationAmount ?? (billedWater - workDifference)).toInt();
       final now = AppClock.now().toIso8601String();
       final id = await tx.insert('irrigations', {
         'station_id': stationId,
