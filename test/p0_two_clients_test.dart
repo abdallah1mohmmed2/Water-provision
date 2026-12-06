@@ -758,6 +758,15 @@ void main() {
           'name': 'P0 merged edit from both devices',
         },
       );
+      final mergePendingRows = await db.query(
+        "SELECT event_id,base_version,status FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? AND status='pending'",
+        args: [peerSharedPartyId],
+      );
+      expect(
+        mergePendingRows,
+        hasLength(1),
+        reason: 'حل التعارض يجب أن ينشئ حدث دمج واحداً فقط دون حدث Outbox تابع من تحديث السجل المحلي',
+      );
       await peerSync.push();
       final mergedQueueDebug = await db.query(
         "SELECT event_id,status,base_version,conflict_version,last_error,payload FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
