@@ -351,7 +351,7 @@ class SyncService {
       if (localValues.isNotEmpty) {
         await tx.update(table, localValues, where: 'id=?', whereArgs: [row['record_id']]);
       }
-    });
+    }, captureSync: false);
   }
 
   /// Downloads and durably stores remote events before advancing the cursor.
