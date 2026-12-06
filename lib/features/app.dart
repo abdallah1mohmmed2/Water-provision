@@ -6650,7 +6650,8 @@ int? parseClock(String raw) {
                       msg('أدخل دقائق غيم صحيحة لا تتجاوز مدة السقاية'); return;
                     }
                     setState(() {
-                      start = DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
+                      final quickNow = AppClock.now();
+                      start = DateTime(selectedDate.year, selectedDate.month, selectedDate.day, quickNow.hour, quickNow.minute);
                       end = start.add(Duration(minutes: duration));
                       minuteDiscount = 0;
                       timeStep = 2;
