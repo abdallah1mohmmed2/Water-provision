@@ -3110,7 +3110,9 @@ class StationRepository {
                       (SELECT COALESCE(SUM(dm.liters),0) FROM diesel_movements dm WHERE dm.irrigation_id=i.id AND dm.station_id=i.station_id AND dm.kind='consumption') diesel_consumption_liters,
                       i.beneficiary_id,i.worker_id,i.partner_id,
                       COALESCE(NULLIF(TRIM(b.name),''),NULLIF(TRIM(wk.name),''),NULLIF(TRIM(pt.name),''),'غير محدد') party_name,
-                      i.start_datetime,i.end_datetime,
+                      CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.start_datetime END start_datetime,
+                      CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.end_datetime END end_datetime,
+                      COALESCE(i.is_quick,0) is_quick,
                       COALESCE(i.minutes,0) minutes,
                       COALESCE(i.cloud_minutes,0) cloud_minutes,
                       COALESCE(i.chargeable_minutes,i.minutes,0) chargeable_minutes,
@@ -3160,7 +3162,9 @@ class StationRepository {
           if (systemType != 'all') { w += ' AND i.system_type=?'; a.add(systemType); }
           return db.rawQuery(
             '''SELECT i.id irrigation_id,i.beneficiary_id,COALESCE(b.name,wk.name,pt.name,'غير محدد') party_name,
-                      i.start_datetime,i.end_datetime,i.system_type,i.minutes,i.paid_amount,i.total_amount,
+                      CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.start_datetime END start_datetime,
+                      CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.end_datetime END end_datetime,
+                      COALESCE(i.is_quick,0) is_quick,i.system_type,i.minutes,i.paid_amount,i.total_amount,
                       COALESCE(i.hybrid_source,'') hybrid_source,
                       (SELECT COALESCE(SUM(dm.liters),0) FROM diesel_movements dm WHERE dm.irrigation_id=i.id AND dm.station_id=i.station_id AND dm.kind='consumption') diesel_consumption_liters,
                       COALESCE(i.cloud_minutes,0) cloud_minutes,
