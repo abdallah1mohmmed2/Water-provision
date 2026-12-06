@@ -140,43 +140,41 @@ class BackupService {
 
   Future<String?> saveBackupToLocation() async {
     final file = await createDatabaseBackup();
-    // Android وiOS لا ينسخان المسار المؤقت عبر File(path)؛ يجب تمرير
-    // محتوى الملف إلى File Picker ليكتبه مباشرة عبر واجهة الحفظ الأصلية (SAF).
-    final bytes = await file.readAsBytes();
-    if (bytes.isEmpty) {
-      throw StateError('ملف النسخة الاحتياطية فارغ');
+    try {
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) throw StateError('ملف النسخة الاحتياطية فارغ');
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'حفظ النسخة الاحتياطية',
+        fileName: p.basename(file.path),
+        type: FileType.custom,
+        allowedExtensions: ['db'],
+        bytes: bytes,
+      );
+      if (path == null || path.trim().isEmpty) return null;
+      await _recordBackup(
+        path,
+        'نسخة المنظومة: ${p.basename(path)}. نسخة SQLite حُفظت عبر نافذة الحفظ الأصلية بعد التحقق من محتواها قبل الحفظ',
+      );
+      return path;
+    } finally {
+      if (await file.exists()) await file.delete();
     }
-
-    final path = await FilePicker.platform.saveFile(
-      dialogTitle: 'حفظ النسخة الاحتياطية',
-      fileName: p.basename(file.path),
-      type: FileType.custom,
-      allowedExtensions: ['db'],
-      bytes: bytes,
-    );
-    // إلغاء نافذة اختيار المكان ليس عملية حفظ، لذلك لا نضيف سجلًا.
-    if (path == null || path.trim().isEmpty) return null;
-
-    // تم فحص نسخة SQLite المؤقتة قبل فتح نافذة الحفظ، وFile Picker يكتب
-    // البايتات نفسها التي فُحصت. لا نستخدم File(path) لأن Android قد يعيد
-    // URI/مسارًا لا يمكن فتحه كملف عادي بعد اختيار موقع عبر SAF.
-    await _recordBackup(
-      path,
-      'نسخة المنظومة: ${p.basename(path)}. نسخة SQLite حُفظت عبر نافذة الحفظ الأصلية بعد التحقق من محتواها قبل الحفظ',
-    );
-    return path;
   }
 
   Future<void> createAndShare() async {
     final file = await createDatabaseBackup();
-    await Share.shareXFiles([
-      XFile(
-        file.path,
-        name: p.basename(file.path),
-        mimeType: 'application/octet-stream',
-      ),
-    ], text: 'نسخة احتياطية للمنظومة: ${p.basename(file.path)}');
-    await _recordBackup(file.path, 'نسخة المنظومة: ${p.basename(file.path)}. نسخة SQLite مكتملة ومتحقق منها ومُرسلة إلى المشاركة');
+    try {
+      await Share.shareXFiles([
+        XFile(
+          file.path,
+          name: p.basename(file.path),
+          mimeType: 'application/octet-stream',
+        ),
+      ], text: 'نسخة احتياطية للمنظومة: ${p.basename(file.path)}');
+      await _recordBackup(file.path, 'نسخة المنظومة: ${p.basename(file.path)}. نسخة SQLite مكتملة ومتحقق منها ومُرسلة إلى المشاركة');
+    } finally {
+      if (await file.exists()) await file.delete();
+    }
   }
 
   Future<Uint8List> buildPortableJsonBackup() async =>
@@ -229,16 +227,37 @@ class BackupService {
         return {'valid': false, 'error': 'النسخة تخص منظومة $backupType بينما هذه المحطة تعمل على $expectedSystemType'};
       }
       final manifestTable = await db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='backup_manifest'");
+      String? backupStationUuid;
       if (manifestTable.isNotEmpty) {
-        final manifests = await db.query('backup_manifest', limit: 1);
+        final manifests = await db.query('backup_manifest', limit: 2);
         if (manifests.length != 1 ||
             (manifests.single['backup_id'] as String? ?? '').trim().isEmpty ||
             (manifests.single['station_uuid'] as String? ?? '').trim().isEmpty ||
             manifests.single['system_type'] != backupType ||
-            (expectedStationUuid != null && manifests.single['station_uuid'] != expectedStationUuid)) {
+            (manifests.single['manifest_version'] as num?)?.toInt() != 1) {
           await db.close();
-          return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية غير متطابقة'};
+          return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية غير مكتملة أو غير متطابقة'};
         }
+        backupStationUuid = '${manifests.single['station_uuid']}';
+      } else {
+        // Compatibility for older unencrypted DB backups: accept only when the
+        // station identity is embedded in settings and can be checked.
+        final identityRows = await db.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: [StationBackupIdentity.settingKey],
+          limit: 1,
+        );
+        if (identityRows.isNotEmpty) {
+          final value = '${identityRows.single['value'] ?? ''}'.trim();
+          if (value.isNotEmpty) backupStationUuid = value;
+        }
+      }
+      if (backupStationUuid == null || backupStationUuid.isEmpty ||
+          (expectedStationUuid != null && backupStationUuid != expectedStationUuid)) {
+        await db.close();
+        return {'valid': false, 'error': 'هوية المحطة غير موجودة أو لا تطابق المحطة المستهدفة'};
       }
       final integrity = await db.rawQuery('PRAGMA integrity_check');
       if (integrity.isEmpty || integrity.first.values.first != 'ok') {
@@ -274,11 +293,6 @@ class BackupService {
     String source, {
     Directory? rollbackDirectory,
   }) async {
-    final candidateCheck = await validateDatabaseFile(source);
-    if (candidateCheck['valid'] != true) {
-      return {'restored': false, ...candidateCheck};
-    }
-
     return accounting.database.runExclusiveMaintenance(() async {
       // The exclusive gate blocks new UI/background DB acquisitions until the
       // replacement, validation, and final reopen have all completed.
@@ -293,6 +307,15 @@ class BackupService {
       final expectedSystemType = currentSettings.isEmpty
           ? 'diesel'
           : '${currentSettings.first['value']}';
+      final trustedStationUuid = await StationBackupIdentity.ensure(liveDb);
+      final candidateCheck = await validateDatabaseFile(
+        source,
+        expectedSystemType: expectedSystemType,
+        expectedStationUuid: trustedStationUuid,
+      );
+      if (candidateCheck['valid'] != true) {
+        return {'restored': false, ...candidateCheck};
+      }
       if (candidateCheck['system_type'] != expectedSystemType) {
         return {
           'restored': false,
@@ -313,11 +336,18 @@ class BackupService {
         ),
       );
 
-      await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-      await accounting.database.close();
-      if (await current.exists()) await current.copy(rollback.path);
-
+      var rollbackReady = false;
       try {
+        await dir.create(recursive: true);
+        await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        await accounting.database.close();
+        if (!await current.exists()) {
+          throw StateError('قاعدة البيانات الحالية غير موجودة لإنشاء نقطة التراجع');
+        }
+        await current.copy(rollback.path);
+        rollbackReady = await rollback.exists() && await rollback.length() > 0;
+        if (!rollbackReady) throw StateError('تعذر إنشاء نسخة التراجع والتحقق منها');
+
         if (await wal.exists()) await wal.delete();
         if (await shm.exists()) await shm.delete();
         await File(source).copy(dbPath);
@@ -329,6 +359,7 @@ class BackupService {
         final installedCheck = await validateDatabaseFile(
           dbPath,
           expectedSystemType: expectedSystemType,
+          expectedStationUuid: trustedStationUuid,
         );
         if (installedCheck['valid'] != true) {
           throw StateError(
@@ -349,25 +380,41 @@ class BackupService {
           'system_type': expectedSystemType,
         };
       } catch (e) {
+        var rollbackSucceeded = false;
+        String? rollbackError;
         try {
           await accounting.database.close();
           if (await wal.exists()) await wal.delete();
           if (await shm.exists()) await shm.delete();
-          if (await rollback.exists()) await rollback.copy(dbPath);
-          final rollbackWal = File('${rollback.path}-wal');
-          final rollbackShm = File('${rollback.path}-shm');
-          if (await rollbackWal.exists()) {
-            await rollbackWal.copy('$dbPath-wal');
+          if (!rollbackReady || !await rollback.exists() || await rollback.length() == 0) {
+            throw StateError('ملف التراجع غير متاح أو فارغ');
           }
-          if (await rollbackShm.exists()) {
-            await rollbackShm.copy('$dbPath-shm');
+          await rollback.copy(dbPath);
+          final restoredCheck = await validateDatabaseFile(
+            dbPath,
+            expectedSystemType: expectedSystemType,
+            expectedStationUuid: trustedStationUuid,
+          );
+          if (restoredCheck['valid'] != true) {
+            throw StateError('فشل التحقق من قاعدة البيانات السابقة: ${restoredCheck['error']}');
           }
           await accounting.database.maintenanceDb;
-        } catch (_) {}
+          rollbackSucceeded = true;
+        } catch (restoreError) {
+          rollbackError = '$restoreError';
+          try { await accounting.database.close(); } catch (_) {}
+        }
         return {
           'restored': false,
-          'error': 'فشل الاسترجاع وتمت استعادة قاعدة البيانات السابقة: $e',
+          'rollback_succeeded': rollbackSucceeded,
+          'error': rollbackSucceeded
+              ? 'فشل الاسترجاع، وتمت استعادة قاعدة البيانات السابقة والتحقق منها: $e'
+              : 'فشل الاسترجاع وفشل تأكيد سلامة قاعدة البيانات السابقة: $e؛ خطأ التراجع: $rollbackError',
         };
+      } finally {
+        if (await rollback.exists()) {
+          try { await rollback.delete(); } catch (_) {}
+        }
       }
     });
   }
