@@ -1260,7 +1260,7 @@ class AccountingService {
     final endDt = (allowMidnight && !end.isAfter(start))
         ? end.add(const Duration(days: 1))
         : end;
-    if (!isQuick && SolarOperatingHours.shouldEnforce(
+    if (SolarOperatingHours.shouldEnforce(
       systemType: effectiveType,
       hybridSource: hybridSource,
     )) {
@@ -1278,7 +1278,7 @@ class AccountingService {
     final runtimeEndDt = endDt.add(Duration(minutes: minuteDiscount));
     final solarOperation = effectiveType == 'solar' ||
         (effectiveType == 'equivalent_hybrid' && hybridSource == 'solar');
-    if (solarOperation && !isQuick) {
+    if (solarOperation) {
       final solarError = SolarOperatingHours.validateIrrigation(
         start: start,
         end: endDt,
@@ -1431,7 +1431,7 @@ class AccountingService {
       }
       final crossSourceOverlapEnabled = effectiveType == 'equivalent_hybrid' &&
           set['third_type_cross_source_overlap_enabled'] == 'true';
-      final overlap = isQuick ? <Map<String, Object?>>[] : crossSourceOverlapEnabled
+      final overlap = crossSourceOverlapEnabled
           ? await tx.rawQuery(
               "SELECT id FROM irrigations WHERE pump_id=? AND status!='cancelled' AND system_type='equivalent_hybrid' AND (hybrid_source=? OR hybrid_source IS NULL) AND start_datetime<? AND end_datetime>? LIMIT 1",
               [pumpId, hybridSource, endDt.toIso8601String(), start.toIso8601String()],
