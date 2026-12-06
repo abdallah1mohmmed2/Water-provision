@@ -545,9 +545,14 @@ class ReportService {
                 : reportColumns[key] ?? <String>[];
     // Empty reports keep the configured columns so the official template can
     // render a useful empty-state table instead of failing on zero columns.
+    final allQuickIrrigations = key == 'irrigations' && rows.isNotEmpty &&
+        rows.every((row) => (row['is_quick'] as num?)?.toInt() == 1 || row['is_quick'] == true);
+    final displayHeaders = allQuickIrrigations
+        ? expectedHeaders.where((field) => field != 'start_datetime' && field != 'end_datetime').toList()
+        : expectedHeaders;
     final sourceHeaders = rows.isEmpty
         ? List<String>.from(expectedHeaders)
-        : expectedHeaders.where(availableKeys.contains).toList();
+        : displayHeaders.where(availableKeys.contains).toList();
     if (sourceHeaders.isEmpty && rows.isNotEmpty) {
       sourceHeaders.addAll(rows.first.keys.take(8));
     } else if (sourceHeaders.length <= 1 && rows.isNotEmpty) {
@@ -900,8 +905,11 @@ class ReportService {
       final cloudMinutes = rawCloudMinutes is num
           ? rawCloudMinutes.round()
           : int.tryParse('$rawCloudMinutes') ?? 0;
+      final isQuick = (row['is_quick'] as num?)?.toInt() == 1 || row['is_quick'] == true;
       return <String, Object?>{
         ...row,
+        if (isQuick) 'start_datetime': null,
+        if (isQuick) 'end_datetime': null,
         'party_name': row['party_name'] ?? row['beneficiary_name'] ?? 'غير محدد',
         'cloud_minutes': cloudMinutes,
         'cloud_status': row['cloud_status'] ?? (cloudMinutes > 0 ? 'discounted' : 'none'),
