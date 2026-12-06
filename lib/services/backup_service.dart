@@ -234,11 +234,24 @@ class BackupService {
             (manifests.single['backup_id'] as String? ?? '').trim().isEmpty ||
             (manifests.single['station_uuid'] as String? ?? '').trim().isEmpty ||
             manifests.single['system_type'] != backupType ||
-            (manifests.single['manifest_version'] as num?)?.toInt() != 1) {
+            (manifests.single['manifest_version'] as num?)?.toInt() != 1 ||
+            ((manifests.single['database_user_version'] as num?)?.toInt() ?? 0) < 1) {
           await db.close();
-          return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية غير مكتملة أو غير متطابقة'};
+          return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية أو إصدار قاعدة البيانات غير مكتملة'};
         }
         backupStationUuid = '${manifests.single['station_uuid']}';
+        final identityRows = await db.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: [StationBackupIdentity.settingKey],
+          limit: 1,
+        );
+        if (identityRows.isEmpty ||
+            '${identityRows.single['value'] ?? ''}'.trim() != backupStationUuid) {
+          await db.close();
+          return {'valid': false, 'error': 'هوية المحطة داخل الإعدادات لا تطابق بيان النسخة'};
+        }
       } else {
         // Compatibility for older unencrypted DB backups: accept only when the
         // station identity is embedded in settings and can be checked.
