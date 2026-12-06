@@ -287,7 +287,7 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
       );
       await database.clearBackupDirtyIfUnchanged(capturedPersonal);
       try {
-        await drive.retainNewestBackups(driveToken, keep: 10);
+        await drive.retainNewestBackups(driveToken, keep: 10, stationUuid: stationUuid);
       } catch (retentionError) {
         await _secureStorage.write(
           key: _lastErrorKey,
