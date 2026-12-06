@@ -2,20 +2,47 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:sqlite3/sqlite3.dart' as bundled_sqlite;
 import 'package:uuid/uuid.dart';
 import '../domain/accounting/accounting_service.dart';
 import 'station_backup_identity.dart';
 
-/// Creates a consistent SQLite snapshot using the SQLite engine itself.
-/// VACUUM INTO requires a SQL string literal for its filename; it cannot bind
-/// the path as a positional parameter.
-Future<void> vacuumIntoSnapshot(Database database, String targetPath) async {
-  final escapedTargetPath = targetPath.replaceAll("'", "''");
-  await database.execute("VACUUM INTO '$escapedTargetPath'");
+/// Creates a consistent SQLite snapshot without depending on the Android
+/// platform SQLite version. Android's bundled SQLite can be older than 3.27
+/// and reject VACUUM INTO, even when the same command passes on desktop CI.
+///
+/// The sqlite3 package is built from the pinned amalgamation for Android.
+/// Its Online Backup API reads the live database (including committed WAL
+/// content) and creates a consistent snapshot while the sqflite connection
+/// remains open. The web implementation keeps using its supported SQL engine.
+Future<void> createConsistentSnapshot(Database database, String targetPath) async {
+  if (kIsWeb) {
+    final escapedTargetPath = targetPath.replaceAll("'", "''");
+    await database.execute("VACUUM INTO '$escapedTargetPath'");
+    return;
+  }
+
+  bundled_sqlite.Database? source;
+  bundled_sqlite.Database? destination;
+  try {
+    source = bundled_sqlite.sqlite3.open(
+      database.path,
+      mode: bundled_sqlite.OpenMode.readOnly,
+    );
+    destination = bundled_sqlite.sqlite3.open(
+      targetPath,
+      mode: bundled_sqlite.OpenMode.readWriteCreate,
+    );
+    await source.backup(destination).drain<void>();
+  } finally {
+    destination?.close();
+    source?.close();
+  }
 }
 
 class BackupService {
@@ -44,11 +71,10 @@ class BackupService {
     final currentType = typeRows.isEmpty ? 'diesel' : '${typeRows.first['value']}';
     final stationRows = await accounting.database.query("SELECT value FROM settings WHERE key='station_name' LIMIT 1");
     final rawStationName = stationRows.isEmpty ? '' : '${stationRows.first['value']}';
-    final stationName = rawStationName.trim().replaceAll(RegExp(r'[\\/:*?\"<>|\\\\]'), '_');
+    final stationName = rawStationName.trim().replaceAll(RegExp(r'[\\/:*?\\"<>|\\\\]'), '_');
 
-    // خذ snapshot متسقة عبر SQLite نفسها (تشمل معاملات WAL المكتملة)
-    // دون إغلاق اتصال قاعدة التطبيق. الإغلاق السابق كان يسبب database_closed
-    // عندما يقرأ قفل الشاشة أو أي واجهة أثناء مهمة النسخ الخلفية.
+    // خذ snapshot متسقة عبر SQLite Online Backup API دون إغلاق اتصال قاعدة
+    // التطبيق. هذا يتجنب اعتماد النسخ على إصدار SQLite الخاص بنظام Android.
     final liveDb = await accounting.database.db;
     final dir = await getTemporaryDirectory();
     final createdAt = DateTime.now();
@@ -57,7 +83,7 @@ class BackupService {
     if (await target.exists()) await target.delete();
     var completed = false;
     try {
-      await vacuumIntoSnapshot(liveDb, target.path);
+      await createConsistentSnapshot(liveDb, target.path);
       // Store this backup's manifest in the snapshot, not the live database.
       final snapshotDb = await openDatabase(target.path);
       try {
