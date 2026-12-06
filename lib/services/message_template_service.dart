@@ -3,10 +3,13 @@
 /// هذا الملف مستقل عن قاعدة البيانات؛ تُحفظ نصوص القوالب في إعدادات التطبيق.
 class MessageTemplateService {
   static const irrigationKey = 'message_template_irrigation';
+  static const quickIrrigationKey = 'message_template_quick_irrigation';
   static const receiptKey = 'message_template_receipt';
   static const paymentKey = 'message_template_payment';
 
   static const Map<String, String> defaults = {
+    quickIrrigationKey:
+        'سقاية سريعة: {اسم العميل}\\nالتاريخ: {تاريخ السقاية}\\nالمدة: {مدة السقاية}\\nسعر الساعة: {سعر الساعة}\\nخصم الغيم: {مدة خصم الغيم}\\nالقيمة: {قيمة السقاية}\\nالمدفوع: {المبلغ المدفوع}\\nالمتبقي: {المتبقي من السقاية}\\nالرصيد السابق: {الرصيد السابق}\\nالرصيد الحالي: {الرصيد الحالي}\\nرقم العملية: {رقم العملية}',
     irrigationKey:
         'السقاية: {اسم العميل}\nالتاريخ: {تاريخ السقاية}\nمن {وقت البداية} إلى {وقت النهاية} ({إجمالي الدقائق} دقيقة)\nمدة خصم الغيم: {مدة خصم الغيم}\nالقيمة: {قيمة السقاية}\nالمدفوع: {المبلغ المدفوع}\nالمتبقي: {المتبقي من السقاية}\nالرصيد السابق: {الرصيد السابق}\nالرصيد الحالي: {الرصيد الحالي}\nرقم العملية: {رقم العملية}',
     receiptKey:
@@ -16,6 +19,11 @@ class MessageTemplateService {
   };
 
   static const Map<String, List<String>> fields = {
+    quickIrrigationKey: [
+      'اسم العميل', 'تاريخ السقاية', 'مدة السقاية', 'سعر الساعة', 'مدة خصم الغيم',
+      'قيمة السقاية', 'المبلغ المدفوع', 'المتبقي من السقاية', 'الرصيد السابق',
+      'الرصيد الحالي', 'رقم العملية',
+    ],
     irrigationKey: [
       'اسم العميل',
       'تاريخ السقاية',
