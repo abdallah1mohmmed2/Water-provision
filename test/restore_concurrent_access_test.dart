@@ -224,8 +224,27 @@ void main() {
       });
     }, captureSync: false);
 
+    // A preceding replacement-device test intentionally adopts a new
+    // authenticated station UUID. Keep this candidate valid for the current
+    // live station so the test reaches the replacement/rollback phase.
+    final currentStationUuid =
+        await StationBackupIdentity.ensure(await database.db);
+    final sourceForFailure = File('${root.path}/source-install-failure.db');
+    await snapshot.copy(sourceForFailure.path);
+    final sourceDb = await databaseFactory.openDatabase(sourceForFailure.path);
+    try {
+      await sourceDb.update(
+        'settings',
+        {'value': currentStationUuid},
+        where: 'key=?',
+        whereArgs: [StationBackupIdentity.settingKey],
+      );
+    } finally {
+      await sourceDb.close();
+    }
+
     final result = await service.restoreDatabaseFromFile(
-      snapshot.path,
+      sourceForFailure.path,
       rollbackDirectory: rollback,
       beforeSourceInstall: () async {
         throw StateError('simulated source installation failure');
