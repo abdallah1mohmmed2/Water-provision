@@ -597,7 +597,7 @@ void main() {
     await db.execute('PRAGMA user_version=34');
     await app.close();
     final upgraded = await app.db;
-    expect(await upgraded.getVersion(), 46);
+    expect(await upgraded.getVersion(), 47);
     for (final entry in {'beneficiaries': b, 'workers': w, 'partners': p}.entries) {
       final row = (await app.query(entry.key, where: 'id=?', whereArgs: [entry.value])).single;
       expect(row['diesel_liters_per_hour'], isNull);
