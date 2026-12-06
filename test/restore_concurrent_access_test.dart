@@ -225,8 +225,11 @@ void main() {
     }, captureSync: false);
 
     final result = await service.restoreDatabaseFromFile(
-      livePath,
+      snapshot.path,
       rollbackDirectory: rollback,
+      beforeSourceInstall: () async {
+        throw StateError('simulated source installation failure');
+      },
       beforeRollbackRestore: () async {
         throw StateError('simulated rollback installation failure');
       },
