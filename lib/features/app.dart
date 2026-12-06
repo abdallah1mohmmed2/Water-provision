@@ -18361,7 +18361,7 @@ class _BackupState extends State<BackupPage> {
       var removedOldBackups = 0;
       String? retentionWarning;
       try {
-        removedOldBackups = await driveApi.retainNewestBackups(authorization.token, keep: 10);
+        removedOldBackups = await driveApi.retainNewestBackups(authorization.token, keep: 10, stationUuid: stationUuid);
       } catch (retentionError) {
         retentionWarning = retentionError.toString();
       }
