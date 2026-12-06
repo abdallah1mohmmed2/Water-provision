@@ -32,6 +32,9 @@ jobs:
         working-directory: ./server
         run: dart pub get
 
+      - name: Verify real SQLite VACUUM INTO and local restore
+        run: flutter test test/backup_vacuum_into_sqlite_test.dart --reporter expanded
+
       - name: Test standalone downtime server sync (اختبار مزامنة الطفّي)
         working-directory: ./server
         run: dart test test/sync_protocol_test.dart -n 'standalone downtime sync'
