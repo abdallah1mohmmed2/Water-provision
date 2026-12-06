@@ -18602,6 +18602,9 @@ class _BackupState extends State<BackupPage> {
       final result = await service.restoreDatabaseFromFile(
         decrypted.path,
         rollbackDirectory: await getTemporaryDirectory(),
+        // The UUID came from the authenticated AES-GCM envelope above. This
+        // permits restoring this station's backup onto a replacement device.
+        trustedStationUuid: recoveredUuid,
       );
       if (result['restored'] != true) {
         throw StateError('${result['error'] ?? 'فشلت الاستعادة'}');
