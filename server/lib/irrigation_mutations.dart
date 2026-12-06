@@ -609,7 +609,7 @@ class _P1Mutations {
           : customHourlyMode
               ? amountAtHourlyRate(savedCustomValue, oldChargeableMinutes)
               : oldWorkPriceEnabled
-                  ? oldChargeableMinutes * oldWorkMinuteRate
+                  ? amountAtHourlyRate(oldWorkMinuteRate, oldChargeableMinutes)
                   : oldBaseWater;
       final hasManualBeneficiaryAmount =
           (old['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
@@ -623,7 +623,7 @@ class _P1Mutations {
               : customHourlyMode
                   ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
                   : oldWorkPriceEnabled
-                      ? result.chargeableMinutes * oldWorkMinuteRate
+                      ? amountAtHourlyRate(oldWorkMinuteRate, result.chargeableMinutes)
                       : result.waterAmount;
       final defaultOldPartnerBasis =
           oldWorkPriceEnabled && !customHourlyMode
