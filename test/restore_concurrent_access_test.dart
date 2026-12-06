@@ -270,7 +270,7 @@ void main() {
         'ok',
       );
       expect(
-        await recoveryDb.query(
+        await recoveryDb.rawQuery(
           "SELECT * FROM restore_concurrency_probe WHERE value='must-survive-failed-rollback'",
         ),
         hasLength(1),
