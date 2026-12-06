@@ -1506,7 +1506,11 @@ class AccountingService {
                   calc.chargeableMinutes, workMinuteRate)
               : calc.waterAmount;
       final billedWater = beneficiaryAmountOverride ?? standardBilledWater;
-      final workBaseTotal = calc.waterAmount;
+      // The saved beneficiary calculation basis is the single source for
+      // worker entitlements and partner profit. Preserve the existing work-price
+      // difference policy by subtracting only its explicitly excluded margin.
+      final workBaseTotal = partnerCalculationAmount ??
+          (billedWater - workDifference);
       final totalCharged = billedWater;
       // Beneficiary custom hourly pricing is actual station revenue and is
       // included in partner profit. Only the separate work-price policy keeps
@@ -3695,15 +3699,21 @@ class AccountingService {
            oldWorkMinuteRate <= 0 || oldWorkMinuteRate > 1000000)) {
         throw StateError('لقطة فارق العمل غير صالحة؛ يلزم مراجعة السجل');
       }
-      final editedWorkBase = result.waterAmount + result.dieselAmount;
       final savedCustomMode = '${old['beneficiary_price_mode_snapshot'] ?? 'station'}';
       final savedCustomValue =
           (old['beneficiary_price_value_snapshot'] as num?)?.toInt() ?? 0;
-      int editedCustomHourlyAmount(int rate) {
-        if (rate <= 0 || result.chargeableMinutes <= 0) return 0;
+      final oldBilledWater = (old['water_amount'] as num?)?.toInt() ?? 0;
+      final oldBaseWater = (old['work_base_water_amount_snapshot'] as num?)?.toInt() ??
+          oldBilledWater;
+      final savedPartnerBasis =
+          (old['partner_calculation_amount_snapshot'] as num?)?.toInt() ??
+          (oldWorkPriceEnabled ? oldBaseWater : oldBilledWater);
+
+      int amountAtHourlyRate(int rate, int minutes) {
+        if (rate <= 0 || minutes <= 0) return 0;
         final hours = partialHour
-            ? result.chargeableMinutes / 60.0
-            : (result.chargeableMinutes ~/ 60).toDouble();
+            ? minutes / 60.0
+            : (minutes ~/ 60).toDouble();
         final raw = hours * rate;
         return switch (rounding) {
           'up' => raw.ceil(),
@@ -3711,19 +3721,51 @@ class AccountingService {
           _ => raw.round(),
         };
       }
-      // Compatibility for existing records: keep a historical flat snapshot
-      // unchanged when editing that legacy record. New irrigations use hourly
-      // custom pricing only; the flat-price option is no longer available.
+
+      final customHourlyMode = const {
+        'hourly', 'solar_hourly', 'diesel_hourly',
+      }.contains(savedCustomMode);
+      final oldChargeableMinutes =
+          (old['chargeable_minutes'] as num?)?.toInt() ??
+          (old['minutes'] as num?)?.toInt() ?? 0;
+      final oldExpectedCustomAmount = customHourlyMode
+          ? amountAtHourlyRate(savedCustomValue, oldChargeableMinutes)
+          : oldBaseWater;
+      // A manually entered beneficiary amount is stored in water_amount. When
+      // it differs from the amount implied by the saved tariff, retain it on
+      // time edits instead of silently replacing it with the station rate.
+      final hasManualBeneficiaryAmount = partyType == 'beneficiary' &&
+          !oldWorkPriceEnabled &&
+          (customHourlyMode
+              ? oldBilledWater != oldExpectedCustomAmount
+              : savedCustomMode == 'station' && oldBilledWater != oldBaseWater);
       final editedBilledWater = savedCustomMode == 'flat'
           ? savedCustomValue
-          : savedCustomMode == 'hourly'
-              ? editedCustomHourlyAmount(savedCustomValue)
-              : oldWorkPriceEnabled
-                  ? ReportMinutePricing.amountAtMinuteRate(
-                      result.chargeableMinutes, oldWorkMinuteRate)
-                  : result.waterAmount;
+          : hasManualBeneficiaryAmount
+              ? oldBilledWater
+              : customHourlyMode
+                  ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
+                  : oldWorkPriceEnabled
+                      ? ReportMinutePricing.amountAtMinuteRate(
+                          result.chargeableMinutes, oldWorkMinuteRate)
+                      : result.waterAmount;
+      final defaultOldPartnerBasis =
+          oldWorkPriceEnabled && !customHourlyMode
+              ? oldBaseWater
+              : oldBilledWater;
+      final hasExplicitPartnerBasis =
+          savedPartnerBasis != defaultOldPartnerBasis;
+      final editedDifference = hasExplicitPartnerBasis
+          ? editedBilledWater - savedPartnerBasis
+          : oldWorkPriceEnabled && !customHourlyMode
+              ? editedBilledWater - result.waterAmount
+              : 0;
+      final editedWorkBase = hasExplicitPartnerBasis
+          ? savedPartnerBasis
+          : oldWorkPriceEnabled && !customHourlyMode
+              ? result.waterAmount
+              : editedBilledWater;
       final editedTotal = editedBilledWater + result.dieselAmount;
-      final editedDifference = editedBilledWater - result.waterAmount;
 
       // Reverse linked wage and partner accrual rows without deleting history.
       final workerRows = await tx.query(
@@ -3833,6 +3875,10 @@ class AccountingService {
         'work_minute_rate_snapshot': oldWorkMinuteRate,
         'work_base_water_amount_snapshot': result.waterAmount,
         'work_difference_snapshot': editedDifference,
+        'partner_calculation_amount_snapshot': editedWorkBase,
+        'custom_price_profit_margin_snapshot': customHourlyMode
+            ? (editedBilledWater - result.waterAmount).clamp(0, 1000000000).toInt()
+            : 0,
         'beneficiary_price_mode_snapshot': savedCustomMode,
         'beneficiary_price_value_snapshot': savedCustomValue,
         'diesel_amount': result.dieselAmount,
