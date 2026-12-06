@@ -6539,7 +6539,7 @@ int? parseClock(String raw) {
                           return '$prefix: ${selected['name'] ?? 'غير معروف'} • $label';
                         }()),
                       ),
-                    if (settings['quick_irrigation_paid_enabled'] == 'true' && partyType == 'beneficiary') ...[
+                    if ((settings['quick_irrigation_paid_enabled'] == 'true' || quickMode == 'quick_irrigation') && partyType == 'beneficiary') ...[
                       const SizedBox(height: 10),
                       TextField(controller: paid, keyboardType: TextInputType.number,
                         decoration: const InputDecoration(labelText: 'المدفوع مع السقاية (ريال)', border: OutlineInputBorder(), helperText: 'يُسجّل قبضًا محاسبيًا مرتبطًا بهذه السقاية')),
@@ -6913,7 +6913,7 @@ int? parseClock(String raw) {
               },
             )
             .toList(),
-        paidAmount: partyType == 'beneficiary' && settings['quick_irrigation_paid_enabled'] == 'true'
+        paidAmount: partyType == 'beneficiary' && (isQuick || settings['quick_irrigation_paid_enabled'] == 'true')
             ? (int.tryParse(paid.text) ?? 0)
             : 0,
         beneficiaryAmountOverride: settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary'
@@ -6937,7 +6937,7 @@ int? parseClock(String raw) {
         runtimeMinutes,
         enabled: AppPrefs.current.sound && AppPrefs.current.irrigationDurationVoice,
       ));
-      final irrigationReceipt = partyType == 'beneficiary' && settings['quick_irrigation_paid_enabled'] == 'true' ? (int.tryParse(paid.text) ?? 0) : 0;
+      final irrigationReceipt = partyType == 'beneficiary' && (isQuick || settings['quick_irrigation_paid_enabled'] == 'true') ? (int.tryParse(paid.text) ?? 0) : 0;
       if (irrigationReceipt > 0) {
         unawaited(ErpAlertAudioService.announceReceipt(irrigationReceipt, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
       }
