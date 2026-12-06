@@ -575,12 +575,72 @@ class _P1Mutations {
            oldWorkMinuteRate <= 0 || oldWorkMinuteRate > 1000000)) {
         throw StateError('لقطة فارق العمل التاريخية غير صالحة');
       }
-      final editedWorkBase = result.waterAmount + result.dieselAmount;
-      final editedBilledWater = oldWorkPriceEnabled
-          ? result.chargeableMinutes * oldWorkMinuteRate
-          : result.waterAmount;
+      final savedCustomMode = '${old['beneficiary_price_mode_snapshot'] ?? 'station'}';
+      final savedCustomValue =
+          (old['beneficiary_price_value_snapshot'] as num?)?.toInt() ?? 0;
+      final oldBilledWater = (old['water_amount'] as num?)?.toInt() ?? 0;
+      final oldBaseWater = (old['work_base_water_amount_snapshot'] as num?)?.toInt() ??
+          oldBilledWater;
+      final savedPartnerBasis =
+          (old['partner_calculation_amount_snapshot'] as num?)?.toInt() ??
+          (oldWorkPriceEnabled ? oldBaseWater : oldBilledWater);
+      final partialHour = cfg['partial_hour'] != 'false';
+
+      int amountAtHourlyRate(int rate, int minutes) {
+        if (rate <= 0 || minutes <= 0) return 0;
+        final hours = partialHour
+            ? minutes / 60.0
+            : (minutes ~/ 60).toDouble();
+        final raw = hours * rate;
+        return switch (rounding) {
+          'up' => raw.ceil(),
+          'down' => raw.floor(),
+          _ => raw.round(),
+        };
+      }
+
+      final customHourlyMode = const {
+        'hourly', 'solar_hourly', 'diesel_hourly',
+      }.contains(savedCustomMode);
+      final oldChargeableMinutes =
+          (old['chargeable_minutes'] as num?)?.toInt() ??
+          (old['minutes'] as num?)?.toInt() ?? 0;
+      final expectedOldBilledWater = savedCustomMode == 'flat'
+          ? savedCustomValue
+          : customHourlyMode
+              ? amountAtHourlyRate(savedCustomValue, oldChargeableMinutes)
+              : oldWorkPriceEnabled
+                  ? oldChargeableMinutes * oldWorkMinuteRate
+                  : oldBaseWater;
+      final hasManualBeneficiaryAmount = partyType == 'beneficiary' &&
+          savedCustomMode != 'flat' &&
+          oldBilledWater != expectedOldBilledWater;
+      final editedBilledWater = savedCustomMode == 'flat'
+          ? savedCustomValue
+          : hasManualBeneficiaryAmount
+              ? oldBilledWater
+              : customHourlyMode
+                  ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
+                  : oldWorkPriceEnabled
+                      ? result.chargeableMinutes * oldWorkMinuteRate
+                      : result.waterAmount;
+      final defaultOldPartnerBasis =
+          oldWorkPriceEnabled && !customHourlyMode
+              ? oldBaseWater
+              : oldBilledWater;
+      final hasExplicitPartnerBasis =
+          savedPartnerBasis != defaultOldPartnerBasis;
+      final editedDifference = hasExplicitPartnerBasis
+          ? editedBilledWater - savedPartnerBasis
+          : oldWorkPriceEnabled && !customHourlyMode
+              ? editedBilledWater - result.waterAmount
+              : 0;
+      final editedWorkBase = hasExplicitPartnerBasis
+          ? savedPartnerBasis
+          : oldWorkPriceEnabled && !customHourlyMode
+              ? result.waterAmount
+              : editedBilledWater;
       final editedTotal = editedBilledWater + result.dieselAmount;
-      final editedDifference = editedBilledWater - result.waterAmount;
 
       // Reverse linked wage and partner accrual rows without deleting history.
       final workerRows = tx.query(
@@ -746,7 +806,13 @@ class _P1Mutations {
         'work_price_enabled_snapshot': oldWorkPriceEnabled ? 1 : 0,
         'work_minute_rate_snapshot': oldWorkMinuteRate,
         'work_base_water_amount_snapshot': result.waterAmount,
-        'work_difference_snapshot': oldWorkPriceEnabled ? editedDifference : 0,
+        'work_difference_snapshot': editedDifference,
+        'partner_calculation_amount_snapshot': editedWorkBase,
+        'custom_price_profit_margin_snapshot': customHourlyMode
+            ? (editedBilledWater - result.waterAmount).clamp(0, 1000000000).toInt()
+            : 0,
+        'beneficiary_price_mode_snapshot': savedCustomMode,
+        'beneficiary_price_value_snapshot': savedCustomValue,
         'diesel_amount': result.dieselAmount,
         'total_amount': editedTotal,
         'updated_at': now,
@@ -1360,6 +1426,10 @@ extension _P1Sync on SaqiaServer {
       ['irrigations', 'work_price_enabled_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
       ['irrigations', 'work_base_water_amount_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
       ['irrigations', 'work_difference_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
+      ['irrigations', 'partner_calculation_amount_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
+      ['irrigations', 'custom_price_profit_margin_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
+      ['irrigations', 'beneficiary_price_mode_snapshot', "TEXT NOT NULL DEFAULT 'station'"],
+      ['irrigations', 'beneficiary_price_value_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
       ['irrigations', 'hybrid_source', 'TEXT'],
       ['irrigations', 'hybrid_diesel_hourly_rate_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
       ['payments', 'irrigation_id', 'INTEGER REFERENCES irrigations(id)'],
@@ -1485,6 +1555,7 @@ extension _P1Sync on SaqiaServer {
     final immutable = <String>[
       'system_type', 'party_type',
       'work_price_enabled_snapshot', 'work_minute_rate_snapshot',
+      'beneficiary_price_mode_snapshot', 'beneficiary_price_value_snapshot',
     ];
     switch (old['system_type']) {
       case 'diesel':
@@ -1553,6 +1624,10 @@ extension _P1Sync on SaqiaServer {
       'work_minute_rate_snapshot',
       'work_base_water_amount_snapshot',
       'work_difference_snapshot',
+      'partner_calculation_amount_snapshot',
+      'custom_price_profit_margin_snapshot',
+      'beneficiary_price_mode_snapshot',
+      'beneficiary_price_value_snapshot',
       'paid_amount',
       'start_datetime',
       'end_datetime',
