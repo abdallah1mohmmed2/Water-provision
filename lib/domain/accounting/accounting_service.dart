@@ -1560,7 +1560,7 @@ class AccountingService {
         'work_price_enabled_snapshot': workPriceEnabled ? 1 : 0,
         'work_base_water_amount_snapshot': calc.waterAmount,
         'work_difference_snapshot': workDifference,
-        'custom_price_profit_margin_snapshot': customHourly != null
+        'custom_price_profit_margin_snapshot': !isQuick && customHourly != null
             ? (billedWater - calc.waterAmount).clamp(0, 1000000000).toInt()
             : 0,
         'partner_calculation_amount_snapshot': partnerCalculationAmount ?? (billedWater - workDifference),
@@ -1568,8 +1568,8 @@ class AccountingService {
             beneficiaryAmountOverride == null ? 0 : 1,
         'partner_calculation_override_enabled_snapshot':
             partnerCalculationAmount == null ? 0 : 1,
-        'beneficiary_price_mode_snapshot': customPriceMode,
-        'beneficiary_price_value_snapshot': customPriceValue,
+        'beneficiary_price_mode_snapshot': isQuick ? 'station' : customPriceMode,
+        'beneficiary_price_value_snapshot': isQuick ? 0 : customPriceValue,
         'diesel_liters_per_hour_snapshot': effectiveLiters,
         'diesel_price_snapshot': effectiveDieselPrice,
         'solar_hourly_rate_snapshot': effectiveType == 'solar' || (effectiveType == 'equivalent_hybrid' && hybridSource == 'solar') ? effectiveSolarRate : 0,
