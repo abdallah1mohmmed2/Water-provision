@@ -312,6 +312,8 @@ class BackupService {
     /// Supply only after authenticating the encrypted backup envelope. Plain
     /// file-picker restores must leave this null.
     String? trustedStationUuid,
+    /// Test seam for deterministically exercising a failed rollback install.
+    Future<void> Function()? beforeRollbackRestore,
   }) async {
     return accounting.database.runExclusiveMaintenance(() async {
       // The exclusive gate blocks new UI/background DB acquisitions until the
@@ -421,6 +423,7 @@ class BackupService {
             if (!rollbackReady || !await rollback.exists() || await rollback.length() == 0) {
               throw StateError('ملف التراجع غير متاح أو فارغ');
             }
+            await beforeRollbackRestore?.call();
             await rollback.copy(dbPath);
           }
           final restoredCheck = await validateDatabaseFile(
