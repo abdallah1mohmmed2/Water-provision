@@ -215,6 +215,57 @@ void main() {
     expect(restoredUuid, authenticatedUuid);
   });
 
+  test('restore preserves recovery file when rollback installation itself fails', () async {
+    final service = BackupService(AccountingService(database));
+    final livePath = await service.databasePath();
+    await database.transaction((tx) async {
+      await tx.insert('restore_concurrency_probe', {
+        'value': 'must-survive-failed-rollback',
+      });
+    }, captureSync: false);
+
+    final result = await service.restoreDatabaseFromFile(
+      livePath,
+      rollbackDirectory: rollback,
+      beforeRollbackRestore: () async {
+        throw StateError('simulated rollback installation failure');
+      },
+    );
+
+    expect(result['restored'], isFalse);
+    expect(result['rollback_succeeded'], isFalse);
+    expect(result['error'], contains('فشل الاسترجاع والتراجع التلقائي'));
+    expect(result['error'], contains('احتُفظ بملف الإنقاذ'));
+    final recoveryPath = result['rollback_path'] as String;
+    final recoveryFile = File(recoveryPath);
+    expect(await recoveryFile.exists(), isTrue);
+    expect(await recoveryFile.length(), greaterThan(0));
+
+    final recoveryDb = await databaseFactory.openDatabase(recoveryPath);
+    try {
+      expect(
+        (await recoveryDb.rawQuery('PRAGMA integrity_check')).single.values.single,
+        'ok',
+      );
+      expect(
+        await recoveryDb.query(
+          "SELECT * FROM restore_concurrency_probe WHERE value='must-survive-failed-rollback'",
+        ),
+        hasLength(1),
+      );
+    } finally {
+      await recoveryDb.close();
+    }
+
+    // Complete the recovery in the test so subsequent tests retain a usable DB.
+    await recoveryFile.copy(livePath);
+    await database.db;
+    expect(
+      (await database.query('PRAGMA integrity_check')).single.values.single,
+      'ok',
+    );
+  });
+
   test('restore rolls back when installing source fails after replacement begins', () async {
     final service = BackupService(AccountingService(database));
     final livePath = await service.databasePath();
