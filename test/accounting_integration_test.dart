@@ -137,6 +137,65 @@ void main() {
   }
 
 
+  test('السقاية السريعة تستخدم السعر اليدوي دون تغيير سعر المستفيد أو إعداد النظام', () async {
+    final stationId = await svc.currentStationId();
+    final settings = await svc.settings();
+    final originalType = settings['system_type'] ?? 'diesel';
+    final originalRate = settings['diesel_hourly_water_rate'] ?? '0';
+    final now = DateTime.now();
+    final beneficiaryId = await db.insert('beneficiaries', {
+      'station_id': stationId,
+      'name': 'اختبار السقاية السريعة',
+      'custom_hourly_rate': 9000,
+      'status': 'active',
+      'created_at': now.toIso8601String(),
+      'updated_at': now.toIso8601String(),
+    });
+    try {
+      await db.update('settings', {'value': 'diesel'}, 'key=?', ['system_type']);
+      await db.update('settings', {'value': '600'}, 'key=?', ['diesel_hourly_water_rate']);
+      final pumpId = int.parse((await svc.settings())['selected_pump_id']!);
+      final start = DateTime(now.year, now.month, now.day);
+      final id = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: beneficiaryId,
+        start: start,
+        end: start.add(const Duration(hours: 2)),
+        actualRuntimeMinutes: 120,
+        systemType: 'diesel',
+        waterRate: 600,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+        isQuick: true,
+        agreedHourlyRate: 500,
+      );
+      final row = (await db.query(
+        'SELECT is_quick,agreed_hourly_rate_snapshot,total_amount,water_amount,beneficiary_price_mode_snapshot,beneficiary_price_value_snapshot FROM irrigations WHERE id=?',
+        args: [id],
+      )).single;
+      expect(row['is_quick'], 1);
+      expect(row['agreed_hourly_rate_snapshot'], 500);
+      expect(row['total_amount'], 1000);
+      expect(row['water_amount'], 1000);
+      expect(row['beneficiary_price_mode_snapshot'], 'station');
+      expect(row['beneficiary_price_value_snapshot'], 0);
+      expect((await svc.settings())['diesel_hourly_water_rate'], '600');
+      final owner = (await db.query(
+        'SELECT custom_hourly_rate FROM beneficiaries WHERE id=?',
+        args: [beneficiaryId],
+      )).single;
+      expect(owner['custom_hourly_rate'], 9000);
+    } finally {
+      await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
+      await db.update('settings', {'value': originalRate}, 'key=?', ['diesel_hourly_water_rate']);
+    }
+  });
+
   test('منع الشمس خارج ساعات التشغيل وإعفاء ديزل النوع الثالث', () async {
     final stationId = await svc.currentStationId();
     final settings = await svc.settings();
