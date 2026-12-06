@@ -67,8 +67,7 @@ void main() {
     }
   });
 
-  test('latest backup query is scoped to the exact station UUID', () async {
-    late String driveQuery;
+  test('latest backup matches the full station UUID stored in upload metadata', () async {
     final client = MockClient((request) async {
       if (request.method == 'GET' && request.url.path.endsWith('/drive/v3/files')) {
         final query = request.url.queryParameters['q'] ?? '';
@@ -77,27 +76,45 @@ void main() {
             {'id': 'folder-abc', 'name': PersonalDriveApi.folderName, 'mimeType': PersonalDriveApi.folderMimeType},
           ]}), 200);
         }
-        driveQuery = query;
+        expect(query, contains("'folder-abc' in parents"));
         return http.Response.bytes(utf8.encode(jsonEncode({'files': [
-          {'id': 'latest-id', 'name': 'نسخة_السقيا_station-uuid_2026.saqia', 'mimeType': 'application/octet-stream'},
+          {
+            'id': 'other-station',
+            'name': 'نسخة_السقيا_محطة_2026-12-06_abc12345.saqia',
+            'mimeType': 'application/octet-stream',
+            'description': 'station_uuid=another-station; system_type=solar',
+          },
+          {
+            'id': 'latest-id',
+            'name': 'نسخة_السقيا_محطة_2026-12-06_12-00-full-station-uuid.saqia',
+            'mimeType': 'application/octet-stream',
+            'description': 'Saqia verified SQLite backup; station_uuid=full-station-uuid; system_type=solar',
+          },
         ]})), 200, headers: {'content-type': 'application/json; charset=utf-8'});
       }
       return http.Response('unexpected request', 500);
     });
     final api = PersonalDriveApi(client: client);
-    final latest = await api.latestBackup('test-token', stationUuid: 'station-uuid');
+    final latest = await api.latestBackup('test-token', stationUuid: 'full-station-uuid');
     expect(latest?['id'], 'latest-id');
-    expect(driveQuery, contains('نسخة_السقيا_station-uuid'));
     api.close();
   });
 
-  test('retention keeps newest ten app backups and deletes only older owned files', () async {
+  test('retention prunes only the selected station and preserves other stations', () async {
     final deletedIds = <String>[];
     final backupFiles = List.generate(12, (index) => {
       'id': 'backup-$index',
-      'name': '${PersonalDriveApi.backupPrefix}station_$index.saqia',
+      'name': '${PersonalDriveApi.backupPrefix}station_$index_station-A.saqia',
       'mimeType': 'application/octet-stream',
+      'description': 'station_uuid=station-A; system_type=solar',
       'modifiedTime': DateTime.utc(2026, 12, 4, 12 - index).toIso8601String(),
+    });
+    backupFiles.add({
+      'id': 'station-b-backup',
+      'name': '${PersonalDriveApi.backupPrefix}station-B.saqia',
+      'mimeType': 'application/octet-stream',
+      'description': 'station_uuid=station-B; system_type=diesel',
+      'modifiedTime': DateTime.utc(2026, 12, 4, 0).toIso8601String(),
     });
     backupFiles.add({
       'id': 'unrelated-file',
@@ -127,9 +144,14 @@ void main() {
       return http.Response('unexpected request', 500);
     });
     final api = PersonalDriveApi(client: client);
-    final deleted = await api.retainNewestBackups('test-token', keep: 10);
+    final deleted = await api.retainNewestBackups(
+      'test-token',
+      keep: 10,
+      stationUuid: 'station-A',
+    );
     expect(deleted, 2);
     expect(deletedIds, containsAll(['backup-10', 'backup-11']));
+    expect(deletedIds, isNot(contains('station-b-backup')));
     expect(deletedIds, isNot(contains('unrelated-file')));
     api.close();
   });
