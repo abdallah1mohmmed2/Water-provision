@@ -1260,7 +1260,7 @@ class AccountingService {
     final endDt = (allowMidnight && !end.isAfter(start))
         ? end.add(const Duration(days: 1))
         : end;
-    if (SolarOperatingHours.shouldEnforce(
+    if (!isQuick && SolarOperatingHours.shouldEnforce(
       systemType: effectiveType,
       hybridSource: hybridSource,
     )) {
@@ -1278,7 +1278,7 @@ class AccountingService {
     final runtimeEndDt = endDt.add(Duration(minutes: minuteDiscount));
     final solarOperation = effectiveType == 'solar' ||
         (effectiveType == 'equivalent_hybrid' && hybridSource == 'solar');
-    if (solarOperation) {
+    if (solarOperation && !isQuick) {
       final solarError = SolarOperatingHours.validateIrrigation(
         start: start,
         end: endDt,
