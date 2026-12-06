@@ -1564,8 +1564,6 @@ extension _P1Sync on SaqiaServer {
       'system_type', 'party_type',
       'work_price_enabled_snapshot', 'work_minute_rate_snapshot',
       'beneficiary_price_mode_snapshot', 'beneficiary_price_value_snapshot',
-      'beneficiary_amount_override_enabled_snapshot',
-      'partner_calculation_override_enabled_snapshot',
     ];
     switch (old['system_type']) {
       case 'diesel':
@@ -1596,11 +1594,6 @@ extension _P1Sync on SaqiaServer {
               (key == 'beneficiary_price_mode_snapshot' &&
                   old[key] == 'station') ||
               (key == 'beneficiary_price_value_snapshot' &&
-                  (old[key] as num?)?.toInt() == 0) ||
-              (const {
-                    'beneficiary_amount_override_enabled_snapshot',
-                    'partner_calculation_override_enabled_snapshot',
-                  }.contains(key) &&
                   (old[key] as num?)?.toInt() == 0))) {
         continue;
       }
