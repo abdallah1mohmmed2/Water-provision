@@ -10,6 +10,14 @@ import 'package:uuid/uuid.dart';
 import '../domain/accounting/accounting_service.dart';
 import 'station_backup_identity.dart';
 
+/// Creates a consistent SQLite snapshot using the SQLite engine itself.
+/// VACUUM INTO requires a SQL string literal for its filename; it cannot bind
+/// the path as a positional parameter.
+Future<void> vacuumIntoSnapshot(Database database, String targetPath) async {
+  final escapedTargetPath = targetPath.replaceAll("'", "''");
+  await database.execute("VACUUM INTO '$escapedTargetPath'");
+}
+
 class BackupService {
   final AccountingService accounting;
   BackupService([AccountingService? a]) : accounting = a ?? AccountingService();
@@ -49,10 +57,7 @@ class BackupService {
     if (await target.exists()) await target.delete();
     var completed = false;
     try {
-      // SQLite VACUUM INTO does not accept a bound parameter for its filename.
-      // Escape single quotes as SQL string-literal escapes before embedding the path.
-      final escapedTargetPath = target.path.replaceAll("'", "''");
-      await liveDb.execute("VACUUM INTO '$escapedTargetPath'");
+      await vacuumIntoSnapshot(liveDb, target.path);
       // Store this backup's manifest in the snapshot, not the live database.
       final snapshotDb = await openDatabase(target.path);
       try {
