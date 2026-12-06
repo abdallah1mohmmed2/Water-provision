@@ -95,7 +95,7 @@ class PersonalDriveApi {
     final now = DateTime.now().toUtc();
     final safeStationName = stationName.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
     final localTimestamp = now.toLocal().toIso8601String().substring(0, 16).replaceAll(':', '-');
-    final filename = '${backupPrefix}${safeStationName.isEmpty ? 'المحطة' : safeStationName}_${localTimestamp}_${(stationUuid.length >= 8 ? stationUuid.substring(0, 8) : stationUuid)}.saqia';
+    final filename = '${backupPrefix}${safeStationName.isEmpty ? 'المحطة' : safeStationName}_${localTimestamp}_${stationUuid}.saqia';
 
     final init = await _client.post(
       Uri.parse('$_uploadBase/files').replace(queryParameters: {
@@ -189,9 +189,24 @@ class PersonalDriveApi {
 
   /// Keeps the newest [keep] backups and deletes older app-owned copies.
   /// Never deletes files outside the app's backup folder/name convention.
-  Future<int> retainNewestBackups(String token, {int keep = 10}) async {
+  Future<int> retainNewestBackups(
+    String token, {
+    int keep = 10,
+    required String stationUuid,
+  }) async {
     if (keep < 1) throw ArgumentError.value(keep, 'keep', 'must be >= 1');
-    final backups = await listBackups(token);
+    if (stationUuid.trim().isEmpty) {
+      throw ArgumentError.value(stationUuid, 'stationUuid', 'must not be empty');
+    }
+    final allBackups = await listBackups(token);
+    // Retention is scoped to one station. A shared Google account can contain
+    // backups for several stations, and one station must never prune another.
+    final backups = allBackups.where((backup) {
+      final description = '${backup['description'] ?? ''}';
+      final name = '${backup['name'] ?? ''}';
+      return description.contains('station_uuid=$stationUuid') ||
+          name.contains('_$stationUuid.saqia');
+    }).toList();
     var deleted = 0;
     for (final backup in backups.skip(keep)) {
       final id = backup['id'];
@@ -206,22 +221,23 @@ class PersonalDriveApi {
     return deleted;
   }
 
-  Future<Map<String, dynamic>?> latestBackup(String token, {required String stationUuid}) async {
-    final folderId = await ensureBackupFolder(token);
-    final query = "'$folderId' in parents and name contains '${backupPrefix}$stationUuid' and trashed=false";
-    final uri = Uri.parse('$_driveBase/files').replace(queryParameters: {
-      'q': query,
-      'pageSize': '30',
-      'orderBy': 'modifiedTime desc',
-      'fields': 'files(id,name,size,modifiedTime,mimeType,description)',
-    });
-    final response = await _client.get(uri, headers: _headers(token));
-    final data = await _jsonResponse(response, 'البحث عن أحدث نسخة شخصية');
-    final files = data['files'];
-    if (files is! List) return null;
-    for (final item in files) {
-      if (item is Map && item['id'] is String && item['mimeType'] != folderMimeType) {
-        return Map<String, dynamic>.from(item);
+  Future<Map<String, dynamic>?> latestBackup(
+    String token, {
+    required String stationUuid,
+  }) async {
+    if (stationUuid.trim().isEmpty) {
+      throw ArgumentError.value(stationUuid, 'stationUuid', 'must not be empty');
+    }
+    // Use the same folder listing and exact station metadata as retention.
+    // Older app versions stored only 8 UUID characters in the filename, but
+    // their Drive description contains the full UUID.
+    final backups = await listBackups(token);
+    for (final backup in backups) {
+      final description = '${backup['description'] ?? ''}';
+      final name = '${backup['name'] ?? ''}';
+      if (description.contains('station_uuid=$stationUuid') ||
+          name.contains('_$stationUuid.saqia')) {
+        return backup;
       }
     }
     return null;
