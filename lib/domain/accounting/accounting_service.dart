@@ -1172,6 +1172,8 @@ class AccountingService {
     required int thirdRate,
     String? hybridSource,
     required int cloudMinutes,
+    bool isQuick = false,
+    int? agreedHourlyRate,
     List<Map<String, String>> cloudPeriods = const [],
     required int paidAmount,
     int? beneficiaryAmountOverride,
@@ -1429,7 +1431,7 @@ class AccountingService {
       }
       final crossSourceOverlapEnabled = effectiveType == 'equivalent_hybrid' &&
           set['third_type_cross_source_overlap_enabled'] == 'true';
-      final overlap = crossSourceOverlapEnabled
+      final overlap = isQuick ? <Map<String, Object?>>[] : crossSourceOverlapEnabled
           ? await tx.rawQuery(
               "SELECT id FROM irrigations WHERE pump_id=? AND status!='cancelled' AND system_type='equivalent_hybrid' AND (hybrid_source=? OR hybrid_source IS NULL) AND start_datetime<? AND end_datetime>? LIMIT 1",
               [pumpId, hybridSource, endDt.toIso8601String(), start.toIso8601String()],
@@ -1482,6 +1484,15 @@ class AccountingService {
                   : owner.first['custom_solar_hourly_rate']) as num?)?.toInt() ?? legacyCustomHourly
           : legacyCustomHourly;
       final customHourly = sourceCustomHourly;
+      final configuredQuickHourlyRate = effectiveType == 'diesel'
+          ? effectiveWaterRate
+          : effectiveType == 'solar' || hybridSource == 'solar'
+              ? effectiveSolarRate
+              : effectiveHybridDieselRate;
+      final quickRate = agreedHourlyRate ?? configuredQuickHourlyRate;
+      if (isQuick && (quickRate < 0 || quickRate > 100000000)) {
+        throw ArgumentError('سعر الساعة المتفق عليه غير صالح');
+      }
       if (customHourly != null && customHourly < 0) {
         throw StateError('السعر الخاص المحفوظ للمستفيد غير صالح');
       }
@@ -1499,7 +1510,9 @@ class AccountingService {
           _ => raw.round(),
         };
       }
-      final standardBilledWater = customHourly != null
+      final standardBilledWater = isQuick
+          ? amountAtHourlyRate(quickRate)
+          : customHourly != null
           ? amountAtHourlyRate(customHourly)
           : workPriceEnabled
               ? ReportMinutePricing.amountAtMinuteRate(
@@ -1512,7 +1525,7 @@ class AccountingService {
       // its configured difference outside the distribution basis.
       final workDifference = partnerCalculationAmount != null
           ? billedWater - partnerCalculationAmount
-          : workPriceEnabled && customHourly == null
+          : workPriceEnabled && customHourly == null && !isQuick
               ? billedWater - calc.waterAmount
               : 0;
       // The saved beneficiary calculation basis is the single source for
@@ -1538,6 +1551,8 @@ class AccountingService {
         'minutes': calc.minutes,
         'system_type': effectiveType,
         'hybrid_source': effectiveType == 'equivalent_hybrid' ? hybridSource : null,
+        'is_quick': isQuick ? 1 : 0,
+        'agreed_hourly_rate_snapshot': isQuick ? quickRate : 0,
         'hybrid_diesel_hourly_rate_snapshot': effectiveType == 'equivalent_hybrid' && hybridSource == 'diesel' ? effectiveHybridDieselRate : 0,
         'water_hourly_rate_snapshot': effectiveWaterRate,
         'work_minute_rate_snapshot': partyType == 'beneficiary'
