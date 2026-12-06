@@ -337,6 +337,7 @@ class BackupService {
       );
 
       var rollbackReady = false;
+      var replacementStarted = false;
       try {
         await dir.create(recursive: true);
         await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -347,6 +348,7 @@ class BackupService {
         await current.copy(rollback.path);
         rollbackReady = await rollback.exists() && await rollback.length() > 0;
         if (!rollbackReady) throw StateError('تعذر إنشاء نسخة التراجع والتحقق منها');
+        replacementStarted = true;
 
         if (await wal.exists()) await wal.delete();
         if (await shm.exists()) await shm.delete();
@@ -386,10 +388,12 @@ class BackupService {
           await accounting.database.close();
           if (await wal.exists()) await wal.delete();
           if (await shm.exists()) await shm.delete();
-          if (!rollbackReady || !await rollback.exists() || await rollback.length() == 0) {
-            throw StateError('ملف التراجع غير متاح أو فارغ');
+          if (replacementStarted) {
+            if (!rollbackReady || !await rollback.exists() || await rollback.length() == 0) {
+              throw StateError('ملف التراجع غير متاح أو فارغ');
+            }
+            await rollback.copy(dbPath);
           }
-          await rollback.copy(dbPath);
           final restoredCheck = await validateDatabaseFile(
             dbPath,
             expectedSystemType: expectedSystemType,
