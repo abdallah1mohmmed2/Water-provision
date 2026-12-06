@@ -584,7 +584,6 @@ class _P1Mutations {
       final savedPartnerBasis =
           (old['partner_calculation_amount_snapshot'] as num?)?.toInt() ??
           (oldWorkPriceEnabled ? oldBaseWater : oldBilledWater);
-      final partialHour = cfg['partial_hour'] != 'false';
 
       int amountAtHourlyRate(int rate, int minutes) {
         if (rate <= 0 || minutes <= 0) return 0;
