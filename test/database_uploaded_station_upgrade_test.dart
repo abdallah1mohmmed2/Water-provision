@@ -65,7 +65,7 @@ void main() {
     expect(oldVersion, 43, reason: 'Fixture should represent the reported v43 database.');
 
     final upgraded = await appDatabase.db;
-    expect(await upgraded.getVersion(), 46);
+    expect(await upgraded.getVersion(), 47);
 
     for (final entry in beforeCounts.entries) {
       final afterCount = Sqflite.firstIntValue(
@@ -93,6 +93,8 @@ void main() {
         'beneficiary_price_value_snapshot',
         'partner_calculation_amount_snapshot',
         'custom_price_profit_margin_snapshot',
+        'is_quick',
+        'agreed_hourly_rate_snapshot',
       },
     };
     for (final entry in requiredColumns.entries) {
