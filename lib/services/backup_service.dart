@@ -292,6 +292,9 @@ class BackupService {
   Future<Map<String, dynamic>> restoreDatabaseFromFile(
     String source, {
     Directory? rollbackDirectory,
+    /// Supply only after authenticating the encrypted backup envelope. Plain
+    /// file-picker restores must leave this null.
+    String? trustedStationUuid,
   }) async {
     return accounting.database.runExclusiveMaintenance(() async {
       // The exclusive gate blocks new UI/background DB acquisitions until the
@@ -307,11 +310,17 @@ class BackupService {
       final expectedSystemType = currentSettings.isEmpty
           ? 'diesel'
           : '${currentSettings.first['value']}';
-      final trustedStationUuid = await StationBackupIdentity.ensure(liveDb);
+      final originalStationUuid = await StationBackupIdentity.ensure(liveDb);
+      final restoreStationUuid = trustedStationUuid ?? originalStationUuid;
+      if (trustedStationUuid != null) {
+        // This only modifies the temporary candidate; the caller must have
+        // authenticated the envelope before supplying this identity.
+        await ensureBackupIdentityInDatabaseFile(source, trustedStationUuid);
+      }
       final candidateCheck = await validateDatabaseFile(
         source,
         expectedSystemType: expectedSystemType,
-        expectedStationUuid: trustedStationUuid,
+        expectedStationUuid: restoreStationUuid,
       );
       if (candidateCheck['valid'] != true) {
         return {'restored': false, ...candidateCheck};
@@ -361,7 +370,7 @@ class BackupService {
         final installedCheck = await validateDatabaseFile(
           dbPath,
           expectedSystemType: expectedSystemType,
-          expectedStationUuid: trustedStationUuid,
+          expectedStationUuid: restoreStationUuid,
         );
         if (installedCheck['valid'] != true) {
           throw StateError(
@@ -397,7 +406,7 @@ class BackupService {
           final restoredCheck = await validateDatabaseFile(
             dbPath,
             expectedSystemType: expectedSystemType,
-            expectedStationUuid: trustedStationUuid,
+            expectedStationUuid: originalStationUuid,
           );
           if (restoredCheck['valid'] != true) {
             throw StateError('فشل التحقق من قاعدة البيانات السابقة: ${restoredCheck['error']}');
