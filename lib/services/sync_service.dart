@@ -332,6 +332,201 @@ class SyncService {
         where: 'event_id=?',
         whereArgs: [eventId],
       );
+
+      // The origin is excluded from its own inbox; reflect the merge locally.
+      final table = r"${row['table_name']}";
+      if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*
+    });
+  }
+
+  /// Downloads and durably stores remote events before advancing the cursor.
+  Future<int> pull() async {
+    final deviceId = await _deviceId();
+    final cursor = await _metadata('inbox_cursor', () async => '0');
+    final response = await api.get(
+      '/sync/inbox?after=$cursor&device_id=$deviceId',
+    ) as Map<String, dynamic>;
+    final events = (response['events'] as List<dynamic>? ?? const []);
+    final highWatermark = (response['cursor'] as num?)?.toInt() ?? int.parse(cursor);
+    final now = DateTime.now().toUtc().toIso8601String();
+
+    await db.transaction((tx) async {
+      for (final raw in events) {
+        if (raw is! Map) continue;
+        final event = Map<String, dynamic>.from(raw);
+        await tx.insert('sync_inbox', {
+          'event_id': event['event_id'],
+          'server_sequence': event['server_sequence'],
+          'entity_type': event['entity_type'],
+          'entity_key': event['entity_key'],
+          'operation': event['operation'],
+          'payload_json': jsonEncode(event['payload']),
+          'base_version': event['base_version'],
+          'server_version': event['server_version'],
+          'source_device': event['source_device'],
+          'status': 'pending',
+          'received_at': now,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+      await tx.insert('sync_metadata', {
+        'key': 'inbox_cursor',
+        'value': highWatermark.toString(),
+        'updated_at': now,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+    return events.length;
+  }
+
+  /// Applies persisted Inbox events through a feature-owned repository handler.
+  /// No generic SQL is executed from an untrusted remote payload.
+  Future<int> applyInbox({int limit = _batchSize}) async {
+    final handler = applyIncoming;
+    if (handler == null) {
+      throw StateError(
+        'يجب ربط معالج Inbox بمستودع البيانات قبل تطبيق الأحداث الواردة.',
+      );
+    }
+    final rows = await db.query(
+      "SELECT * FROM sync_inbox WHERE status='pending' ORDER BY server_sequence LIMIT ?",
+      args: [limit],
+    );
+    var applied = 0;
+    for (final row in rows) {
+      final event = <String, dynamic>{
+        'event_id': row['event_id'],
+        'server_sequence': row['server_sequence'],
+        'entity_type': row['entity_type'],
+        'entity_key': row['entity_key'],
+        'operation': row['operation'],
+        'payload': jsonDecode(row['payload_json'] as String),
+        'base_version': row['base_version'],
+        'server_version': row['server_version'],
+        'source_device': row['source_device'],
+      };
+      try {
+        await db.transaction((tx) async {
+          final current = await tx.query(
+            'sync_inbox',
+            columns: ['status'],
+            where: 'event_id=?',
+            whereArgs: [row['event_id']],
+            limit: 1,
+          );
+          if (current.isEmpty || current.single['status'] != 'pending') return;
+
+          final result = await handler(tx, event);
+          final now = DateTime.now().toUtc().toIso8601String();
+          if (result == InboxApplyResult.conflict) {
+            await tx.update(
+              'sync_inbox',
+              {
+                'status': 'conflict',
+                'last_error': 'تعارض مع تغييرات محلية غير مرسلة؛ يتطلب حلاً يدوياً.',
+              },
+              where: 'event_id=?',
+              whereArgs: [row['event_id']],
+            );
+            return;
+          }
+
+          final entityType = row['entity_type'] as String;
+          final entityKey = row['entity_key'] as String;
+          final incomingVersion = (row['server_version'] as num).toInt();
+          final existing = await tx.query(
+            'sync_entity_versions',
+            columns: ['server_version'],
+            where: 'entity_type=? AND entity_key=?',
+            whereArgs: [entityType, entityKey],
+            limit: 1,
+          );
+          final knownVersion = existing.isEmpty
+              ? 0
+              : (existing.single['server_version'] as num).toInt();
+          await tx.insert(
+            'sync_entity_versions',
+            {
+              'entity_type': entityType,
+              'entity_key': entityKey,
+              'server_version': knownVersion > incomingVersion
+                  ? knownVersion
+                  : incomingVersion,
+              'updated_at': now,
+            },
+            conflictAlgorithm: ConflictAlgorithm.replace,
+          );
+          await tx.update(
+            'sync_inbox',
+            {
+              'status': 'applied',
+              'applied_at': now,
+              'last_error': null,
+            },
+            where: 'event_id=?',
+            whereArgs: [row['event_id']],
+          );
+          applied++;
+        }, captureSync: false);
+      } catch (error) {
+        await db.update(
+          'sync_inbox',
+          {
+            'status': 'failed',
+            'last_error': error.toString(),
+          },
+          'event_id=?',
+          [row['event_id']],
+        );
+      }
+    }
+    return applied;
+  }
+
+  /// Retries only dependency-order failures after a later Inbox page may
+  /// have delivered the missing parent entity.
+  Future<int> retryDeferredInbox() async {
+    return db.update(
+      'sync_inbox',
+      {'status': 'pending', 'last_error': null},
+      "status='failed' AND (last_error LIKE '%لم يصل بعد%' OR last_error LIKE '%قبل إنشاء السجل%' OR last_error LIKE '%تسلسل إصدار%')",
+      const [],
+    );
+  }
+
+  /// Makes failed events eligible for a deliberate retry after their
+  /// prerequisite records or local configuration have been repaired.
+  Future<int> retryFailedInbox({String? eventId}) async {
+    return db.update(
+      'sync_inbox',
+      {'status': 'pending', 'last_error': null},
+      eventId == null ? "status='failed'" : "status='failed' AND event_id=?",
+      eventId == null ? const [] : [eventId],
+    );
+  }
+
+}
+).hasMatch(table)) {
+        throw StateError('اسم جدول المزامنة غير صالح.');
+      }
+      final columns = await tx.rawQuery('PRAGMA table_info("$table")');
+      final allowedColumns = columns.map((column) => r"${column['name']}").toSet();
+      final localValues = <String, Object?>{};
+      for (final entry in resolvedPayload.entries) {
+        if (entry.key == 'id' ||
+            entry.key == '_global_id' ||
+            entry.key == '_sync_metadata' ||
+            !allowedColumns.contains(entry.key)) {
+          continue;
+        }
+        localValues[entry.key] = entry.value;
+      }
+      if (localValues.isNotEmpty) {
+        await tx.update(
+          table,
+          localValues,
+          where: 'id=?',
+          whereArgs: [row['record_id']],
+        );
+      }
     });
   }
 
