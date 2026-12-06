@@ -13,10 +13,10 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  test('VACUUM INTO creates a valid restorable snapshot with quoted path', () async {
+  test('SQLite Online Backup API creates a valid restorable snapshot with quoted path', () async {
     final root = await Directory.systemTemp.createTemp("saqia_backup_'quoted_");
     final sourcePath = '${root.path}/live.db';
-    final snapshotPath = '${root.path}/snapshot_' + "station's" + '.db';
+    final snapshotPath = '${root.path}/snapshot_station\'s_محطة.db';
     Database? source;
 
     try {
@@ -27,9 +27,10 @@ void main() {
           await db.execute('CREATE TABLE records (id INTEGER PRIMARY KEY, value TEXT NOT NULL)');
         },
       );
+      await source.execute('PRAGMA journal_mode=WAL');
       await source.insert('records', {'value': 'before-backup'});
 
-      await vacuumIntoSnapshot(source, snapshotPath);
+      await createConsistentSnapshot(source, snapshotPath);
 
       final snapshot = await openDatabase(snapshotPath, readOnly: true);
       try {
