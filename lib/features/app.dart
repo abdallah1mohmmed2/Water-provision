@@ -6297,6 +6297,9 @@ int? parseClock(String raw) {
     }
 
     var quickMode = 'irrigation';
+    final quickHoursController = TextEditingController(text: '1');
+    final quickMinutesController = TextEditingController(text: '0');
+    final quickRateController = TextEditingController();
     var downtimeStart = start;
     var downtimeEnd = end;
     final downtimeNotesController = TextEditingController();
@@ -6384,8 +6387,21 @@ int? parseClock(String raw) {
                         onSelected: (_) { quickMode='irrigation'; dialogSetState(() {}); }),
                       ChoiceChip(label: const Text('طفّي'), selected: quickMode == 'downtime',
                         onSelected: (_) { quickMode='downtime'; dialogSetState(() {}); }),
+                      ChoiceChip(label: const Text('سقاية سريعة'), selected: quickMode == 'quick_irrigation',
+                        onSelected: (_) { quickMode='quick_irrigation'; dialogSetState(() {}); }),
                     ]),
                     const SizedBox(height: 10),
+                    if (quickMode == 'quick_irrigation') ...[
+                      const Text('مدة السقاية السريعة', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                      Row(children: [
+                        Expanded(child: TextField(controller: quickHoursController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'عدد الساعات', border: OutlineInputBorder()), onChanged: (_) => dialogSetState(() {}))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: quickMinutesController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'عدد الدقائق', border: OutlineInputBorder()), onChanged: (_) => dialogSetState(() {}))),
+                      ]),
+                      const SizedBox(height: 8),
+                      TextField(controller: quickRateController, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'سعر الساعة المتفق عليه (اختياري)', helperText: 'اتركه فارغًا لاستخدام سعر الساعة المسجل في إعدادات النظام', border: OutlineInputBorder())),
+                    ],
                     if (quickMode == 'downtime') ...[
                       const Text('تسجيل فترة طافية', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
                       OutlinedButton.icon(onPressed: () async {
@@ -6552,6 +6568,7 @@ int? parseClock(String raw) {
                       }),
                     ],
                     const SizedBox(height: 12),
+                    if (quickMode != 'quick_irrigation') ...[
                     OutlinedButton.icon(
                       onPressed: () => chooseTime(true),
                       icon: const Icon(Icons.access_time),
@@ -6567,6 +6584,7 @@ int? parseClock(String raw) {
                       const SizedBox(height: 8),
                       OutlinedButton.icon(onPressed: _setMinuteDiscount, icon: const Icon(Icons.remove_circle_outline),
                         label: Text(minuteDiscount > 0 ? 'خصم دقائق ($minuteDiscount) • النهاية ${_hm12Label(discountedEnd)}' : 'خصم دقائق')),
+                    ],
                     ],
                     if (type != 'diesel' && (type != 'equivalent_hybrid' || hybridSource == 'solar')) ...[
                       const SizedBox(height: 8),
@@ -6611,9 +6629,30 @@ int? parseClock(String raw) {
                     msg('تم حفظ فترة الطفّي');
                   } catch(e) {msg('تعذر حفظ الطفّي: ${friendlyError(e)}');}
                 }, icon: const Icon(Icons.save_rounded), label: const Text('حفظ الطفّي')),
-              if (quickMode == 'irrigation')
+              if (quickMode == 'irrigation' || quickMode == 'quick_irrigation')
               FilledButton.icon(
                 onPressed: loading ? null : () async {
+                  if (quickMode == 'quick_irrigation') {
+                    final hours = int.tryParse(quickHoursController.text.trim());
+                    final mins = int.tryParse(quickMinutesController.text.trim());
+                    final rateText = quickRateController.text.trim();
+                    final rate = rateText.isEmpty ? null : int.tryParse(rateText);
+                    if (hours == null || mins == null || hours < 0 || mins < 0 || mins > 59 || hours * 60 + mins <= 0) {
+                      msg('أدخل مدة صحيحة: ساعات صحيحة ودقائق من 0 إلى 59'); return;
+                    }
+                    if (rateText.isNotEmpty && (rate == null || rate < 0)) { msg('سعر الساعة يجب أن يكون عددًا صحيحًا غير سالب'); return; }
+                    final duration = hours * 60 + mins;
+                    setState(() {
+                      start = DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
+                      end = start.add(Duration(minutes: duration));
+                      minuteDiscount = 0;
+                      timeStep = 2;
+                      quickCloudMode = true;
+                    });
+                    await save(keepQuickForm: true, isQuick: true, agreedHourlyRate: rate);
+                    if (mounted && !saved) dialogSetState(() {});
+                    return;
+                  }
                   final savedEnd = discountedEnd;
                   final hasSelectedParty =
                       (partyType == 'beneficiary' && bid != null) ||
@@ -6683,6 +6722,9 @@ int? parseClock(String raw) {
       ),
     );
     downtimeNotesController.dispose();
+    quickHoursController.dispose();
+    quickMinutesController.dispose();
+    quickRateController.dispose();
   }
 
   Future<void> _setMinuteDiscount() async {
@@ -6712,12 +6754,12 @@ int? parseClock(String raw) {
     setState(() => minuteDiscount = value);
   }
 
-  Future<void> save({bool keepQuickForm = false}) async {
+  Future<void> save({bool keepQuickForm = false, bool isQuick = false, int? agreedHourlyRate}) async {
     if (_initialPartyError != null) {
       msg(_initialPartyError!);
       return;
     }
-    if (timeStep != 2) {
+    if (!isQuick && timeStep != 2) {
       msg('أكمل تحديد وقت البداية والنهاية بالضغط على التالي أولاً');
       return;
     }
@@ -6758,7 +6800,7 @@ int? parseClock(String raw) {
     }
     final currentSettings = await widget.r.settings();
     type = currentSettings['system_type'] ?? type;
-    if (SolarOperatingHours.shouldEnforce(
+    if (!isQuick && SolarOperatingHours.shouldEnforce(
       systemType: type,
       hybridSource: hybridSource,
     )) {
@@ -6838,6 +6880,8 @@ int? parseClock(String raw) {
         thirdRate: thirdRate,
         hybridSource: type == 'equivalent_hybrid' ? hybridSource : null,
         cloudMinutes: cloudMin,
+        isQuick: isQuick,
+        agreedHourlyRate: agreedHourlyRate,
         minuteDiscount: minuteDiscount,
         cloudPeriods: cloudPeriods
             .map(
