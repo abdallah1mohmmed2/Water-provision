@@ -69,6 +69,11 @@ void main() {
   });
 
   test('restore reports rollback only after the original database is verified and reopened', () async {
+    await database.transaction((tx) async {
+      await tx.insert('restore_concurrency_probe', {
+        'value': 'must-survive-restore-setup-failure',
+      });
+    }, captureSync: false);
     final rollbackPathAsFile = File('${root.path}/not-a-directory');
     await rollbackPathAsFile.writeAsString('block directory creation');
     final service = BackupService(AccountingService(database));
@@ -81,7 +86,12 @@ void main() {
     expect(result['error'], contains('تمت استعادة قاعدة البيانات السابقة'));
     final integrity = await database.query('PRAGMA integrity_check');
     expect(integrity.single.values.single, 'ok');
-    expect(await database.query('SELECT * FROM restore_concurrency_probe'), isNotEmpty);
+    expect(
+      await database.query(
+        "SELECT * FROM restore_concurrency_probe WHERE value='must-survive-restore-setup-failure'",
+      ),
+      hasLength(1),
+    );
   });
 
   test('restore gates concurrent reads and writes without database_closed', () async {
