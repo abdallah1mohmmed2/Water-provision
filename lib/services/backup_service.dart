@@ -314,6 +314,8 @@ class BackupService {
     String? trustedStationUuid,
     /// Test seam for deterministically exercising a failed rollback install.
     Future<void> Function()? beforeRollbackRestore,
+    /// Test seam for deterministically failing installation after replacement starts.
+    Future<void> Function()? beforeSourceInstall,
   }) async {
     return accounting.database.runExclusiveMaintenance(() async {
       // The exclusive gate blocks new UI/background DB acquisitions until the
@@ -380,6 +382,7 @@ class BackupService {
         rollbackReady = await rollback.exists() && await rollback.length() > 0;
         if (!rollbackReady) throw StateError('تعذر إنشاء نسخة التراجع والتحقق منها');
         replacementStarted = true;
+        await beforeSourceInstall?.call();
 
         if (await wal.exists()) await wal.delete();
         if (await shm.exists()) await shm.delete();
