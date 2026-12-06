@@ -151,12 +151,13 @@ void main() {
       'created_at': now.toIso8601String(),
       'updated_at': now.toIso8601String(),
     });
+    int? quickIrrigationId;
     try {
       await db.update('settings', {'value': 'diesel'}, 'key=?', ['system_type']);
       await db.update('settings', {'value': '600'}, 'key=?', ['diesel_hourly_water_rate']);
       final pumpId = int.parse((await svc.settings())['selected_pump_id']!);
       final start = DateTime(now.year, now.month, now.day);
-      final id = await svc.recordIrrigation(
+      quickIrrigationId = await svc.recordIrrigation(
         stationId: stationId,
         pumpId: pumpId,
         beneficiaryId: beneficiaryId,
@@ -176,7 +177,7 @@ void main() {
       );
       final row = (await db.query(
         'SELECT is_quick,agreed_hourly_rate_snapshot,total_amount,water_amount,beneficiary_price_mode_snapshot,beneficiary_price_value_snapshot FROM irrigations WHERE id=?',
-        args: [id],
+        args: [quickIrrigationId],
       )).single;
       expect(row['is_quick'], 1);
       expect(row['agreed_hourly_rate_snapshot'], 500);
@@ -191,6 +192,9 @@ void main() {
       )).single;
       expect(owner['custom_hourly_rate'], 9000);
     } finally {
+      if (quickIrrigationId != null) {
+        await svc.cancelIrrigation(quickIrrigationId!, 1, 'تنظيف اختبار السقاية السريعة');
+      }
       await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
       await db.update('settings', {'value': originalRate}, 'key=?', ['diesel_hourly_water_rate']);
     }
@@ -2480,7 +2484,7 @@ void main() {
     expect(await cashboxBalance(1), baselineCash);
   });
 
-  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 45', () async {
+  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 47', () async {
     final opened = await db.db;
     await opened.execute('PRAGMA user_version=17');
     await db.close();
@@ -2502,7 +2506,7 @@ void main() {
     }));
     expect(cashIndex, isNotEmpty);
     expect(generalIndex, isNotEmpty);
-    expect((version.single.values.single as num).toInt(), 46);
+    expect((version.single.values.single as num).toInt(), 47);
     final downtimeColumns = (await upgraded.rawQuery('PRAGMA table_info(downtime_records)')).map((r) => r['name']).toSet();
     expect(downtimeColumns, containsAll({'station_id','start_datetime','end_datetime','notes','created_at','updated_at'}));
     final dieselColumns = (await upgraded.rawQuery('PRAGMA table_info(diesel_movements)')).map((r) => r['name']).toSet();
