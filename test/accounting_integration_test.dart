@@ -193,7 +193,7 @@ void main() {
       expect(owner['custom_hourly_rate'], 9000);
     } finally {
       if (quickIrrigationId != null) {
-        await svc.cancelIrrigation(quickIrrigationId!, 1, 'تنظيف اختبار السقاية السريعة');
+        await svc.cancelIrrigation(quickIrrigationId, 1, 'تنظيف اختبار السقاية السريعة');
       }
       await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
       await db.update('settings', {'value': originalRate}, 'key=?', ['diesel_hourly_water_rate']);
