@@ -6401,12 +6401,7 @@ int? parseClock(String raw) {
                       const SizedBox(height: 8),
                       TextField(controller: quickRateController, keyboardType: TextInputType.number,
                         decoration: const InputDecoration(labelText: 'سعر الساعة المتفق عليه (اختياري)', helperText: 'اتركه فارغًا لاستخدام سعر الساعة المسجل في إعدادات النظام', border: OutlineInputBorder())),
-                      if (type != 'diesel' && (type != 'equivalent_hybrid' || hybridSource == 'solar')) ...[
-                        const SizedBox(height: 8),
-                        TextField(controller: cloudQuickController, keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'دقائق خصم الغيم (اختياري)', border: OutlineInputBorder()),
-                          onChanged: (_) => dialogSetState(() {})),
-                      ],
+
                     ],
                     if (quickMode == 'downtime') ...[
                       const Text('تسجيل فترة طافية', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
@@ -6648,11 +6643,19 @@ int? parseClock(String raw) {
                     }
                     if (rateText.isNotEmpty && (rate == null || rate < 0)) { msg('سعر الساعة يجب أن يكون عددًا صحيحًا غير سالب'); return; }
                     final duration = hours * 60 + mins;
+                    final cloudText = cloudQuickController.text.trim();
+                    final cloudValue = cloudText.isEmpty ? 0 : int.tryParse(cloudText);
+                    if (type != 'diesel' && (type != 'equivalent_hybrid' || hybridSource == 'solar') &&
+                        (cloudValue == null || cloudValue < 0 || cloudValue > duration)) {
+                      msg('أدخل دقائق غيم صحيحة لا تتجاوز مدة السقاية'); return;
+                    }
                     setState(() {
                       start = DateTime(selectedDate.year, selectedDate.month, selectedDate.day);
                       end = start.add(Duration(minutes: duration));
                       minuteDiscount = 0;
                       timeStep = 2;
+                      cloudPeriods.clear();
+                      if (cloudQuickController.text.trim().isEmpty) cloudQuickController.text = '0';
                       quickCloudMode = true;
                     });
                     await save(keepQuickForm: true, isQuick: true, agreedHourlyRate: rate);
