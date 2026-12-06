@@ -1549,6 +1549,10 @@ class AccountingService {
             ? (billedWater - calc.waterAmount).clamp(0, 1000000000).toInt()
             : 0,
         'partner_calculation_amount_snapshot': partnerCalculationAmount ?? (billedWater - workDifference),
+        'beneficiary_amount_override_enabled_snapshot':
+            beneficiaryAmountOverride == null ? 0 : 1,
+        'partner_calculation_override_enabled_snapshot':
+            partnerCalculationAmount == null ? 0 : 1,
         'beneficiary_price_mode_snapshot': customPriceMode,
         'beneficiary_price_value_snapshot': customPriceValue,
         'diesel_liters_per_hour_snapshot': effectiveLiters,
@@ -3738,9 +3742,11 @@ class AccountingService {
                   : oldBaseWater;
       // A manually entered beneficiary amount is stored in water_amount. When
       // it differs from the saved tariff result, retain it on time edits.
-      final hasManualBeneficiaryAmount = partyType == 'beneficiary' &&
-          savedCustomMode != 'flat' &&
-          oldBilledWater != expectedOldBilledWater;
+      final hasManualBeneficiaryAmount =
+          (old['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
+          (partyType == 'beneficiary' &&
+              savedCustomMode != 'flat' &&
+              oldBilledWater != expectedOldBilledWater);
       final editedBilledWater = savedCustomMode == 'flat'
           ? savedCustomValue
           : hasManualBeneficiaryAmount
@@ -3756,6 +3762,7 @@ class AccountingService {
               ? oldBaseWater
               : oldBilledWater;
       final hasExplicitPartnerBasis =
+          (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
           savedPartnerBasis != defaultOldPartnerBasis;
       final editedDifference = hasExplicitPartnerBasis
           ? editedBilledWater - savedPartnerBasis
@@ -3878,6 +3885,10 @@ class AccountingService {
         'work_base_water_amount_snapshot': result.waterAmount,
         'work_difference_snapshot': editedDifference,
         'partner_calculation_amount_snapshot': editedWorkBase,
+        'beneficiary_amount_override_enabled_snapshot':
+            hasManualBeneficiaryAmount ? 1 : 0,
+        'partner_calculation_override_enabled_snapshot':
+            hasExplicitPartnerBasis ? 1 : 0,
         'custom_price_profit_margin_snapshot': customHourlyMode
             ? (editedBilledWater - result.waterAmount).clamp(0, 1000000000).toInt()
             : 0,
