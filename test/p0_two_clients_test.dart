@@ -759,12 +759,21 @@ void main() {
         },
       );
       await peerSync.push();
+      final mergedQueueDebug = await db.query(
+        "SELECT event_id,status,base_version,conflict_version,last_error,payload FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
+        args: [peerSharedPartyId],
+      );
+      final mergedVersionDebug = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
       expect(
-        await db.query(
-          "SELECT status FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
-          args: [peerSharedPartyId],
-        ).then((rows) => rows.single['status']),
+        mergedQueueDebug.single['status'],
         'acknowledged',
+        reason: 'حدث الدمج لم يُقبل. winningVersion=$winningVersion; '
+            'conflict=$conflictRow; mergedQueue=$mergedQueueDebug; '
+            'localVersion=$mergedVersionDebug; '
+            'payload=${mergedQueueDebug.single['payload']}',
       );
 
       // A receives the next version; both clients converge to the explicitly merged value.
