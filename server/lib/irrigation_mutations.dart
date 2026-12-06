@@ -1580,8 +1580,13 @@ extension _P1Sync on SaqiaServer {
       // Older clients do not carry the V33 switch flag. It is safe to omit
       // only for a legacy general-hourly irrigation; special-rate history
       // always needs an explicit immutable snapshot.
-      if (!payload.containsKey(key) && key == 'work_price_enabled_snapshot' &&
-          (old[key] as num?)?.toInt() == 0) {
+      if (!payload.containsKey(key) &&
+          ((key == 'work_price_enabled_snapshot' &&
+                  (old[key] as num?)?.toInt() == 0) ||
+              (key == 'beneficiary_price_mode_snapshot' &&
+                  old[key] == 'station') ||
+              (key == 'beneficiary_price_value_snapshot' &&
+                  (old[key] as num?)?.toInt() == 0))) {
         continue;
       }
       if (payload[key] != old[key]) {
@@ -1633,8 +1638,20 @@ extension _P1Sync on SaqiaServer {
       'end_datetime',
     ]) {
       if (!payload.containsKey(key) &&
-          const {'work_price_enabled_snapshot','work_base_water_amount_snapshot','work_difference_snapshot'}.contains(key) &&
-          (saved['work_price_enabled_snapshot'] as num?)?.toInt() == 0) {
+          ((const {
+                'work_price_enabled_snapshot',
+                'work_base_water_amount_snapshot',
+                'work_difference_snapshot',
+              }.contains(key) &&
+              (saved['work_price_enabled_snapshot'] as num?)?.toInt() == 0) ||
+              (key == 'partner_calculation_amount_snapshot' &&
+                  (saved[key] as num?)?.toInt() == 0) ||
+              (key == 'custom_price_profit_margin_snapshot' &&
+                  (saved[key] as num?)?.toInt() == 0) ||
+              (key == 'beneficiary_price_mode_snapshot' &&
+                  saved[key] == 'station') ||
+              (key == 'beneficiary_price_value_snapshot' &&
+                  (saved[key] as num?)?.toInt() == 0))) {
         continue;
       }
       if (payload[key] != saved[key])
