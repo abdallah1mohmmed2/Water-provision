@@ -94,6 +94,32 @@ void main() {
     );
   });
 
+  test('trusted encrypted station identity can be adopted on a replacement device', () async {
+    final replacementSource = File('${root.path}/replacement-device.db');
+    await snapshot.copy(replacementSource.path);
+    final candidate = await databaseFactory.openDatabase(replacementSource.path);
+    try {
+      await candidate.delete(
+        'settings',
+        where: 'key=?',
+        whereArgs: [StationBackupIdentity.settingKey],
+      );
+    } finally {
+      await candidate.close();
+    }
+
+    const authenticatedUuid = 'authenticated-station-from-envelope';
+    final service = BackupService(AccountingService(database));
+    final result = await service.restoreDatabaseFromFile(
+      replacementSource.path,
+      rollbackDirectory: rollback,
+      trustedStationUuid: authenticatedUuid,
+    );
+    expect(result['restored'], isTrue, reason: '${result['error']}');
+    final restoredUuid = await StationBackupIdentity.ensure(await database.db);
+    expect(restoredUuid, authenticatedUuid);
+  });
+
   test('restore gates concurrent reads and writes without database_closed', () async {
     final service = BackupService(AccountingService(database));
     final errors = <Object>[];
