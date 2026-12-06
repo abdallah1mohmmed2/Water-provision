@@ -518,32 +518,6 @@ class SyncService {
     );
   }
 
-}
-).hasMatch(table)) {
-        throw StateError('اسم جدول المزامنة غير صالح.');
-      }
-      final columns = await tx.rawQuery('PRAGMA table_info("$table")');
-      final allowedColumns = columns.map((column) => r"${column['name']}").toSet();
-      final localValues = <String, Object?>{};
-      for (final entry in resolvedPayload.entries) {
-        if (entry.key == 'id' ||
-            entry.key == '_global_id' ||
-            entry.key == '_sync_metadata' ||
-            !allowedColumns.contains(entry.key)) {
-          continue;
-        }
-        localValues[entry.key] = entry.value;
-      }
-      if (localValues.isNotEmpty) {
-        await tx.update(
-          table,
-          localValues,
-          where: 'id=?',
-          whereArgs: [row['record_id']],
-        );
-      }
-    });
-  }
 
   /// Downloads and durably stores remote events before advancing the cursor.
   Future<int> pull() async {
