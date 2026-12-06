@@ -334,8 +334,23 @@ class SyncService {
       );
 
       // The origin is excluded from its own inbox; reflect the merge locally.
-      final table = r"${row['table_name']}";
-      if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*
+      final table = row['table_name'] as String;
+      if (!RegExp(r'^[A-Za-z_][A-Za-z0-9_]*$').hasMatch(table)) {
+        throw StateError('اسم جدول المزامنة غير صالح.');
+      }
+      final columns = await tx.rawQuery('PRAGMA table_info("$table")');
+      final allowedColumns = columns.map((column) => column['name'] as String).toSet();
+      final localValues = <String, Object?>{};
+      for (final entry in resolvedPayload.entries) {
+        if (entry.key == 'id' || entry.key == '_global_id' ||
+            entry.key == '_sync_metadata' || !allowedColumns.contains(entry.key)) {
+          continue;
+        }
+        localValues[entry.key] = entry.value;
+      }
+      if (localValues.isNotEmpty) {
+        await tx.update(table, localValues, where: 'id=?', whereArgs: [row['record_id']]);
+      }
     });
   }
 
