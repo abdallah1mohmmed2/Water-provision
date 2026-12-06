@@ -68,6 +68,22 @@ void main() {
     expect(await File(await service.databasePath()).exists(), isTrue);
   });
 
+  test('restore reports rollback only after the original database is verified and reopened', () async {
+    final rollbackPathAsFile = File('${root.path}/not-a-directory');
+    await rollbackPathAsFile.writeAsString('block directory creation');
+    final service = BackupService(AccountingService(database));
+    final result = await service.restoreDatabaseFromFile(
+      snapshot.path,
+      rollbackDirectory: Directory(rollbackPathAsFile.path),
+    );
+    expect(result['restored'], isFalse);
+    expect(result['rollback_succeeded'], isTrue);
+    expect(result['error'], contains('تمت استعادة قاعدة البيانات السابقة'));
+    final integrity = await database.query('PRAGMA integrity_check');
+    expect(integrity.single.values.single, 'ok');
+    expect(await database.query('SELECT * FROM restore_concurrency_probe'), isNotEmpty);
+  });
+
   test('restore gates concurrent reads and writes without database_closed', () async {
     final service = BackupService(AccountingService(database));
     final errors = <Object>[];
