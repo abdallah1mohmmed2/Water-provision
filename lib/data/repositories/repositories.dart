@@ -580,7 +580,7 @@ class StationRepository {
             : (irrigation['saved_total'] as num).toInt()),
     };
     final events = await db.rawQuery(
-      "SELECT i.id,i.date,i.start_datetime,i.end_datetime,i.system_type,i.minutes,i.cloud_minutes,i.chargeable_minutes,i.total_amount,i.paid_amount,'s' type,i.total_amount debit,0 credit,0 lah,i.total_amount alayh,'سقاية' description,'posted' status,i.notes notes FROM irrigations i WHERE i.beneficiary_id=? AND i.status!='cancelled' "
+      "SELECT i.id,i.date,CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.start_datetime END start_datetime,CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.end_datetime END end_datetime,i.system_type,i.minutes,i.cloud_minutes,i.chargeable_minutes,i.total_amount,i.paid_amount,'s' type,i.total_amount debit,0 credit,0 lah,i.total_amount alayh,'سقاية' description,'posted' status,i.notes notes FROM irrigations i WHERE i.beneficiary_id=? AND i.status!='cancelled' "
       "UNION ALL SELECT p.id,p.date,p.date,p.date,'payment',0,0,0,0,-p.amount,'p',0,p.amount,p.amount,0,'قبض - '||COALESCE((SELECT pm.name FROM payment_methods pm WHERE pm.id=p.payment_method_id),'غير محددة'),'posted',p.notes FROM payments p WHERE p.beneficiary_id=? AND p.status='posted' "
        "UNION ALL SELECT e.id,e.date,e.date,e.date,'expense',0,0,0,0,0,'expense',e.amount,0,0,e.amount,'مصروف - طريقة الدفع: '||COALESCE(pm.name,'غير محددة'),'posted',e.notes FROM expenses e LEFT JOIN payment_methods pm ON pm.id=e.payment_method_id WHERE e.beneficiary_id=? AND e.status='posted' "
       "UNION ALL SELECT d.id,d.date,d.date,d.date,'diesel_advance',0,0,0,0,0,'a',d.amount,0,0,d.amount,'سلفة ديزل','posted',d.notes FROM diesel_movements d WHERE d.beneficiary_id=? AND d.kind='advance' AND d.irrigation_id IS NULL "
@@ -1432,8 +1432,9 @@ class StationRepository {
       _ => 'i.beneficiary_id=?',
     };
     return db.rawQuery('''
-      SELECT i.id,i.date,i.start_datetime,i.end_datetime,i.minutes,i.cloud_minutes,
-             i.chargeable_minutes,i.total_amount,i.paid_amount,i.system_type,
+      SELECT i.id,i.date,CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.start_datetime END start_datetime,
+             CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.end_datetime END end_datetime,
+             i.minutes,i.cloud_minutes,i.chargeable_minutes,i.total_amount,i.paid_amount,i.system_type,
              COALESCE(NULLIF(i.hybrid_source,''),CASE
                WHEN i.system_type='diesel' THEN 'diesel'
                WHEN i.system_type='solar' THEN 'solar'
