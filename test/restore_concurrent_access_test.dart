@@ -6,6 +6,7 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:saqia_station/data/local/database.dart';
 import 'package:saqia_station/domain/accounting/accounting_service.dart';
 import 'package:saqia_station/services/backup_service.dart';
+import 'package:saqia_station/services/station_backup_identity.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -22,6 +23,9 @@ void main() {
     await Directory('${root.path}/live').create();
     await databaseFactory.setDatabasesPath('${root.path}/live');
     await database.db;
+    // The snapshot used by restore tests must carry the same stable station
+    // identity that production backups require.
+    await StationBackupIdentity.ensure(await database.db);
     await database.transaction((tx) async {
       await tx.execute('CREATE TABLE restore_concurrency_probe (id INTEGER PRIMARY KEY AUTOINCREMENT, value TEXT NOT NULL)');
       await tx.insert('restore_concurrency_probe', {'value': 'snapshot'});
@@ -37,6 +41,31 @@ void main() {
   tearDownAll(() async {
     await database.close();
     await root.delete(recursive: true);
+  });
+
+  test('restore rejects a backup belonging to another station', () async {
+    final otherStationCopy = File('${root.path}/other-station.db');
+    await snapshot.copy(otherStationCopy.path);
+    final otherDb = await databaseFactory.openDatabase(otherStationCopy.path);
+    try {
+      await otherDb.update(
+        'settings',
+        {'value': 'different-station-uuid'},
+        where: 'key=?',
+        whereArgs: [StationBackupIdentity.settingKey],
+      );
+    } finally {
+      await otherDb.close();
+    }
+
+    final service = BackupService(AccountingService(database));
+    final result = await service.restoreDatabaseFromFile(
+      otherStationCopy.path,
+      rollbackDirectory: rollback,
+    );
+    expect(result['restored'], isFalse);
+    expect(result['error'], contains('هوية المحطة'));
+    expect(await File(await service.databasePath()).exists(), isTrue);
   });
 
   test('restore gates concurrent reads and writes without database_closed', () async {
