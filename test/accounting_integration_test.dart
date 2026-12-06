@@ -3980,7 +3980,7 @@ void main() {
     final pumpId = int.parse(settings['selected_pump_id']!);
     final settingKeys = [
       'system_type', 'solar_hourly_rate', 'hybrid_diesel_hourly_rate',
-      'partial_hour', 'rounding',
+      'partial_hour', 'rounding', 'work_price_difference_enabled',
     ];
     final previousSettings = <String, String>{};
     for (final key in settingKeys) {
@@ -4003,6 +4003,7 @@ void main() {
       await db.update('settings', {'value': '9000'}, 'key=?', ['hybrid_diesel_hourly_rate']);
       await db.update('settings', {'value': 'true'}, 'key=?', ['partial_hour']);
       await db.update('settings', {'value': 'nearest'}, 'key=?', ['rounding']);
+      await db.update('settings', {'value': 'false'}, 'key=?', ['work_price_difference_enabled']);
       await db.update('workers', {'active': 0}, 'station_id=?', [stationId]);
       await db.update('partners', {'active': 0}, 'station_id=?', [stationId]);
 
