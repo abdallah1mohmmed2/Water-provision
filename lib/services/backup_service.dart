@@ -230,12 +230,16 @@ class BackupService {
       String? backupStationUuid;
       if (manifestTable.isNotEmpty) {
         final manifests = await db.query('backup_manifest', limit: 2);
+        final actualDatabaseVersion = await db.getVersion();
+        final manifestDatabaseVersion =
+            (manifests.single['database_user_version'] as num?)?.toInt() ?? 0;
         if (manifests.length != 1 ||
             (manifests.single['backup_id'] as String? ?? '').trim().isEmpty ||
             (manifests.single['station_uuid'] as String? ?? '').trim().isEmpty ||
             manifests.single['system_type'] != backupType ||
             (manifests.single['manifest_version'] as num?)?.toInt() != 1 ||
-            ((manifests.single['database_user_version'] as num?)?.toInt() ?? 0) < 1) {
+            manifestDatabaseVersion < 1 ||
+            manifestDatabaseVersion != actualDatabaseVersion) {
           await db.close();
           return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية أو إصدار قاعدة البيانات غير مكتملة'};
         }
@@ -360,6 +364,9 @@ class BackupService {
 
       var rollbackReady = false;
       var replacementStarted = false;
+      // Never delete the only recovery copy when restoring the old database
+      // itself could not be completed and verified.
+      var preserveRollbackForManualRecovery = false;
       try {
         await dir.create(recursive: true);
         await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
@@ -430,15 +437,23 @@ class BackupService {
           rollbackError = '$restoreError';
           try { await accounting.database.close(); } catch (_) {}
         }
+        preserveRollbackForManualRecovery =
+            !rollbackSucceeded &&
+            rollbackReady &&
+            await rollback.exists() &&
+            await rollback.length() > 0;
         return {
           'restored': false,
           'rollback_succeeded': rollbackSucceeded,
+          if (preserveRollbackForManualRecovery) 'rollback_path': rollback.path,
           'error': rollbackSucceeded
               ? 'فشل الاسترجاع، وتمت استعادة قاعدة البيانات السابقة والتحقق منها: $e'
-              : 'فشل الاسترجاع وفشل تأكيد سلامة قاعدة البيانات السابقة: $e؛ خطأ التراجع: $rollbackError',
+              : preserveRollbackForManualRecovery
+                  ? 'فشل الاسترجاع والتراجع التلقائي. احتُفظ بملف الإنقاذ ولم يُحذف: ${rollback.path}. لا تحذف الملف قبل استعادة قاعدة البيانات يدويًا. السبب: $e؛ خطأ التراجع: $rollbackError'
+                  : 'فشل الاسترجاع وفشل تأكيد سلامة قاعدة البيانات السابقة: $e؛ خطأ التراجع: $rollbackError',
         };
       } finally {
-        if (await rollback.exists()) {
+        if (!preserveRollbackForManualRecovery && await rollback.exists()) {
           try { await rollback.delete(); } catch (_) {}
         }
       }
