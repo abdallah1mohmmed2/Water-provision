@@ -3728,17 +3728,19 @@ class AccountingService {
       final oldChargeableMinutes =
           (old['chargeable_minutes'] as num?)?.toInt() ??
           (old['minutes'] as num?)?.toInt() ?? 0;
-      final oldExpectedCustomAmount = customHourlyMode
-          ? amountAtHourlyRate(savedCustomValue, oldChargeableMinutes)
-          : oldBaseWater;
+      final expectedOldBilledWater = savedCustomMode == 'flat'
+          ? savedCustomValue
+          : customHourlyMode
+              ? amountAtHourlyRate(savedCustomValue, oldChargeableMinutes)
+              : oldWorkPriceEnabled
+                  ? ReportMinutePricing.amountAtMinuteRate(
+                      oldChargeableMinutes, oldWorkMinuteRate)
+                  : oldBaseWater;
       // A manually entered beneficiary amount is stored in water_amount. When
-      // it differs from the amount implied by the saved tariff, retain it on
-      // time edits instead of silently replacing it with the station rate.
+      // it differs from the saved tariff result, retain it on time edits.
       final hasManualBeneficiaryAmount = partyType == 'beneficiary' &&
-          !oldWorkPriceEnabled &&
-          (customHourlyMode
-              ? oldBilledWater != oldExpectedCustomAmount
-              : savedCustomMode == 'station' && oldBilledWater != oldBaseWater);
+          savedCustomMode != 'flat' &&
+          oldBilledWater != expectedOldBilledWater;
       final editedBilledWater = savedCustomMode == 'flat'
           ? savedCustomValue
           : hasManualBeneficiaryAmount
