@@ -215,4 +215,23 @@ void main() {
     expect(restoredUuid, authenticatedUuid);
   });
 
+  test('restore rolls back when installing source fails after replacement begins', () async {
+    final service = BackupService(AccountingService(database));
+    final livePath = await service.databasePath();
+    // The live DB is a valid candidate during preflight, but copying a file
+    // onto itself fails after checkpoint/close and rollback snapshot creation.
+    final result = await service.restoreDatabaseFromFile(
+      livePath,
+      rollbackDirectory: rollback,
+    );
+    expect(result['restored'], isFalse);
+    expect(result['rollback_succeeded'], isTrue);
+    expect(result['error'], contains('تمت استعادة قاعدة البيانات السابقة'));
+    expect((await database.query('PRAGMA integrity_check')).single.values.single, 'ok');
+    expect(
+      await database.query('SELECT COUNT(*) AS n FROM restore_concurrency_probe'),
+      isNotEmpty,
+    );
+  });
+
 }
