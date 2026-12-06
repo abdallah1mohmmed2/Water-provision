@@ -4043,13 +4043,15 @@ void main() {
         partnerCalculationAmount: 7000,
       );
       var special = (await db.query(
-        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_price_mode_snapshot '
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_price_mode_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
         'FROM irrigations WHERE id=?',
         args: [specialIrrigationId],
       )).single;
       expect(special['water_amount'], 10000);
       expect(special['total_amount'], 10000);
       expect(special['partner_calculation_amount_snapshot'], 7000);
+      expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
+      expect(special['partner_calculation_override_enabled_snapshot'], 1);
       expect(special['beneficiary_price_mode_snapshot'], 'solar_hourly');
       expect((await accountNet('4000')) - revenueBefore, -10000);
       expect((await svc.workerBalance(workerId))['balance'], 700);
