@@ -579,11 +579,21 @@ class _P1Mutations {
       final savedCustomValue =
           (old['beneficiary_price_value_snapshot'] as num?)?.toInt() ?? 0;
       final oldBilledWater = (old['water_amount'] as num?)?.toInt() ?? 0;
-      final oldBaseWater = (old['work_base_water_amount_snapshot'] as num?)?.toInt() ??
-          oldBilledWater;
-      final savedPartnerBasis =
-          (old['partner_calculation_amount_snapshot'] as num?)?.toInt() ??
-          (oldWorkPriceEnabled ? oldBaseWater : oldBilledWater);
+      final oldBaseWaterSnapshot =
+          (old['work_base_water_amount_snapshot'] as num?)?.toInt();
+      // Zero is the migration default for legacy rows, not a saved basis.
+      final oldBaseWater = oldBaseWaterSnapshot == null ||
+              (oldBaseWaterSnapshot == 0 && !oldWorkPriceEnabled)
+          ? oldBilledWater
+          : oldBaseWaterSnapshot;
+      final savedPartnerBasisSnapshot =
+          (old['partner_calculation_amount_snapshot'] as num?)?.toInt() ?? 0;
+      final savedPartnerBasisOverride =
+          (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1;
+      final savedPartnerBasis = savedPartnerBasisOverride ||
+              savedPartnerBasisSnapshot > 0
+          ? savedPartnerBasisSnapshot
+          : (oldWorkPriceEnabled ? oldBaseWater : oldBilledWater);
 
       int amountAtHourlyRate(int rate, int minutes) {
         if (rate <= 0 || minutes <= 0) return 0;
@@ -609,7 +619,7 @@ class _P1Mutations {
           : customHourlyMode
               ? amountAtHourlyRate(savedCustomValue, oldChargeableMinutes)
               : oldWorkPriceEnabled
-                  ? amountAtHourlyRate(oldWorkMinuteRate, oldChargeableMinutes)
+                  ? oldChargeableMinutes * oldWorkMinuteRate
                   : oldBaseWater;
       final hasManualBeneficiaryAmount =
           (old['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
@@ -623,7 +633,7 @@ class _P1Mutations {
               : customHourlyMode
                   ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
                   : oldWorkPriceEnabled
-                      ? amountAtHourlyRate(oldWorkMinuteRate, result.chargeableMinutes)
+                      ? result.chargeableMinutes * oldWorkMinuteRate
                       : result.waterAmount;
       final defaultOldPartnerBasis =
           oldWorkPriceEnabled && !customHourlyMode
