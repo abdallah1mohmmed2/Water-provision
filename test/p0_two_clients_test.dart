@@ -690,7 +690,7 @@ void main() {
       final peerSharedParty = (await db.query(
         'beneficiaries',
         where: 'name=?',
-        whereArgs: ['P0 actual origin party'],
+        whereArgs: ['P0 peer offline then reconnect'],
       )).single;
       final peerSharedPartyId = (peerSharedParty['id'] as num).toInt();
       final peerKnownVersionRows = await db.query(
