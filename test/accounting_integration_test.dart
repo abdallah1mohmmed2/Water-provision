@@ -4065,13 +4065,15 @@ void main() {
         userId: 1,
       );
       special = (await db.query(
-        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot '
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
         'FROM irrigations WHERE id=?',
         args: [specialIrrigationId],
       )).single;
       expect(special['water_amount'], 10000);
       expect(special['total_amount'], 10000);
       expect(special['partner_calculation_amount_snapshot'], 7000);
+      expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
+      expect(special['partner_calculation_override_enabled_snapshot'], 1);
       expect((await svc.workerBalance(workerId))['balance'], 700);
       expect((await svc.partnerBalance(partnerId))['balance'], 6300);
       expect((await accountNet('4000')) - revenueBefore, -10000);
@@ -4099,13 +4101,15 @@ void main() {
         paidAmount: 0,
       );
       final priced = (await db.query(
-        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot '
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
         'FROM irrigations WHERE id=?',
         args: [specialPricedIrrigationId],
       )).single;
       expect(priced['water_amount'], 9000);
       expect(priced['total_amount'], 9000);
       expect(priced['partner_calculation_amount_snapshot'], 9000);
+      expect(priced['beneficiary_amount_override_enabled_snapshot'], 0);
+      expect(priced['partner_calculation_override_enabled_snapshot'], 0);
       expect((await svc.workerBalance(workerId))['balance'], 1600);
       expect((await svc.partnerBalance(partnerId))['balance'], 14400);
       expect((await accountNet('4000')) - revenueBefore, -19000);
