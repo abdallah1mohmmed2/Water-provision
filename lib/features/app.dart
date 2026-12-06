@@ -6401,6 +6401,12 @@ int? parseClock(String raw) {
                       const SizedBox(height: 8),
                       TextField(controller: quickRateController, keyboardType: TextInputType.number,
                         decoration: const InputDecoration(labelText: 'سعر الساعة المتفق عليه (اختياري)', helperText: 'اتركه فارغًا لاستخدام سعر الساعة المسجل في إعدادات النظام', border: OutlineInputBorder())),
+                      if (type != 'diesel' && (type != 'equivalent_hybrid' || hybridSource == 'solar')) ...[
+                        const SizedBox(height: 8),
+                        TextField(controller: cloudQuickController, keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(labelText: 'دقائق خصم الغيم (اختياري)', border: OutlineInputBorder()),
+                          onChanged: (_) => dialogSetState(() {})),
+                      ],
                     ],
                     if (quickMode == 'downtime') ...[
                       const Text('تسجيل فترة طافية', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
@@ -6962,7 +6968,7 @@ int? parseClock(String raw) {
               'المستفيد: ${row['beneficiary_name'] ?? recipient?['name'] ?? 'غير محدد'}',
               'المضخة: ${row['pump_name'] ?? 'غير محددة'}',
               'نوع المنظومة: $systemName',
-              'وقت السقاية: ${MessageTime.dateTime(messageStart)} إلى ${MessageTime.dateTime(messageEnd)}',
+              if (!isQuick) 'وقت السقاية: ${MessageTime.dateTime(messageStart)} إلى ${MessageTime.dateTime(messageEnd)}',
               if (systemName == 'شمسي')
                 'مدة السقاية: $minutes دقيقة (خصم الغيم: $cloud دقيقة)'
               else
@@ -7010,12 +7016,14 @@ int? parseClock(String raw) {
         final fuelFields = await IrrigationMessageFuelService(widget.r).forIrrigation(irrigationId);
         final message = await _renderSavedMessageTemplate(
           widget.r,
-          MessageTemplateService.irrigationKey,
+          isQuick ? MessageTemplateService.quickIrrigationKey : MessageTemplateService.irrigationKey,
           {
             'اسم العميل': recipientName,
             'تاريخ السقاية': DateFormat('yyyy/MM/dd').format(messageStart),
-            'وقت البداية': MessageTime.time(messageStart),
-            'وقت النهاية': MessageTime.time(messageEnd),
+            'مدة السقاية': '${runtimeMinutes ~/ 60} ساعة و${runtimeMinutes % 60} دقيقة',
+            'سعر الساعة': money((irrigationRow['agreed_hourly_rate_snapshot'] as num?)?.round() ?? 0),
+            if (!isQuick) 'وقت البداية': MessageTime.time(messageStart),
+            if (!isQuick) 'وقت النهاية': MessageTime.time(messageEnd),
             'إجمالي الدقائق': '${irrigationRow['minutes'] ?? minutes}',
             'مدة خصم الغيم': cloudMinutes > 0 ? '$cloudMinutes دقيقة' : 'لا يوجد خصم',
             'قيمة السقاية': money(totalAmount),
