@@ -49,7 +49,10 @@ class BackupService {
     if (await target.exists()) await target.delete();
     var completed = false;
     try {
-      await liveDb.execute('VACUUM INTO ?', [target.path]);
+      // SQLite VACUUM INTO does not accept a bound parameter for its filename.
+      // Escape single quotes as SQL string-literal escapes before embedding the path.
+      final escapedTargetPath = target.path.replaceAll("'", "''");
+      await liveDb.execute("VACUUM INTO '$escapedTargetPath'");
       // Store this backup's manifest in the snapshot, not the live database.
       final snapshotDb = await openDatabase(target.path);
       try {
