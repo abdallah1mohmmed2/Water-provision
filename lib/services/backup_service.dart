@@ -408,9 +408,9 @@ class BackupService {
         String? rollbackError;
         try {
           await accounting.database.close();
-          if (await wal.exists()) await wal.delete();
-          if (await shm.exists()) await shm.delete();
           if (replacementStarted) {
+            if (await wal.exists()) await wal.delete();
+            if (await shm.exists()) await shm.delete();
             if (!rollbackReady || !await rollback.exists() || await rollback.length() == 0) {
               throw StateError('ملف التراجع غير متاح أو فارغ');
             }
