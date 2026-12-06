@@ -150,11 +150,15 @@ class AppDatabase {
       }
     }
     final irrigationCols = await d.rawQuery('PRAGMA table_info(irrigations)');
-    if (!irrigationCols.any((row) => row['name'] == 'partner_calculation_amount_snapshot')) {
-      await d.execute('ALTER TABLE irrigations ADD COLUMN partner_calculation_amount_snapshot INTEGER NOT NULL DEFAULT 0');
-    }
-    if (!irrigationCols.any((row) => row['name'] == 'custom_price_profit_margin_snapshot')) {
-      await d.execute('ALTER TABLE irrigations ADD COLUMN custom_price_profit_margin_snapshot INTEGER NOT NULL DEFAULT 0');
+    for (final item in const {
+      'partner_calculation_amount_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+      'custom_price_profit_margin_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+      'beneficiary_amount_override_enabled_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+      'partner_calculation_override_enabled_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+    }.entries) {
+      if (!irrigationCols.any((row) => row['name'] == item.key)) {
+        await d.execute('ALTER TABLE irrigations ADD COLUMN ${item.key} ${item.value}');
+      }
     }
   }
 
