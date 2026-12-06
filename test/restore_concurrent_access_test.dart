@@ -43,6 +43,46 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('database backup manifest version must match SQLite user_version', () async {
+    final candidateFile = File('${root.path}/manifest-version-mismatch.db');
+    await snapshot.copy(candidateFile.path);
+    final candidate = await databaseFactory.openDatabase(candidateFile.path);
+    late String stationUuid;
+    try {
+      final identity = await candidate.query(
+        'settings',
+        columns: ['value'],
+        where: 'key=?',
+        whereArgs: [StationBackupIdentity.settingKey],
+        limit: 1,
+      );
+      stationUuid = '${identity.single['value']}';
+      final actualVersion = await candidate.getVersion();
+      await candidate.execute(
+        'CREATE TABLE backup_manifest (backup_id TEXT PRIMARY KEY, station_uuid TEXT NOT NULL, system_type TEXT NOT NULL, created_at_utc TEXT NOT NULL, database_user_version INTEGER NOT NULL, manifest_version INTEGER NOT NULL)',
+      );
+      await candidate.insert('backup_manifest', {
+        'backup_id': 'manifest-version-test',
+        'station_uuid': stationUuid,
+        'system_type': 'diesel',
+        'created_at_utc': DateTime.now().toUtc().toIso8601String(),
+        'database_user_version': actualVersion + 1,
+        'manifest_version': 1,
+      });
+    } finally {
+      await candidate.close();
+    }
+
+    final service = BackupService(AccountingService(database));
+    final result = await service.validateDatabaseFile(
+      candidateFile.path,
+      expectedSystemType: 'diesel',
+      expectedStationUuid: stationUuid,
+    );
+    expect(result['valid'], isFalse);
+    expect(result['error'], contains('بيانات هوية النسخة'));
+  });
+
   test('restore rejects a backup belonging to another station', () async {
     final otherStationCopy = File('${root.path}/other-station.db');
     await snapshot.copy(otherStationCopy.path);
