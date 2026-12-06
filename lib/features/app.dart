@@ -6660,7 +6660,19 @@ int? parseClock(String raw) {
                       quickCloudMode = true;
                     });
                     await save(keepQuickForm: true, isQuick: true, agreedHourlyRate: rate);
-                    if (mounted && !saved) dialogSetState(() {});
+                    if (!mounted || !saved || !dialogContext.mounted) return;
+                    setState(() {
+                      quickHoursController.text = '1';
+                      quickMinutesController.text = '0';
+                      quickRateController.clear();
+                      paid.text = '0';
+                      cloudQuickController.clear();
+                      quickCloudMode = false;
+                      cloudPeriods.clear();
+                      minuteDiscount = 0;
+                      saved = false;
+                    });
+                    dialogSetState(() {});
                     return;
                   }
                   final savedEnd = discountedEnd;
