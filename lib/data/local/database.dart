@@ -100,7 +100,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     return openDatabase(
       path,
-      version: 46,
+      version: 47,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -113,6 +113,7 @@ class AppDatabase {
         // Repair this idempotently on every open before any repository writes.
         await _ensureStationSettingsSchema(d);
         await _ensureBeneficiarySourcePriceSchema(d);
+        await _ensureQuickIrrigationSchema(d);
         await GlobalIdentity.ensure(d);
       },
     );
@@ -162,6 +163,19 @@ class AppDatabase {
     }
   }
 
+  Future<void> _ensureQuickIrrigationSchema(Database d) async {
+    final columns = await d.rawQuery('PRAGMA table_info(irrigations)');
+    const additions = {
+      'is_quick': 'INTEGER NOT NULL DEFAULT 0',
+      'agreed_hourly_rate_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+    };
+    for (final entry in additions.entries) {
+      if (!columns.any((row) => row['name'] == entry.key)) {
+        await d.execute('ALTER TABLE irrigations ADD COLUMN ${entry.key} ${entry.value}');
+      }
+    }
+  }
+
   @visibleForTesting
   static Future<void> repairStationSettingsSchemaForTest(Database database) =>
       instance._ensureStationSettingsSchema(database);
@@ -173,6 +187,7 @@ class AppDatabase {
       if (s.isNotEmpty) await d.execute(s);
     }
     await _createHelpers(d);
+    await _ensureQuickIrrigationSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await d.execute('CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))');
@@ -188,6 +203,7 @@ class AppDatabase {
     // Repair backups whose user_version is newer than v23 but whose schema
     // is incomplete. This MUST run before v40 writes station_settings.
     await _ensureStationSettingsSchema(d);
+    await _ensureQuickIrrigationSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await _ensureSyncSchema(d);
