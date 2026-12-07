@@ -12,6 +12,23 @@ import 'package:uuid/uuid.dart';
 import '../domain/accounting/accounting_service.dart';
 import 'station_backup_identity.dart';
 
+/// Refuse file-level copies unless SQLite confirms every WAL frame reached
+/// the main database. A successful PRAGMA call alone is not sufficient.
+Future<void> _checkpointWalBeforeFileCopy(Database database) async {
+  final rows = await database.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+  if (rows.length != 1) {
+    throw StateError('تعذر التحقق من اكتمال ترحيل WAL قبل التعامل مع ملف قاعدة البيانات');
+  }
+  final row = rows.single;
+  final busy = (row['busy'] as num?)?.toInt();
+  final logFrames = (row['log'] as num?)?.toInt();
+  final checkpointedFrames = (row['checkpointed'] as num?)?.toInt();
+  if (busy == null || logFrames == null || checkpointedFrames == null ||
+      busy != 0 || logFrames != checkpointedFrames) {
+    throw StateError('تعذر إكمال ترحيل WAL؛ أُوقف النسخ لحماية البيانات');
+  }
+}
+
 /// Creates a consistent SQLite snapshot without depending on the Android
 /// platform SQLite version. Android's bundled SQLite can be older than 3.27
 /// and reject VACUUM INTO, even when the same command passes on desktop CI.
@@ -85,16 +102,7 @@ class BackupService {
     try {
       await accounting.database.runExclusiveMaintenance(() async {
         final liveDb = await accounting.database.maintenanceDb;
-        final checkpoint = await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-        if (checkpoint.isNotEmpty) {
-          final row = checkpoint.single;
-          final busy = (row['busy'] as num?)?.toInt() ?? 0;
-          final logFrames = (row['log'] as num?)?.toInt() ?? 0;
-          final checkpointedFrames = (row['checkpointed'] as num?)?.toInt() ?? 0;
-          if (busy != 0 || logFrames != checkpointedFrames) {
-            throw StateError('تعذر إكمال ترحيل WAL قبل النسخ الاحتياطي');
-          }
-        }
+        await _checkpointWalBeforeFileCopy(liveDb);
         await accounting.database.close();
         try {
           if (!await source.exists()) {
@@ -424,7 +432,7 @@ class BackupService {
       var preserveRollbackForManualRecovery = false;
       try {
         await dir.create(recursive: true);
-        await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        await _checkpointWalBeforeFileCopy(liveDb);
         await accounting.database.close();
         if (!await current.exists()) {
           throw StateError('قاعدة البيانات الحالية غير موجودة لإنشاء نقطة التراجع');
