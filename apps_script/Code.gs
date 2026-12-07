@@ -1,29 +1,37 @@
 /**
- * منظومة السقيا — Central encrypted backup bridge.
+ * منظومة السقيا — Central Backup Bridge (Google Apps Script)
  *
- * Deploy as a Web App executing as the script owner. Anyone may reach the
- * endpoint, but every upload is authenticated with Firebase Auth and must
- * match an administrator-provisioned station binding.
+ * Secure storage layout:
+ * App_Central_Backups/<uid_<Firebase UID>>/<station UUID>/<system type>/
+ *   base_snapshot.saqia
+ *   archives/archive_<timestamp-or-id>.saqia
  *
- * Required Script Properties:
- *   FIREBASE_WEB_API_KEY       Web API key for Firebase project manzoma-ststion
- *   CENTRAL_ROOT_FOLDER_ID    ID of the owner's central Drive root folder
- *   STATION_BINDINGS_JSON     {"station-uuid":{"uid":"firebase-uid","systemType":"diesel"}}
+ * Required Script Properties (never commit secrets):
+ *   FIREBASE_WEB_API_KEY
+ *   CENTRAL_ROOT_FOLDER_ID
+ *   STATION_BINDINGS_JSON
  *
- * Never put service-account credentials, owner OAuth tokens, or secrets in the
- * APK/repository. The Firebase Web API key is a project identifier, not an
- * Admin SDK credential; keep it in Script Properties as configuration.
+ * STATION_BINDINGS_JSON example:
+ * {
+ *   "01234567-89ab-cdef-0123-456789abcdef": {
+ *     "uid": "Firebase Authentication UID",
+ *     "systemType": "equivalent_hybrid"
+ *   }
+ * }
  */
 
 const CONFIG = Object.freeze({
   firebaseProjectId: 'manzoma-ststion',
-  maxUploadBytes: 20 * 1024 * 1024,
-  acceptedSystemTypes: ['diesel', 'solar', 'equivalent_hybrid'],
-  expectedFileName: 'base_snapshot.saqia',
-  actionUpload: 'upload',
+  rootFolderName: 'App_Central_Backups',
+  maxFileBytes: 20 * 1024 * 1024,
+  maxArchiveCount: 10,
+  baseFileName: 'base_snapshot.saqia',
+  archiveFolderName: 'archives',
+  systemTypes: ['diesel', 'solar', 'equivalent_hybrid'],
 });
 
 function doGet() {
+  // Health check only. Never accept Firebase ID tokens in URL query strings.
   return jsonOutput_({
     status: 'success',
     service: 'saqia-central-backup',
@@ -37,93 +45,81 @@ function doPost(e) {
     if (!e || !e.postData || !e.postData.contents) {
       throw new Error('EMPTY_REQUEST');
     }
-
     const request = JSON.parse(e.postData.contents);
-    if (!request || request.action !== CONFIG.actionUpload) {
-      throw new Error('UNSUPPORTED_ACTION');
+    if (!request || typeof request !== 'object' || Array.isArray(request)) {
+      throw new Error('INVALID_REQUEST');
     }
 
-    const properties = PropertiesService.getScriptProperties();
-    const apiKey = requiredProperty_(properties, 'FIREBASE_WEB_API_KEY');
-    const rootFolderId = requiredProperty_(properties, 'CENTRAL_ROOT_FOLDER_ID');
+    const props = PropertiesService.getScriptProperties();
+    const apiKey = requiredProperty_(props, 'FIREBASE_WEB_API_KEY');
+    const rootFolderId = requiredProperty_(props, 'CENTRAL_ROOT_FOLDER_ID');
     const bindings = parseBindings_(
-      requiredProperty_(properties, 'STATION_BINDINGS_JSON')
+      requiredProperty_(props, 'STATION_BINDINGS_JSON')
     );
 
-    const stationUuid = String(request.stationUuid || '').trim().toLowerCase();
-    const systemType = String(request.systemType || '').trim();
-    const fileName = String(request.fileName || '').trim();
+    const stationUuid = validateUuid_(request.stationUuid);
+    const systemType = validateSystemType_(request.systemType);
     const idToken = String(request.idToken || '').trim();
-    const fileBase64 = String(request.fileBase64 || '').trim();
-
-    if (!isUuid_(stationUuid)) throw new Error('INVALID_STATION_ID');
-    if (CONFIG.acceptedSystemTypes.indexOf(systemType) === -1) {
-      throw new Error('INVALID_SYSTEM_TYPE');
-    }
-    if (fileName !== CONFIG.expectedFileName) throw new Error('INVALID_FILE_NAME');
     if (!idToken || idToken.length > 10000) throw new Error('MISSING_ID_TOKEN');
-    if (!fileBase64) throw new Error('EMPTY_BACKUP');
 
-    // Verify the Firebase ID token with the Firebase Auth REST API belonging
-    // to the configured project. This validates token signature/expiry.
-    const firebaseUser = verifyFirebaseIdToken_(idToken, apiKey);
-    const binding = bindings[stationUuid];
-    if (!binding ||
-        binding.uid !== firebaseUser.localId ||
-        binding.systemType !== systemType) {
-      throw new Error('STATION_NOT_AUTHORIZED');
-    }
+    // Verify token with Firebase Auth, then enforce the server-side station
+    // ownership binding. A client cannot register or change its own binding.
+    const user = verifyFirebaseIdToken_(idToken, apiKey);
+    assertStationAccess_(bindings, stationUuid, systemType, user.uid);
 
-    // Decode only after authentication and enforce a conservative payload cap.
-    const estimatedBytes = Math.floor(fileBase64.length * 3 / 4);
-    if (estimatedBytes <= 0 || estimatedBytes > CONFIG.maxUploadBytes + 2) {
-      throw new Error('BACKUP_TOO_LARGE');
-    }
-    const bytes = Utilities.base64Decode(fileBase64);
-    if (!bytes || bytes.length === 0 || bytes.length > CONFIG.maxUploadBytes) {
-      throw new Error('BACKUP_SIZE_INVALID');
-    }
-
-    if (!lock.tryLock(20000)) throw new Error('BACKUP_BUSY');
-    try {
-      const stationFolder = getOrCreateStationFolder_(
-        rootFolderId, firebaseUser.localId, stationUuid, systemType
+    const action = String(request.action || 'upload');
+    if (action === 'upload') {
+      const fileName = validateBackupFileName_(
+        request.fileName || CONFIG.baseFileName, true
       );
-      const blob = Utilities.newBlob(
-        bytes, 'application/octet-stream', CONFIG.expectedFileName
-      );
-      // Create and verify the replacement before retiring the previous copy.
-      const newFile = stationFolder.createFile(blob);
-      if (newFile.getSize() !== bytes.length) {
-        newFile.setTrashed(true);
-        throw new Error('DRIVE_SIZE_MISMATCH');
+      const bytes = decodeBackup_(request.fileBase64);
+      if (!lock.tryLock(20000)) throw new Error('BACKUP_BUSY');
+      try {
+        return handleUpload_(
+          rootFolderId, user.uid, stationUuid, systemType, fileName, bytes
+        );
+      } finally {
+        lock.releaseLock();
       }
-
-      const oldFiles = stationFolder.getFilesByName(CONFIG.expectedFileName);
-      while (oldFiles.hasNext()) {
-        const oldFile = oldFiles.next();
-        if (oldFile.getId() !== newFile.getId()) oldFile.setTrashed(true);
-      }
-
-      return jsonOutput_({
-        status: 'success',
-        fileId: newFile.getId(),
-        fileName: CONFIG.expectedFileName,
-        sizeBytes: newFile.getSize(),
-      });
-    } finally {
-      lock.releaseLock();
     }
+
+    if (action === 'download') {
+      const fileName = validateBackupFileName_(
+        request.fileName || CONFIG.baseFileName, false
+      );
+      return handleDownload_(
+        rootFolderId, user.uid, stationUuid, systemType, fileName
+      );
+    }
+
+    if (action === 'downloadLatestArchive') {
+      return handleDownloadLatestArchive_(
+        rootFolderId, user.uid, stationUuid, systemType
+      );
+    }
+
+    if (action === 'listArchives') {
+      return handleListArchives_(
+        rootFolderId, user.uid, stationUuid, systemType
+      );
+    }
+
+    throw new Error('UNSUPPORTED_ACTION');
   } catch (error) {
-    // Return a stable machine-readable error; never echo tokens or payloads.
     const code = safeErrorCode_(error);
-    console.error('Central backup rejected: ' + code);
-    return jsonOutput_({ status: 'error', message: publicErrorMessage_(code) });
+    console.error('Central backup request rejected: ' + code);
+    return jsonOutput_({
+      status: 'error',
+      message: publicErrorMessage_(code),
+    });
   }
 }
 
+/* -------------------- Authentication and authorization ---------------- */
+
 function verifyFirebaseIdToken_(idToken, apiKey) {
-  const url = 'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' +
+  const url =
+    'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' +
     encodeURIComponent(apiKey);
   const response = UrlFetchApp.fetch(url, {
     method: 'post',
@@ -134,88 +130,321 @@ function verifyFirebaseIdToken_(idToken, apiKey) {
   if (response.getResponseCode() !== 200) {
     throw new Error('FIREBASE_TOKEN_REJECTED');
   }
-  const body = JSON.parse(response.getContentText());
-  if (!body.users || body.users.length !== 1 ||
-      !body.users[0].localId || body.users[0].disabled === true) {
+  const payload = JSON.parse(response.getContentText());
+  if (!payload.users || payload.users.length !== 1 ||
+      !payload.users[0].localId || payload.users[0].disabled === true) {
     throw new Error('FIREBASE_USER_INVALID');
   }
-  return { localId: String(body.users[0].localId) };
+  return { uid: String(payload.users[0].localId) };
 }
 
-function getOrCreateStationFolder_(rootFolderId, uid, stationUuid, systemType) {
-  const root = DriveApp.getFolderById(rootFolderId);
-  const userFolder = getOrCreateChildFolder_(root, 'uid_' + uid);
-  const stationFolder = getOrCreateChildFolder_(userFolder, stationUuid);
-  // Type is part of the immutable binding; keep a type-specific subfolder too.
-  return getOrCreateChildFolder_(stationFolder, systemType);
+function assertStationAccess_(bindings, stationUuid, systemType, uid) {
+  const binding = bindings[stationUuid];
+  if (!binding || binding.uid !== uid ||
+      binding.systemType !== systemType) {
+    throw new Error('STATION_NOT_AUTHORIZED');
+  }
 }
 
-function getOrCreateChildFolder_(parent, name) {
-  const folders = parent.getFoldersByName(name);
-  return folders.hasNext() ? folders.next() : parent.createFolder(name);
+/* ------------------------------ Validation ----------------------------- */
+
+function validateUuid_(value) {
+  const uuid = String(value || '').trim().toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid)) {
+    throw new Error('INVALID_STATION_ID');
+  }
+  return uuid;
 }
+
+function validateSystemType_(value) {
+  const type = String(value || '').trim();
+  if (CONFIG.systemTypes.indexOf(type) === -1) {
+    throw new Error('INVALID_SYSTEM_TYPE');
+  }
+  return type;
+}
+
+function validateBackupFileName_(value, forUpload) {
+  const name = String(value || '').trim();
+  if (name === CONFIG.baseFileName) return name;
+  // Archive names are deliberately constrained to a single flat filename.
+  if (/^archive_[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.saqia$/.test(name)) {
+    return name;
+  }
+  throw new Error('INVALID_FILE_NAME');
+}
+
+function decodeBackup_(value) {
+  if (typeof value !== 'string' || !value) throw new Error('EMPTY_BACKUP');
+  // Reject oversized base64 before allocating the decoded byte array.
+  const estimated = Math.floor(value.length * 3 / 4);
+  if (estimated <= 0 || estimated > CONFIG.maxFileBytes + 2) {
+    throw new Error('BACKUP_TOO_LARGE');
+  }
+  let bytes;
+  try {
+    bytes = Utilities.base64Decode(value);
+  } catch (error) {
+    throw new Error('INVALID_BASE64');
+  }
+  if (!bytes || bytes.length === 0) throw new Error('EMPTY_BACKUP');
+  if (bytes.length > CONFIG.maxFileBytes) throw new Error('BACKUP_TOO_LARGE');
+  return bytes;
+}
+
+/* ------------------------------ Drive layout ---------------------------- */
+
+function getRootFolder_(rootFolderId) {
+  if (rootFolderId) return DriveApp.getFolderById(rootFolderId);
+  // Kept as a defensive fallback for manual administration; normal deployment
+  // must configure CENTRAL_ROOT_FOLDER_ID explicitly.
+  const matches = DriveApp.getFoldersByName(CONFIG.rootFolderName);
+  return matches.hasNext() ? matches.next() :
+    DriveApp.createFolder(CONFIG.rootFolderName);
+}
+
+function getOrCreateFolder_(parent, name) {
+  const matches = parent.getFoldersByName(name);
+  return matches.hasNext() ? matches.next() : parent.createFolder(name);
+}
+
+function getStationTypeFolder_(rootFolderId, uid, stationUuid, systemType) {
+  const root = getRootFolder_(rootFolderId);
+  const userFolder = getOrCreateFolder_(root, 'uid_' + uid);
+  const stationFolder = getOrCreateFolder_(userFolder, stationUuid);
+  return getOrCreateFolder_(stationFolder, systemType);
+}
+
+function getArchiveFolder_(stationTypeFolder) {
+  return getOrCreateFolder_(stationTypeFolder, CONFIG.archiveFolderName);
+}
+
+/* -------------------------------- Upload -------------------------------- */
+
+function handleUpload_(rootId, uid, stationUuid, systemType, fileName, bytes) {
+  const stationFolder = getStationTypeFolder_(
+    rootId, uid, stationUuid, systemType
+  );
+  const isArchive = fileName.indexOf('archive_') === 0;
+  const targetFolder = isArchive ?
+    getArchiveFolder_(stationFolder) : stationFolder;
+
+  // Save first, verify exact byte count, then retire old copies.
+  const blob = Utilities.newBlob(
+    bytes, 'application/octet-stream', fileName
+  );
+  const newFile = targetFolder.createFile(blob);
+  if (newFile.getSize() !== bytes.length) {
+    newFile.setTrashed(true);
+    throw new Error('DRIVE_SIZE_MISMATCH');
+  }
+
+  if (isArchive) {
+    enforceArchiveRetention_(targetFolder);
+  } else {
+    trashOlderSameNameFiles_(targetFolder, fileName, newFile.getId());
+  }
+
+  return jsonOutput_({
+    status: 'success',
+    fileId: newFile.getId(),
+    fileName: newFile.getName(),
+    sizeBytes: newFile.getSize(),
+    stationUuid: stationUuid,
+    systemType: systemType,
+    updatedAt: newFile.getLastUpdated().toISOString(),
+    archived: isArchive,
+  });
+}
+
+function trashOlderSameNameFiles_(folder, fileName, keepId) {
+  const iterator = folder.getFilesByName(fileName);
+  while (iterator.hasNext()) {
+    const file = iterator.next();
+    if (file.getId() !== keepId) file.setTrashed(true);
+  }
+}
+
+function enforceArchiveRetention_(folder) {
+  const iterator = folder.getFiles();
+  const files = [];
+  while (iterator.hasNext()) files.push(iterator.next());
+  files.sort(function(a, b) {
+    return b.getLastUpdated().getTime() - a.getLastUpdated().getTime();
+  });
+  for (let i = CONFIG.maxArchiveCount; i < files.length; i++) {
+    files[i].setTrashed(true);
+  }
+}
+
+/* ------------------------------- Restore -------------------------------- */
+
+function handleDownload_(rootId, uid, stationUuid, systemType, fileName) {
+  const stationFolder = getStationTypeFolder_(
+    rootId, uid, stationUuid, systemType
+  );
+  const folder = fileName.indexOf('archive_') === 0 ?
+    getArchiveFolder_(stationFolder) : stationFolder;
+  const matches = folder.getFilesByName(fileName);
+  const file = newestFile_(matches);
+  if (!file) {
+    return jsonOutput_({
+      status: 'not_found',
+      stationUuid: stationUuid,
+      systemType: systemType,
+      fileName: fileName,
+    });
+  }
+  return downloadResponse_(file, stationUuid, systemType);
+}
+
+function handleDownloadLatestArchive_(rootId, uid, stationUuid, systemType) {
+  const stationFolder = getStationTypeFolder_(
+    rootId, uid, stationUuid, systemType
+  );
+  const archiveFolder = getArchiveFolder_(stationFolder);
+  const iterator = archiveFolder.getFiles();
+  const files = [];
+  while (iterator.hasNext()) files.push(iterator.next());
+  const file = newestFile_(files);
+  if (!file) {
+    return jsonOutput_({
+      status: 'not_found',
+      stationUuid: stationUuid,
+      systemType: systemType,
+      fileName: null,
+    });
+  }
+  return downloadResponse_(file, stationUuid, systemType);
+}
+
+function handleListArchives_(rootId, uid, stationUuid, systemType) {
+  const stationFolder = getStationTypeFolder_(
+    rootId, uid, stationUuid, systemType
+  );
+  const archiveFolder = getArchiveFolder_(stationFolder);
+  const iterator = archiveFolder.getFiles();
+  const files = [];
+  while (iterator.hasNext()) files.push(iterator.next());
+  files.sort(function(a, b) {
+    return b.getLastUpdated().getTime() - a.getLastUpdated().getTime();
+  });
+  return jsonOutput_({
+    status: 'success',
+    stationUuid: stationUuid,
+    systemType: systemType,
+    archives: files.slice(0, CONFIG.maxArchiveCount).map(function(file) {
+      return {
+        fileId: file.getId(),
+        fileName: file.getName(),
+        sizeBytes: file.getSize(),
+        lastUpdated: file.getLastUpdated().toISOString(),
+      };
+    }),
+  });
+}
+
+function downloadResponse_(file, stationUuid, systemType) {
+  if (file.getSize() > CONFIG.maxFileBytes) {
+    throw new Error('BACKUP_TOO_LARGE');
+  }
+  const base64 = Utilities.base64Encode(file.getBlob().getBytes());
+  return jsonOutput_({
+    status: 'success',
+    fileId: file.getId(),
+    fileName: file.getName(),
+    fileBase64: base64,
+    sizeBytes: file.getSize(),
+    stationUuid: stationUuid,
+    systemType: systemType,
+    lastUpdated: file.getLastUpdated().toISOString(),
+  });
+}
+
+function newestFile_(iterator) {
+  let newest = null;
+  while (iterator.hasNext()) {
+    const file = iterator.next();
+    if (!newest ||
+        file.getLastUpdated().getTime() > newest.getLastUpdated().getTime()) {
+      newest = file;
+    }
+  }
+  return newest;
+}
+
+/* ------------------------------- Settings ------------------------------- */
 
 function parseBindings_(raw) {
-  const parsed = JSON.parse(raw);
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new Error('INVALID_STATION_BINDINGS');
+  }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('INVALID_STATION_BINDINGS');
   }
+  Object.keys(parsed).forEach(function(uuid) {
+    const binding = parsed[uuid];
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(uuid) ||
+        !binding || typeof binding.uid !== 'string' || !binding.uid.trim() ||
+        CONFIG.systemTypes.indexOf(binding.systemType) === -1) {
+      throw new Error('INVALID_STATION_BINDINGS');
+    }
+  });
   return parsed;
 }
 
-function requiredProperty_(properties, key) {
-  const value = properties.getProperty(key);
+function requiredProperty_(props, key) {
+  const value = props.getProperty(key);
   if (!value || !value.trim()) throw new Error('MISSING_CONFIG_' + key);
   return value.trim();
 }
 
-function isUuid_(value) {
-  return /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
-}
-
 function safeErrorCode_(error) {
-  const message = error && error.message ? String(error.message) : '';
+  const code = error && error.message ? String(error.message) : '';
   const known = [
-    'EMPTY_REQUEST', 'UNSUPPORTED_ACTION', 'INVALID_STATION_ID',
-    'INVALID_SYSTEM_TYPE', 'INVALID_FILE_NAME', 'MISSING_ID_TOKEN',
-    'EMPTY_BACKUP', 'STATION_NOT_AUTHORIZED', 'BACKUP_TOO_LARGE',
-    'BACKUP_SIZE_INVALID', 'BACKUP_BUSY', 'DRIVE_SIZE_MISMATCH',
+    'EMPTY_REQUEST', 'INVALID_REQUEST', 'UNSUPPORTED_ACTION',
+    'INVALID_STATION_ID', 'INVALID_SYSTEM_TYPE', 'INVALID_FILE_NAME',
+    'MISSING_ID_TOKEN', 'EMPTY_BACKUP', 'INVALID_BASE64',
+    'BACKUP_TOO_LARGE', 'BACKUP_BUSY', 'DRIVE_SIZE_MISMATCH',
     'FIREBASE_TOKEN_REJECTED', 'FIREBASE_USER_INVALID',
-    'INVALID_STATION_BINDINGS', 'MISSING_CONFIG_FIREBASE_WEB_API_KEY',
+    'STATION_NOT_AUTHORIZED', 'INVALID_STATION_BINDINGS',
+    'MISSING_CONFIG_FIREBASE_WEB_API_KEY',
     'MISSING_CONFIG_CENTRAL_ROOT_FOLDER_ID',
     'MISSING_CONFIG_STATION_BINDINGS_JSON',
   ];
-  if (known.indexOf(message) !== -1) return message;
-  return 'INTERNAL_ERROR';
+  return known.indexOf(code) >= 0 ? code : 'INTERNAL_ERROR';
 }
 
 function publicErrorMessage_(code) {
   const messages = {
-    EMPTY_REQUEST: 'Empty request',
+    EMPTY_REQUEST: 'Request body is missing',
+    INVALID_REQUEST: 'Invalid request body',
     UNSUPPORTED_ACTION: 'Unsupported action',
-    INVALID_STATION_ID: 'Invalid station ID',
-    INVALID_SYSTEM_TYPE: 'Invalid system type',
+    INVALID_STATION_ID: 'Invalid station UUID',
+    INVALID_SYSTEM_TYPE: 'Unsupported system type',
     INVALID_FILE_NAME: 'Invalid backup file name',
-    MISSING_ID_TOKEN: 'Missing Firebase authentication token',
+    MISSING_ID_TOKEN: 'Unauthorized: Firebase token is required',
     EMPTY_BACKUP: 'Backup payload is empty',
-    STATION_NOT_AUTHORIZED: 'Firebase user is not authorized for this station and system type',
-    BACKUP_TOO_LARGE: 'Backup exceeds the 20 MiB upload limit',
-    BACKUP_SIZE_INVALID: 'Backup size is invalid',
-    BACKUP_BUSY: 'Another central backup is being processed',
+    INVALID_BASE64: 'Backup payload is not valid base64',
+    BACKUP_TOO_LARGE: 'Backup exceeds the 20 MiB file limit',
+    BACKUP_BUSY: 'Another central backup operation is in progress',
     DRIVE_SIZE_MISMATCH: 'Drive did not store the complete backup',
-    FIREBASE_TOKEN_REJECTED: 'Unauthorized: Firebase token is invalid, expired, or belongs to another Firebase project',
+    FIREBASE_TOKEN_REJECTED: 'Unauthorized: Firebase token is invalid, expired, or from another project',
     FIREBASE_USER_INVALID: 'Firebase user is unavailable or disabled',
+    STATION_NOT_AUTHORIZED: 'Firebase user is not authorized for this station and system type',
     INVALID_STATION_BINDINGS: 'Central station authorization configuration is invalid',
-    MISSING_CONFIG_FIREBASE_WEB_API_KEY: 'Central bridge is not configured: Firebase API key',
-    MISSING_CONFIG_CENTRAL_ROOT_FOLDER_ID: 'Central bridge is not configured: Drive root folder',
-    MISSING_CONFIG_STATION_BINDINGS_JSON: 'Central bridge is not configured: station authorization',
+    MISSING_CONFIG_FIREBASE_WEB_API_KEY: 'Central bridge is missing Firebase API key configuration',
+    MISSING_CONFIG_CENTRAL_ROOT_FOLDER_ID: 'Central bridge is missing Drive root folder configuration',
+    MISSING_CONFIG_STATION_BINDINGS_JSON: 'Central bridge is missing station authorization configuration',
     INTERNAL_ERROR: 'Central backup service error',
   };
   return messages[code] || messages.INTERNAL_ERROR;
 }
 
 function jsonOutput_(value) {
-  return ContentService
-    .createTextOutput(JSON.stringify(value))
+  return ContentService.createTextOutput(JSON.stringify(value))
     .setMimeType(ContentService.MimeType.JSON);
 }
