@@ -47,6 +47,7 @@ import '../services/backup_service.dart';
 import '../services/personal_drive_backup_service.dart';
 import '../services/automatic_drive_backup.dart';
 import '../services/backup_encryption_service.dart';
+import '../services/central_apps_script_backup_service.dart';
 import '../services/station_backup_identity.dart';
 import '../services/report_service.dart';
 import '../services/partner_statement_pdf_rows.dart';
@@ -18220,6 +18221,7 @@ class _BackupState extends State<BackupPage> {
   final PersonalDriveAuthorization driveAuthorization = PersonalDriveAuthorization();
   final PersonalDriveApi driveApi = PersonalDriveApi();
   final BackupEncryptionService encryption = BackupEncryptionService();
+  final CentralAppsScriptBackupApi centralBackupApi = CentralAppsScriptBackupApi();
 
   Future<void> load() async {
     try {
@@ -18248,6 +18250,7 @@ class _BackupState extends State<BackupPage> {
   @override
   void dispose() {
     driveApi.close();
+    centralBackupApi.close();
     super.dispose();
   }
 
@@ -18411,6 +18414,78 @@ class _BackupState extends State<BackupPage> {
     if (mounted) setState(() => automaticBackupEnabled = false);
     msg('تم إيقاف النسخ التلقائي دون حذف النسخ الموجودة في Drive.');
   }
+  /// Restore the signed-in account's server-owned station onto this device.
+  /// The server identity is resolved before any local UUID is trusted.
+  Future<void> restoreCentralBackupToThisDevice() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('استعادة محطة الحساب على هذا الجهاز'),
+        content: const Text(
+          'سيجلب التطبيق أولاً هوية المحطة المرتبطة بحساب Firebase، ثم ينزّل النسخة المركزية ويفك تشفيرها ويفحصها قبل الاستبدال. ستُنشأ نقطة رجوع تلقائية لقاعدة البيانات الحالية. تحتاج كلمة مرور النسخة الاحتياطية.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('متابعة')),
+        ],
+      ),
+    ) ?? false;
+    if (!confirmed) return;
+
+    setState(() { busy = true; driveProgressMessage = 'التحقق من هوية المحطة المرتبطة بالحساب…'; });
+    File? encryptedFile;
+    File? decryptedFile;
+    try {
+      final binding = await centralBackupApi.getStationBinding();
+      final stationUuid = binding['stationUuid']!;
+      final systemType = binding['systemType']!;
+      final password = await _requestBackupPassword(confirm: false);
+      if (password == null) return;
+
+      if (mounted) setState(() => driveProgressMessage = 'تنزيل النسخة المركزية…');
+      encryptedFile = await centralBackupApi.downloadEncryptedBackup(
+        stationUuid: stationUuid,
+        systemType: systemType,
+      );
+      final tempDir = await getTemporaryDirectory();
+      decryptedFile = File(
+        '${tempDir.path}/saqia-central-restore-${DateTime.now().microsecondsSinceEpoch}.db',
+      );
+      if (mounted) setState(() => driveProgressMessage = 'فك التشفير وفحص هوية النسخة…');
+      final envelope = await encryption.decryptDatabase(
+        source: encryptedFile,
+        destination: decryptedFile,
+        password: password,
+        expectedStationUuid: stationUuid,
+        expectedSystemType: systemType,
+      );
+      if (envelope['station_uuid'] != stationUuid ||
+          envelope['system_type'] != systemType) {
+        throw StateError('هوية الحزمة المشفرة لا تطابق ربط حسابك بالمحطة');
+      }
+      if (mounted) setState(() => driveProgressMessage = 'إنشاء نقطة الرجوع واستعادة قاعدة المحطة…');
+      final result = await service.restoreDatabaseFromFile(
+        decryptedFile.path,
+        trustedStationUuid: stationUuid,
+        trustedSystemType: systemType,
+      );
+      if (result['restored'] != true) {
+        throw StateError('${result['error'] ?? 'تعذرت استعادة النسخة المركزية'}');
+      }
+      await load();
+      msg('تمت استعادة محطة الحساب بنجاح. أغلق التطبيق وافتحه مجدداً لتحديث جميع الشاشات بهوية المحطة المستعادة.');
+    } catch (e) {
+      msg('تعذرت استعادة المحطة من النسخة المركزية: ${friendlyError(e)}');
+    } finally {
+      for (final file in [encryptedFile, decryptedFile]) {
+        if (file != null && await file.exists()) {
+          try { await file.delete(); } catch (_) {}
+        }
+      }
+      if (mounted) setState(() { busy = false; driveProgressMessage = null; });
+    }
+  }
+
   Future<void> requestCentralBackupNow() async {
     setState(() => busy = true);
     try {
@@ -18806,6 +18881,11 @@ class _BackupState extends State<BackupPage> {
                 onPressed: busy ? null : restoreLatestFromPersonalDrive,
                 icon: const Icon(Icons.cloud_download_rounded),
                 label: const Text('تنزيل أحدث نسخة واستعادتها'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy ? null : restoreCentralBackupToThisDevice,
+                icon: const Icon(Icons.cloud_sync_rounded),
+                label: const Text('استعادة محطة الحساب من النسخة المركزية'),
               ),
               if (driveAccount != null)
                 TextButton.icon(
