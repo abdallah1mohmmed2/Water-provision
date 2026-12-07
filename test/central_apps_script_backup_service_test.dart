@@ -7,6 +7,57 @@ import 'package:http/testing.dart';
 import 'package:saqia_station/services/central_apps_script_backup_service.dart';
 
 void main() {
+  test('looks up the existing station identity for a clean second device', () async {
+    late Map<String, dynamic> request;
+    final api = CentralAppsScriptBackupApi(
+      client: MockClient((http.Request req) async {
+        expect(req.method, 'POST');
+        request = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'status': 'success',
+            'stationUuid': '01234567-89ab-cdef-0123-456789abcdef',
+            'systemType': 'solar',
+          }),
+          200,
+        );
+      }),
+    );
+    try {
+      final binding = await api.getStationBinding(idToken: 'firebase-token');
+      expect(request['action'], 'getStationBinding');
+      expect(request['idToken'], 'firebase-token');
+      expect(request.containsKey('stationUuid'), isFalse);
+      expect(binding, {
+        'stationUuid': '01234567-89ab-cdef-0123-456789abcdef',
+        'systemType': 'solar',
+      });
+    } finally {
+      api.close();
+    }
+  });
+
+  test('rejects malformed station identity returned by central service', () async {
+    final api = CentralAppsScriptBackupApi(
+      client: MockClient((_) async => http.Response(
+        jsonEncode({
+          'status': 'success',
+          'stationUuid': 'not-a-uuid',
+          'systemType': 'diesel',
+        }),
+        200,
+      )),
+    );
+    try {
+      await expectLater(
+        api.getStationBinding(idToken: 'firebase-token'),
+        throwsStateError,
+      );
+    } finally {
+      api.close();
+    }
+  });
+
   test('uploads encrypted bytes with authenticated station and type metadata', () async {
     late Map<String, dynamic> request;
     final api = CentralAppsScriptBackupApi(
