@@ -2,38 +2,43 @@
 
 الملف التنفيذي: `apps_script/Code.gs`
 
-هذا الجسر يطابق عقد Flutter الحالي في:
+الجسر مصمم ليتوافق مع عميل Flutter الحالي في:
 `lib/services/central_apps_script_backup_service.dart`
 
-الطلب المدعوم:
-- `action=upload`
-- `idToken`: Firebase ID token
-- `stationUuid`: UUID ثابت للمحطة
-- `systemType`: `diesel` أو `solar` أو `equivalent_hybrid`
-- `fileName`: يجب أن يكون `base_snapshot.saqia`
-- `fileBase64`: محتوى النسخة المشفرة فقط
+## الوظائف المدعومة
 
-الاستجابة الناجحة تعيد `status`, `fileId`, `fileName`, `sizeBytes` كما يتوقعها تطبيق Flutter.
+| العملية | action | الوصف |
+|---|---|---|
+| رفع النسخة الأساسية | `upload` مع `base_snapshot.saqia` | يحفظ النسخة الجديدة ويتحقق من حجمها قبل نقل النسخة السابقة إلى المهملات |
+| رفع نسخة أرشيفية | `upload` مع اسم يبدأ بـ `archive_` وينتهي بـ `.saqia` | يحفظ الأرشيف ويحتفظ بأحدث 10 ملفات |
+| استعادة النسخة الأساسية | `download` | يعيد محتوى الملف بصيغة Base64 |
+| استعادة أرشيف محدد | `download` مع اسم الأرشيف | يعيد أحدث ملف مطابق للاسم |
+| استعادة أحدث أرشيف | `downloadLatestArchive` | يعيد أحدث ملف في مجلد الأرشيف |
+| عرض الأرشيفات | `listArchives` | يعيد بيانات وصفية لأحدث 10 أرشيفات دون محتواها |
+
+كل العمليات تتطلب Firebase ID Token صالحاً وربطاً إدارياً يطابق UID وUUID ونوع النظام. لا يستطيع التطبيق تسجيل محطة جديدة أو تغيير ربطها بنفسه.
 
 ## 1. إعداد مشروع Apps Script
 
-1. افتح مشروع Google Apps Script المخصص لجسر النسخ المركزي، أو أنشئ مشروعاً جديداً مملوكاً لحساب مالك النسخ المركزي.
-2. استبدل محتوى ملف `Code.gs` بالكامل بمحتوى `apps_script/Code.gs` من هذا المستودع.
-3. من إعدادات المشروع اختر المنطقة الزمنية المناسبة؛ لا يعتمد التحقق الأمني على المنطقة الزمنية.
-4. شغّل عملية النشر Web App من حساب المالك، بحيث يكون التنفيذ **Execute as: Me**.
-5. اجعل الوصول **Anyone** حتى يستطيع التطبيق إرسال الطلب دون جلسة Google؛ هذا لا يجعل الرفع عاماً لأن كل طلب يمر بتحقق Firebase وربط المحطة. لا تستخدم خيار الوصول العام كبديل عن التحقق.
+1. افتح مشروع Google Apps Script الخاص بالنسخ المركزي.
+2. استبدل محتوى `Code.gs` بالكامل بمحتوى `apps_script/Code.gs` من هذا المستودع.
+3. انشره كـ Web App:
+   - **Execute as:** Me (مالك المشروع).
+   - **Who has access:** Anyone، إذا كان هذا الخيار متاحاً في بيئة الحساب.
+4. لا تعتبر إتاحة عنوان Web App للعامة إتاحة للنسخ؛ كل طلب POST يخضع لمصادقة Firebase وربط المحطة.
+5. لا ترسل Firebase ID Token في عنوان URL. الجسر لا يقبل المصادقة عبر GET؛ يستخدم GET لفحص الصحة فقط.
 
 ## 2. إعداد Script Properties
 
-من Project Settings → Script Properties أضف:
+من Project Settings → Script Properties أضف الخصائص التالية:
 
 | الخاصية | القيمة |
 |---|---|
-| `FIREBASE_WEB_API_KEY` | Web API key لمشروع Firebase `manzoma-ststion`، مع تفعيل Identity Toolkit API وعدم تقييده بقيود HTTP referrer التي تمنع طلبات Apps Script |
-| `CENTRAL_ROOT_FOLDER_ID` | معرّف مجلد Drive الجذري الذي يملكه حساب مالك النسخ |
-| `STATION_BINDINGS_JSON` | خريطة ربط المحطات المعتمدة الموضحة أدناه |
+| `FIREBASE_WEB_API_KEY` | مفتاح Web API لمشروع Firebase `manzoma-ststion` |
+| `CENTRAL_ROOT_FOLDER_ID` | معرّف مجلد Google Drive الجذري الذي يملكه حساب تشغيل السكربت |
+| `STATION_BINDINGS_JSON` | خريطة ربط المحطات المعتمدة |
 
-مثال بنيوي فقط — استبدل القيم بقيم حقيقية من Firebase والمحطة، ولا تنسخ القيم الوهمية:
+مثال بنيوي، استبدل القيم الوهمية بقيمك الفعلية:
 
 ```json
 {
@@ -44,48 +49,107 @@
 }
 ```
 
-- UUID هو `backup_station_uuid` الثابت المخزن في قاعدة المحطة.
-- UID هو Firebase Authentication UID للحساب المصرح له بهذه المحطة.
-- `systemType` هو نوع المحطة الثابت. يجب أن يطابق النوع الذي يرسله التطبيق.
-- لا تضف ربطاً بناءً على طلب HTTP وارد من التطبيق. الربط يضاف إدارياً فقط بعد التحقق من ملكية المحطة.
-- لا تضع Firebase service-account private key أو OAuth refresh token في Script Properties أو التطبيق. هذا الجسر لا يحتاج إلى Admin SDK secret.
+- UUID هو قيمة `backup_station_uuid` الثابتة من قاعدة بيانات المحطة.
+- UID هو Firebase Authentication UID للحساب المصرح له.
+- نوع النظام أحد: `diesel` أو `solar` أو `equivalent_hybrid`.
+- لا تضع ID Token أو كلمة مرور أو Service Account private key في هذه الخريطة.
+- أضف الربط يدوياً بعد التحقق من ملكية المحطة. لا تنشئ الربط بناءً على بيانات يرسلها التطبيق.
 
-## 3. النشر وتحديث عنوان التطبيق
+## 3. التعامل مع مفتاح Firebase الحقيقي
 
-بعد حفظ الخصائص:
-1. Deploy → Manage deployments.
-2. أنشئ Web app deployment جديداً أو حدّث النشر الحالي إلى إصدار جديد.
-3. انسخ عنوان Web app الذي ينتهي بـ `/exec`.
-4. حدّث `CentralAppsScriptBackupApi.endpoint` في Flutter إلى العنوان الجديد إذا تغيّر. إذا حدّثت إصدار النشر نفسه مع الاحتفاظ بعنوانه، فلا يلزم تغيير Flutter.
-5. لا تعتبر ظهور رسالة الخدمة في GET دليلاً على نجاح الرفع؛ اختبار القبول هو رفع ملف مشفر من التطبيق والتحقق من وجوده في مجلد المحطة.
+المفتاح الذي ظهر في الشيفرة السابقة لا ينبغي تضمينه في ملف GitHub أو APK. النسخة الحالية تقرأه حصراً من Script Properties.
 
-## 4. تنظيم التخزين وسلوك الاستبدال
+مفتاح Firebase Web API ليس بديلاً عن مصادقة المستخدم ولا يمنح صلاحيات Admin بحد ذاته، لكنه معرّف مشروع يجب حمايته من إساءة الاستخدام:
+1. لا تضعه في المستودع.
+2. اضبط قيود API للمفتاح بحيث يسمح فقط بـ Firebase Identity Toolkit API التي يحتاجها هذا الجسر، وتأكد أن القيود لا تمنع طلبات Apps Script.
+3. إذا كان المفتاح قد نُشر في مستودع عام أو ظهرت عليه إساءة استخدام، أنشئ مفتاحاً بديلاً وحدث Script Property ثم ألغِ القديم بعد التحقق من عمل الجديد.
+4. لا ترسل المفتاح أو Firebase ID Token في المحادثات أو السجلات.
 
-ينشئ الجسر هذا الهيكل تلقائياً تحت المجلد الجذري:
+## 4. تنظيم التخزين
+
+ينشئ الجسر الهيكل التالي تلقائياً:
 
 ```
-<central root>/
+App_Central_Backups/
   uid_<Firebase UID>/
-    <station UUID>/
+    <Station UUID>/
       <system type>/
         base_snapshot.saqia
+        archives/
+          archive_<unique-name>.saqia
 ```
 
-ينشئ الملف الجديد ويتحقق من حجمه أولاً، ثم ينقل النسخة السابقة ذات الاسم نفسه إلى المهملات. إذا فشل إنشاء الملف أو فحص حجمه، لا يتخلص من النسخة السابقة. الوصول إلى مجلدات المحطات الأخرى لا يتم عبر مدخلات العميل.
+تُحفظ الأنواع الثلاثة في مجلدات منفصلة. لا يقرأ المستخدم إلا مجلد المحطة والنوع اللذين يطابقان ربطه الإداري.
 
-حد الرفع الحالي 20 MiB للملف المشفر. إذا تجاوزت نسخة المحطة هذا الحد، يلزم تطوير رفع مجزأ/Resumable قبل رفع الحد؛ لا ترفع الحد عشوائياً لأن Apps Script له حدود لحجم الطلب والتنفيذ.
+### ضمان سلامة الاستبدال والاحتفاظ
 
-## 5. تفسير أخطاء Unauthorized
+- ينشأ الملف الجديد أولاً.
+- يقارن الجسر الحجم المحفوظ بحجم البايتات المرسلة.
+- لا ينقل النسخة الأساسية القديمة إلى المهملات إلا بعد نجاح التحقق.
+- يستخدم `LockService` لتسلسل عمليات الكتابة ومنع تعارض عمليات الرفع المتزامنة.
+- يحتفظ بآخر 10 ملفات أرشيفية حسب وقت آخر تحديث.
+- حد الملف الواحد 20 MiB. هذا حد حماية محافظ بسبب حدود Apps Script؛ لا ترفعه قبل تصميم رفع مجزأ إذا كبرت النسخ.
 
-- `Firebase token is invalid, expired, or belongs to another Firebase project`: تأكد أن `FIREBASE_WEB_API_KEY` من مشروع `manzoma-ststion` وأن الحساب مسجل الدخول ولم يُعطّل.
-- `Firebase user is not authorized for this station and system type`: راجع UID وUUID والنوع في `STATION_BINDINGS_JSON`. لا تعالجها بإزالة فحص الربط.
-- أخطاء `Central bridge is not configured`: إحدى Script Properties مفقودة أو فارغة.
-- `Central backup service error`: راجع Executions في Apps Script؛ لا تسجل أو تشارك ID Token أو محتوى النسخة.
+## 5. عقد طلبات الاستعادة والأرشيف
 
-## 6. حدود التنفيذ
+كل طلب POST يحتوي على `idToken` و`stationUuid` و`systemType`.
 
-- الجسر يقبل الرفع فقط؛ لا يوفر تنزيل/استعادة مركزية أو إدارة احتفاظ متقدمة.
-- التحقق من Firebase يتم عبر Firebase Auth REST `accounts:lookup` باستخدام API key للمشروع؛ ثم يطابق UID مع ربط إداري ثابت.
-- الملف يعامل كبيانات مشفرة opaque؛ لا يفك تشفيره ولا يطلب كلمة مرور النسخة.
-- لا يغير هذا الملف علامة النسخ المحلية؛ Flutter لا يمسحها إلا بعد استجابة نجاح مع file ID وحجم مطابق.
-- يلزم اختبار نشر فعلي من التطبيق قبل اعتبار الوجهة المركزية عاملة. اختبارات Flutter الوهمية لا تختبر إعدادات Google Apps Script أو Drive الفعلية.
+استعادة النسخة الأساسية:
+
+```json
+{
+  "action": "download",
+  "idToken": "FIREBASE_ID_TOKEN",
+  "stationUuid": "01234567-89ab-cdef-0123-456789abcdef",
+  "systemType": "diesel",
+  "fileName": "base_snapshot.saqia"
+}
+```
+
+استعادة أحدث أرشيف:
+
+```json
+{
+  "action": "downloadLatestArchive",
+  "idToken": "FIREBASE_ID_TOKEN",
+  "stationUuid": "01234567-89ab-cdef-0123-456789abcdef",
+  "systemType": "diesel"
+}
+```
+
+عرض قائمة الأرشيفات:
+
+```json
+{
+  "action": "listArchives",
+  "idToken": "FIREBASE_ID_TOKEN",
+  "stationUuid": "01234567-89ab-cdef-0123-456789abcdef",
+  "systemType": "diesel"
+}
+```
+
+استجابة التنزيل الناجحة تتضمن `fileBase64` و`sizeBytes`. يجب على عميل الاستعادة التحقق من الحجم قبل فك التشفير أو استبدال قاعدة البيانات المحلية.
+
+## 6. النشر وتحديث عنوان التطبيق
+
+1. احفظ Script Properties.
+2. من Deploy → Manage deployments حدّث إصدار Web App الحالي أو أنشئ نشراً جديداً.
+3. انسخ عنوان Web App المنتهي بـ `/exec`.
+4. إذا تغير العنوان، حدث `CentralAppsScriptBackupApi.endpoint` في Flutter. إذا احتفظت بعنوان النشر الحالي فلا يلزم تغيير العميل.
+5. اختبر رفع نسخة فعلية وتأكد من وجودها في Drive ومن مطابقة الحجم قبل تفعيل النسخ التلقائي للمستخدمين.
+
+## 7. حدود التكامل الحالي مع Flutter
+
+- عميل Flutter الحالي يرسل `action=upload` للنسخة الأساسية `base_snapshot.saqia` فقط.
+- وظائف الأرشيف والتنزيل والاستعادة وقائمة الأرشيفات أصبحت متاحة في الجسر، لكنها **ليست موصولة بعد بواجهات أو خدمات Flutter**. لا تعتبر الاستعادة المركزية مفعلة داخل التطبيق حتى يضاف عميل لها وتُختبر دورة الاستعادة كاملة.
+- استجابة GET هي فحص صحة فقط؛ لا تستخدمها لتنزيل نسخة أو تمرير Token.
+- الجسر يتعامل مع ملف `.saqia` كبيانات معتمة ولا يفك تشفيره.
+- لا يغير الجسر علامة النسخ المحلية. يظل التطبيق مسؤولاً عن اعتبار الرفع ناجحاً فقط بعد استلام `status=success` و`fileId` وحجم مطابق.
+
+## 8. تشخيص الأخطاء
+
+- `Unauthorized: Firebase token is invalid...`: تحقق من أن المفتاح يعود إلى مشروع `manzoma-ststion` وأن الرمز صادر من هذا المشروع ولم تنته صلاحيته.
+- `Firebase user is not authorized for this station...`: تحقق من UID وUUID ونوع النظام في `STATION_BINDINGS_JSON`. لا تزل فحص الملكية لحل الخطأ.
+- `Central bridge is missing ... configuration`: تحقق من Script Properties الثلاث.
+- `Drive did not store the complete backup`: لا تحذف النسخة القديمة؛ راجع صلاحيات Drive والمساحة وسجل Executions.
+- اختبارات Flutter الوهمية لا تثبت نجاح Apps Script أو صلاحيات Drive؛ الاختبار النهائي يجب أن يتم عبر نشر حقيقي ورفع ملف فعلي.
