@@ -393,6 +393,18 @@ class BackupService {
       'journal_entries',
       'journal_lines',
       'audit_logs',
+      'notifications',
+      'downtime_records',
+      'period_closures',
+      'cash_reconciliations',
+      'beneficiary_manual_debts',
+      'accountant_reconciliation_months',
+      'beneficiary_auth_codes',
+      'beneficiary_sessions',
+      'sync_queue',
+      'sync_inbox',
+      'sync_entity_versions',
+      'sync_change_log',
     ];
     for (final table in businessTables) {
       final exists = await db.rawQuery(
