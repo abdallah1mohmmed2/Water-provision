@@ -53,14 +53,31 @@ function doPost(e) {
       props, 'CENTRAL_BINDINGS_SPREADSHEET_ID'
     );
 
-    const stationUuid = validateUuid_(request.stationUuid);
-    const systemType = validateSystemType_(request.systemType);
+    const action = String(request.action || 'upload');
     const idToken = String(request.idToken || '').trim();
     if (!idToken || idToken.length > 10000) throw new Error('MISSING_ID_TOKEN');
 
+    // Resolve the account before reading any client-supplied station identity.
+    const user = verifyFirebaseIdToken_(idToken, apiKey);
+
+    // A clean second device has no trusted local station UUID yet. It must ask
+    // the server for the account's existing identity before initializing DB.
+    if (action === 'getStationBinding') {
+      const binding = lookupStationBindingByUid_(
+        bindingsSpreadsheetId, user.uid
+      );
+      return jsonOutput_({
+        status: 'success',
+        stationUuid: binding.stationUuid,
+        systemType: binding.systemType,
+      });
+    }
+
+    const stationUuid = validateUuid_(request.stationUuid);
+    const systemType = validateSystemType_(request.systemType);
+
     // Verify token with Firebase Auth, then enforce the server-side station
     // ownership binding. A client cannot register or change its own binding.
-    const user = verifyFirebaseIdToken_(idToken, apiKey);
     // First authenticated use claims this previously-unbound station UUID.
     // The claim is serialized and permanently tied to this Firebase UID.
     const binding = findOrCreateStationBinding_(
@@ -68,7 +85,6 @@ function doPost(e) {
     );
     assertStationAccess_(binding, stationUuid, systemType, user.uid);
 
-    const action = String(request.action || 'upload');
     if (action === 'upload') {
       const fileName = validateBackupFileName_(
         request.fileName || CONFIG.baseFileName, true
@@ -137,6 +153,37 @@ function verifyFirebaseIdToken_(idToken, apiKey) {
     throw new Error('FIREBASE_USER_INVALID');
   }
   return { uid: String(payload.users[0].localId) };
+}
+
+function lookupStationBindingByUid_(spreadsheetId, uid) {
+  let spreadsheet;
+  try {
+    spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+  } catch (error) {
+    throw new Error('STATION_REGISTRY_UNAVAILABLE');
+  }
+  const sheet = spreadsheet.getSheetByName(CONFIG.bindingsSheetName);
+  if (!sheet || sheet.getLastRow() < 2) {
+    throw new Error('STATION_BINDING_NOT_FOUND');
+  }
+  const headers = sheet.getRange(1, 1, 1, 3).getDisplayValues()[0]
+    .map(function(value) { return String(value || '').trim(); });
+  if (headers[0] !== 'stationUuid' || headers[1] !== 'uid' ||
+      headers[2] !== 'systemType') {
+    throw new Error('STATION_REGISTRY_INVALID_HEADERS');
+  }
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, 3).getDisplayValues();
+  let match = null;
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][1] || '').trim() !== uid) continue;
+    if (match !== null) throw new Error('STATION_REGISTRY_DUPLICATE');
+    match = {
+      stationUuid: validateUuid_(rows[i][0]),
+      systemType: validateSystemType_(rows[i][2]),
+    };
+  }
+  if (match === null) throw new Error('STATION_BINDING_NOT_FOUND');
+  return match;
 }
 
 function findOrCreateStationBinding_(spreadsheetId, stationUuid, systemType, uid) {
@@ -462,6 +509,7 @@ function safeErrorCode_(error) {
     'FIREBASE_TOKEN_REJECTED', 'FIREBASE_USER_INVALID',
     'STATION_NOT_AUTHORIZED', 'STATION_REGISTRY_UNAVAILABLE',
     'STATION_BINDING_BUSY', 'STATION_REGISTRY_INVALID_HEADERS',
+    'STATION_BINDING_NOT_FOUND',
     'STATION_REGISTRY_DUPLICATE', 'STATION_REGISTRY_INVALID_ROW',
     'MISSING_CONFIG_FIREBASE_WEB_API_KEY',
     'MISSING_CONFIG_CENTRAL_ROOT_FOLDER_ID',
@@ -487,6 +535,7 @@ function publicErrorMessage_(code) {
     FIREBASE_TOKEN_REJECTED: 'Unauthorized: Firebase token is invalid, expired, or from another project',
     FIREBASE_USER_INVALID: 'Firebase user is unavailable or disabled',
     STATION_NOT_AUTHORIZED: 'Firebase user is not authorized for this station and system type',
+    STATION_BINDING_NOT_FOUND: 'No station is registered for this Firebase account yet',
     STATION_BINDING_BUSY: 'Another station registration is in progress; retry shortly',
     STATION_REGISTRY_INVALID_HEADERS: 'Central station registry headers are invalid',
     STATION_REGISTRY_UNAVAILABLE: 'Central station registry is unavailable or not configured correctly',
