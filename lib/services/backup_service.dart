@@ -239,7 +239,12 @@ class BackupService {
   Future<Uint8List> buildPortableJsonBackup() async =>
       Uint8List.fromList(utf8.encode(await accounting.exportStateJson()));
 
-  Future<Map<String, dynamic>> validateDatabaseFile(String path, {String? expectedSystemType, String? expectedStationUuid}) async {
+  Future<Map<String, dynamic>> validateDatabaseFile(
+    String path, {
+    String? expectedSystemType,
+    String? expectedStationUuid,
+    bool allowMissingStationIdentity = false,
+  }) async {
     try {
       final f = File(path);
       if (!await f.exists()) {
@@ -330,7 +335,8 @@ class BackupService {
           if (value.isNotEmpty) backupStationUuid = value;
         }
       }
-      if (backupStationUuid == null || backupStationUuid.isEmpty ||
+      if ((!allowMissingStationIdentity &&
+              (backupStationUuid == null || backupStationUuid.isEmpty)) ||
           (expectedStationUuid != null && backupStationUuid != expectedStationUuid)) {
         await db.close();
         return {'valid': false, 'error': 'هوية المحطة غير موجودة أو لا تطابق المحطة المستهدفة'};
@@ -363,6 +369,43 @@ class BackupService {
     }
     final source = result.files.single.path!;
     return restoreDatabaseFromFile(source);
+  }
+
+  /// A database without a station UUID may only adopt a server-owned
+  /// identity when it is genuinely empty of station/business records.
+  Future<bool> _hasStationBusinessData(DatabaseExecutor db) async {
+    const businessTables = [
+      'beneficiaries',
+      'partners',
+      'workers',
+      'queue_entries',
+      'booking_requests',
+      'irrigation_sessions',
+      'irrigations',
+      'diesel_movements',
+      'payments',
+      'expenses',
+      'worker_transactions',
+      'partner_transactions',
+      'cashbox_transfers',
+      'general_accounts',
+      'general_account_transactions',
+      'journal_entries',
+      'journal_lines',
+      'audit_logs',
+    ];
+    for (final table in businessTables) {
+      final exists = await db.rawQuery(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
+        [table],
+      );
+      if (exists.isEmpty) continue;
+      final rows = await db.rawQuery(
+        'SELECT COUNT(*) AS count FROM "$table"',
+      );
+      if (((rows.first['count'] as num?)?.toInt() ?? 0) > 0) return true;
+    }
+    return false;
   }
 
   Future<Map<String, dynamic>> restoreDatabaseFromFile(
@@ -398,8 +441,29 @@ class BackupService {
       if (!allowedSystemTypes.contains(expectedSystemType)) {
         throw StateError('نوع المنظومة الموثوق للاستعادة غير صالح');
       }
-      final originalStationUuid = await StationBackupIdentity.ensure(liveDb);
+      // A clean replacement device must not mint a random UUID before the
+      // authenticated account binding is applied to the restored database.
+      final originalStationUuid = trustedStationUuid == null
+          ? await StationBackupIdentity.ensure(liveDb)
+          : await StationBackupIdentity.read(liveDb);
+      if (trustedStationUuid != null) {
+        if (originalStationUuid != null &&
+            originalStationUuid != trustedStationUuid) {
+          throw StateError('هذا الجهاز يحمل هوية محطة مختلفة عن المحطة المرتبطة بحساب Firebase');
+        }
+        if (originalStationUuid == null &&
+            await _hasStationBusinessData(liveDb)) {
+          throw StateError('قاعدة هذا الجهاز تحتوي بيانات محطة ولا تحمل هوية موثوقة؛ أُوقفت الاستعادة لمنع استبدال بيانات محطة أخرى');
+        }
+        if (originalStationUuid != null &&
+            originalSystemType != expectedSystemType) {
+          throw StateError('نوع المنظومة المحلية لا يطابق نوع المحطة المرتبطة بحساب Firebase');
+        }
+      }
       final restoreStationUuid = trustedStationUuid ?? originalStationUuid;
+      if (restoreStationUuid == null || restoreStationUuid.isEmpty) {
+        throw StateError('تعذر تحديد هوية المحطة المستهدفة للاستعادة');
+      }
       if (trustedStationUuid != null) {
         // This only modifies the temporary candidate; the caller must have
         // authenticated the envelope before supplying this identity.
@@ -500,6 +564,7 @@ class BackupService {
             dbPath,
             expectedSystemType: originalSystemType,
             expectedStationUuid: originalStationUuid,
+            allowMissingStationIdentity: originalStationUuid == null,
           );
           if (restoredCheck['valid'] != true) {
             throw StateError('فشل التحقق من قاعدة البيانات السابقة: ${restoredCheck['error']}');
