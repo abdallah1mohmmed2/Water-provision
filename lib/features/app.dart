@@ -18441,8 +18441,8 @@ class _BackupState extends State<BackupPage> {
       final systemType = binding['systemType']!;
 
       // Resolve the Firebase-owned binding before touching the local identity.
-      // A populated or previously-bound device must never be silently adopted
-      // by another station/account during central restore.
+      // A populated device must never be silently adopted by another
+      // station/account. An empty installation may replace a throwaway UUID.
       final localDb = await widget.r.accounting.database.db;
       final localUuid = await StationBackupIdentity.read(localDb);
       final localHasBusinessData =
