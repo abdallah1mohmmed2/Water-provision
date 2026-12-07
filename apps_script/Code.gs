@@ -385,6 +385,11 @@ function parseBindings_(raw) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('INVALID_STATION_BINDINGS');
   }
+  // This deployment is intentionally licensed for one application user and
+  // one station only. Fail closed if an administrator adds extra bindings.
+  if (Object.keys(parsed).length !== 1) {
+    throw new Error('INVALID_STATION_BINDINGS');
+  }
   const normalized = {};
   Object.keys(parsed).forEach(function(uuid) {
     const key = String(uuid).toLowerCase();
