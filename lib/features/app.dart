@@ -18439,6 +18439,22 @@ class _BackupState extends State<BackupPage> {
       final binding = await centralBackupApi.getStationBinding();
       final stationUuid = binding['stationUuid']!;
       final systemType = binding['systemType']!;
+
+      // Resolve the Firebase-owned binding before touching the local identity.
+      // A populated or previously-bound device must never be silently adopted
+      // by another station/account during central restore.
+      final localDb = await widget.r.accounting.database.db;
+      final localUuid = await StationBackupIdentity.read(localDb);
+      if (localUuid != null && localUuid != stationUuid) {
+        throw StateError('هوية المحطة الموجودة على هذا الجهاز لا تطابق المحطة المرتبطة بحساب Firebase؛ لن نستبدل بيانات محطة أخرى');
+      }
+      if (localUuid != null) {
+        final localSettings = await widget.r.settings();
+        if ((localSettings['system_type'] ?? 'diesel') != systemType) {
+          throw StateError('نوع المنظومة المحلية لا يطابق نوع المحطة المرتبطة بحساب Firebase');
+        }
+      }
+
       final password = await _requestBackupPassword(confirm: false);
       if (password == null) return;
 
