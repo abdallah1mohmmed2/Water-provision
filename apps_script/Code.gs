@@ -150,7 +150,7 @@ function assertStationAccess_(bindings, stationUuid, systemType, uid) {
 
 function validateUuid_(value) {
   const uuid = String(value || '').trim().toLowerCase();
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(uuid)) {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(uuid)) {
     throw new Error('INVALID_STATION_ID');
   }
   return uuid;
@@ -385,15 +385,21 @@ function parseBindings_(raw) {
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     throw new Error('INVALID_STATION_BINDINGS');
   }
+  const normalized = {};
   Object.keys(parsed).forEach(function(uuid) {
+    const key = String(uuid).toLowerCase();
     const binding = parsed[uuid];
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(uuid) ||
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(key) ||
         !binding || typeof binding.uid !== 'string' || !binding.uid.trim() ||
         CONFIG.systemTypes.indexOf(binding.systemType) === -1) {
       throw new Error('INVALID_STATION_BINDINGS');
     }
+    normalized[key] = {
+      uid: binding.uid.trim(),
+      systemType: binding.systemType,
+    };
   });
-  return parsed;
+  return normalized;
 }
 
 function requiredProperty_(props, key) {
