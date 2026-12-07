@@ -37,6 +37,44 @@ void main() {
     }
   });
 
+  test('downloads only the snapshot matching the resolved station identity', () async {
+    late Map<String, dynamic> request;
+    final bytes = [9, 8, 7, 6];
+    final api = CentralAppsScriptBackupApi(
+      client: MockClient((http.Request req) async {
+        request = jsonDecode(req.body) as Map<String, dynamic>;
+        return http.Response(
+          jsonEncode({
+            'status': 'success',
+            'stationUuid': '01234567-89ab-cdef-0123-456789abcdef',
+            'systemType': 'solar',
+            'fileName': 'base_snapshot.saqia',
+            'fileBase64': base64Encode(bytes),
+            'sizeBytes': bytes.length,
+          }),
+          200,
+        );
+      }),
+    );
+    File? downloaded;
+    try {
+      downloaded = await api.downloadEncryptedBackup(
+        stationUuid: '01234567-89ab-cdef-0123-456789abcdef',
+        systemType: 'solar',
+        idToken: 'firebase-token',
+      );
+      expect(request['action'], 'download');
+      expect(request['stationUuid'], '01234567-89ab-cdef-0123-456789abcdef');
+      expect(request['systemType'], 'solar');
+      expect(await downloaded.readAsBytes(), bytes);
+    } finally {
+      api.close();
+      if (downloaded != null && await downloaded.exists()) {
+        await downloaded.delete();
+      }
+    }
+  });
+
   test('rejects malformed station identity returned by central service', () async {
     final api = CentralAppsScriptBackupApi(
       client: MockClient((_) async => http.Response(
