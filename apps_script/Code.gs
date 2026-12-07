@@ -172,6 +172,17 @@ function findStationBinding_(spreadsheetId, stationUuid) {
       CONFIG.systemTypes.indexOf(systemType) === -1) {
     throw new Error('STATION_REGISTRY_INVALID_ROW');
   }
+
+  // Enforce one station per Firebase account as well as one account per
+  // station. Duplicate ownership rows fail closed rather than choosing one.
+  const uidMatches = sheet.getRange(2, 2, sheet.getLastRow() - 1, 1)
+    .createTextFinder(uid)
+    .matchEntireCell(true)
+    .matchCase(true)
+    .findAll();
+  if (!uidMatches || uidMatches.length !== 1) {
+    throw new Error('STATION_REGISTRY_DUPLICATE');
+  }
   return { uid: uid, systemType: systemType };
 }
 
