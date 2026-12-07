@@ -205,11 +205,20 @@ void main() {
 
     // Simulate a genuinely clean second device: no UUID and no station
     // business records. The restore must not mint a competing local UUID.
-    await database.db.then((db) => db.delete(
-      'settings',
-      where: 'key=?',
-      whereArgs: [StationBackupIdentity.settingKey],
-    ));
+    await database.db.then((db) async {
+      await db.delete(
+        'settings',
+        where: 'key=?',
+        whereArgs: [StationBackupIdentity.settingKey],
+      );
+      // Simulate a previous local setup/backup attempt that minted a throwaway
+      // UUID while the device still has no station business records.
+      await db.insert('settings', {
+        'key': StationBackupIdentity.settingKey,
+        'value': 'temporary-empty-device-uuid',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    });
 
     const authenticatedUuid = 'authenticated-station-from-envelope';
     final service = BackupService(AccountingService(database));
