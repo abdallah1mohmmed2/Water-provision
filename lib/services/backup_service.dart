@@ -73,10 +73,9 @@ class BackupService {
     final rawStationName = stationRows.isEmpty ? '' : '${stationRows.first['value']}';
     final stationName = rawStationName.trim().replaceAll(RegExp(r'[\\/:*?\\"<>|\\\\]'), '_');
 
-    // أخذ snapshot عبر SQLite Online Backup API بعد إغلاق اتصال sqflite مؤقتًا.
-    // فتح الملف نفسه من محركين مختلفين (sqflite + sqlite3 FFI) أثناء اتصال
-    // sqflite نشط قد ينتظر قفل WAL بلا نهاية؛ بوابة الصيانة تمنع عمليات التطبيق
-    // الجديدة، ثم نعيد فتح قاعدة التشغيل دائمًا حتى عند فشل النسخ.
+    // Snapshot a closed SQLite file. Checkpoint WAL and close sqflite while
+    // the maintenance gate blocks all app callers; copying the main DB file
+    // then avoids cross-engine WAL locks and is atomic with respect to writes.
     final dir = await getTemporaryDirectory();
     final createdAt = DateTime.now();
     final name = 'نسخة_${stationName.isEmpty ? 'المنظومة' : stationName}_${_backupTimestamp(createdAt)}.db';
@@ -86,15 +85,27 @@ class BackupService {
     try {
       await accounting.database.runExclusiveMaintenance(() async {
         final liveDb = await accounting.database.maintenanceDb;
-        await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        final checkpoint = await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        if (checkpoint.isNotEmpty) {
+          final row = checkpoint.single;
+          final busy = (row['busy'] as num?)?.toInt() ?? 0;
+          final logFrames = (row['log'] as num?)?.toInt() ?? 0;
+          final checkpointedFrames = (row['checkpointed'] as num?)?.toInt() ?? 0;
+          if (busy != 0 || logFrames != checkpointedFrames) {
+            throw StateError('تعذر إكمال ترحيل WAL قبل النسخ الاحتياطي');
+          }
+        }
         await accounting.database.close();
         try {
-          // The source connection is now closed, so the bundled SQLite backup
-          // engine can read the checkpointed database without competing locks.
-          await createConsistentSnapshot(liveDb, target.path);
+          if (!await source.exists()) {
+            throw StateError('ملف قاعدة البيانات غير موجود بعد إغلاق الاتصال');
+          }
+          await source.copy(target.path);
+          if (!await target.exists() || await target.length() < 16) {
+            throw StateError('تعذر إنشاء نسخة قاعدة البيانات المغلقة');
+          }
         } finally {
-          // Reopen the production database before continuing validation or
-          // returning an error to the UI.
+          // Always restore the live connection, even if file copying fails.
           await accounting.database.maintenanceDb;
         }
       });
@@ -122,7 +133,7 @@ class BackupService {
       }
       completed = true;
     } finally {
-      // The live connection remains open throughout snapshot creation.
+      // Snapshot is discarded unless its manifest and integrity checks pass.
       if (!completed && await target.exists()) {
         await target.delete();
       }
