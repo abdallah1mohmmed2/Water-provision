@@ -127,6 +127,73 @@ class CentralAppsScriptBackupApi {
     return decoded;
   }
 
+  /// Downloads the account's current base snapshot after resolving its server-owned identity.
+  Future<File> downloadEncryptedBackup({
+    required String stationUuid,
+    required String systemType,
+    String? idToken,
+  }) async {
+    final token = idToken ??
+        await FirebaseAuth.instance.currentUser?.getIdToken(true);
+    if (token == null || token.isEmpty) {
+      throw StateError('يلزم تسجيل الدخول إلى حساب Firebase أولاً');
+    }
+    final request = http.Request('POST', Uri.parse(endpoint))
+      ..followRedirects = false
+      ..headers['Content-Type'] = 'application/json; charset=utf-8'
+      ..body = jsonEncode({
+        'action': 'download',
+        'idToken': token,
+        'stationUuid': stationUuid,
+        'systemType': systemType,
+        'fileName': baseSnapshotName,
+      });
+    var response = await http.Response.fromStream(await _client.send(request));
+    if (response.statusCode == 301 || response.statusCode == 302 ||
+        response.statusCode == 303) {
+      final location = response.headers['location'];
+      if (location == null || location.isEmpty) {
+        throw StateError('أعاد جسر Apps Script تحويلاً دون عنوان الاستجابة');
+      }
+      final redirectUri = Uri.parse(location).hasScheme
+          ? Uri.parse(location)
+          : Uri.parse(endpoint).resolveUri(Uri.parse(location));
+      if (redirectUri.host != 'script.googleusercontent.com' &&
+          !redirectUri.host.endsWith('.googleusercontent.com')) {
+        throw StateError('عنوان تحويل غير موثوق من جسر النسخ المركزي');
+      }
+      response = await _client.get(redirectUri);
+    }
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError('فشل تنزيل النسخة المركزية (HTTP ${response.statusCode})');
+    }
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is! Map<String, dynamic>) {
+      throw StateError('استجابة تنزيل النسخة المركزية غير صالحة');
+    }
+    if (decoded['status'] == 'not_found') {
+      throw StateError('لا توجد نسخة احتياطية مركزية لهذه المحطة حتى الآن');
+    }
+    if (decoded['status'] != 'success' ||
+        decoded['stationUuid'] != stationUuid ||
+        decoded['systemType'] != systemType ||
+        decoded['fileName'] != baseSnapshotName) {
+      throw StateError('رفض الخادم النسخة أو لم تتطابق هويتها مع الحساب');
+    }
+    final encoded = decoded['fileBase64'];
+    if (encoded is! String || encoded.isEmpty) {
+      throw StateError('ملف النسخة المركزية فارغ');
+    }
+    final bytes = base64Decode(encoded);
+    final size = decoded['sizeBytes'];
+    if (size is num && size.toInt() != bytes.length) {
+      throw StateError('حجم النسخة المنزلة لا يطابق الحجم المسجل بالخادم');
+    }
+    final file = File('${Directory.systemTemp.path}/saqia-central-${DateTime.now().microsecondsSinceEpoch}.saqia');
+    await file.writeAsBytes(bytes, flush: true);
+    return file;
+  }
+
   void close() => _client.close();
 }
 )
