@@ -373,7 +373,7 @@ class BackupService {
 
   /// A database without a station UUID may only adopt a server-owned
   /// identity when it is genuinely empty of station/business records.
-  Future<bool> _hasStationBusinessData(DatabaseExecutor db) async {
+  Future<bool> hasStationBusinessData(DatabaseExecutor db) async {
     const businessTables = [
       'beneficiaries',
       'partners',
@@ -459,16 +459,16 @@ class BackupService {
           ? await StationBackupIdentity.ensure(liveDb)
           : await StationBackupIdentity.read(liveDb);
       if (trustedStationUuid != null) {
-        if (originalStationUuid != null &&
-            originalStationUuid != trustedStationUuid) {
-          throw StateError('هذا الجهاز يحمل هوية محطة مختلفة عن المحطة المرتبطة بحساب Firebase');
+        final hasBusinessData = await hasStationBusinessData(liveDb);
+        // An empty installation may already have generated a throwaway local
+        // UUID (for example, by an earlier backup attempt). It can safely adopt
+        // the server identity only while it contains no station/business data.
+        if (hasBusinessData &&
+            (originalStationUuid == null ||
+                originalStationUuid != trustedStationUuid)) {
+          throw StateError('قاعدة هذا الجهاز تحتوي بيانات محطة بهوية مختلفة أو بلا هوية موثوقة؛ أُوقفت الاستعادة لمنع استبدال بيانات محطة أخرى');
         }
-        if (originalStationUuid == null &&
-            await _hasStationBusinessData(liveDb)) {
-          throw StateError('قاعدة هذا الجهاز تحتوي بيانات محطة ولا تحمل هوية موثوقة؛ أُوقفت الاستعادة لمنع استبدال بيانات محطة أخرى');
-        }
-        if (originalStationUuid != null &&
-            originalSystemType != expectedSystemType) {
+        if (hasBusinessData && originalSystemType != expectedSystemType) {
           throw StateError('نوع المنظومة المحلية لا يطابق نوع المحطة المرتبطة بحساب Firebase');
         }
       }
