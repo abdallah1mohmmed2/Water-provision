@@ -48,7 +48,6 @@ function doPost(e) {
 
     const props = PropertiesService.getScriptProperties();
     const apiKey = requiredProperty_(props, 'FIREBASE_WEB_API_KEY');
-    const rootFolderId = requiredProperty_(props, 'CENTRAL_ROOT_FOLDER_ID');
     const bindingsSpreadsheetId = requiredProperty_(
       props, 'CENTRAL_BINDINGS_SPREADSHEET_ID'
     );
@@ -76,14 +75,26 @@ function doPost(e) {
     const stationUuid = validateUuid_(request.stationUuid);
     const systemType = validateSystemType_(request.systemType);
 
-    // Verify token with Firebase Auth, then enforce the server-side station
-    // ownership binding. A client cannot register or change its own binding.
-    // First authenticated use claims this previously-unbound station UUID.
-    // The claim is serialized and permanently tied to this Firebase UID.
-    const binding = findOrCreateStationBinding_(
-      bindingsSpreadsheetId, stationUuid, systemType, user.uid
-    );
-    assertStationAccess_(binding, stationUuid, systemType, user.uid);
+    // Only the first authenticated upload may claim a previously unbound
+    // station. Reads and downloads must never create ownership records.
+    if (action === 'upload') {
+      const binding = findOrCreateStationBinding_(
+        bindingsSpreadsheetId, stationUuid, systemType, user.uid
+      );
+      assertStationAccess_(binding, stationUuid, systemType, user.uid);
+    } else {
+      const binding = lookupStationBindingByUid_(
+        bindingsSpreadsheetId, user.uid
+      );
+      if (binding.stationUuid !== stationUuid ||
+          binding.systemType !== systemType) {
+        throw new Error('STATION_NOT_AUTHORIZED');
+      }
+    }
+
+    // Drive configuration is needed only after the account and station
+    // identity have been resolved; getStationBinding itself does not use Drive.
+    const rootFolderId = requiredProperty_(props, 'CENTRAL_ROOT_FOLDER_ID');
 
     if (action === 'upload') {
       const fileName = validateBackupFileName_(
