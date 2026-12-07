@@ -9,15 +9,10 @@
  * Required Script Properties (never commit secrets):
  *   FIREBASE_WEB_API_KEY
  *   CENTRAL_ROOT_FOLDER_ID
- *   STATION_BINDINGS_JSON
+ *   CENTRAL_BINDINGS_SPREADSHEET_ID
  *
- * STATION_BINDINGS_JSON example:
- * {
- *   "01234567-89ab-cdef-0123-456789abcdef": {
- *     "uid": "Firebase Authentication UID",
- *     "systemType": "equivalent_hybrid"
- *   }
- * }
+ * The spreadsheet is an administrator-controlled ownership registry.
+ * Sheet: StationBindings; columns A-C: stationUuid, uid, systemType.
  */
 
 const CONFIG = Object.freeze({
@@ -27,6 +22,7 @@ const CONFIG = Object.freeze({
   maxArchiveCount: 10,
   baseFileName: 'base_snapshot.saqia',
   archiveFolderName: 'archives',
+  bindingsSheetName: 'StationBindings',
   systemTypes: ['diesel', 'solar', 'equivalent_hybrid'],
 });
 
@@ -53,8 +49,8 @@ function doPost(e) {
     const props = PropertiesService.getScriptProperties();
     const apiKey = requiredProperty_(props, 'FIREBASE_WEB_API_KEY');
     const rootFolderId = requiredProperty_(props, 'CENTRAL_ROOT_FOLDER_ID');
-    const bindings = parseBindings_(
-      requiredProperty_(props, 'STATION_BINDINGS_JSON')
+    const bindingsSpreadsheetId = requiredProperty_(
+      props, 'CENTRAL_BINDINGS_SPREADSHEET_ID'
     );
 
     const stationUuid = validateUuid_(request.stationUuid);
@@ -65,7 +61,10 @@ function doPost(e) {
     // Verify token with Firebase Auth, then enforce the server-side station
     // ownership binding. A client cannot register or change its own binding.
     const user = verifyFirebaseIdToken_(idToken, apiKey);
-    assertStationAccess_(bindings, stationUuid, systemType, user.uid);
+    const binding = findStationBinding_(
+      bindingsSpreadsheetId, stationUuid
+    );
+    assertStationAccess_(binding, stationUuid, systemType, user.uid);
 
     const action = String(request.action || 'upload');
     if (action === 'upload') {
@@ -138,8 +137,45 @@ function verifyFirebaseIdToken_(idToken, apiKey) {
   return { uid: String(payload.users[0].localId) };
 }
 
-function assertStationAccess_(bindings, stationUuid, systemType, uid) {
-  const binding = bindings[stationUuid];
+function findStationBinding_(spreadsheetId, stationUuid) {
+  let spreadsheet;
+  try {
+    spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+  } catch (error) {
+    throw new Error('STATION_REGISTRY_UNAVAILABLE');
+  }
+  const sheet = spreadsheet.getSheetByName(CONFIG.bindingsSheetName);
+  if (!sheet || sheet.getLastRow() < 2) {
+    throw new Error('STATION_REGISTRY_UNAVAILABLE');
+  }
+
+  // Exact lookup in the administrator-maintained UUID column. More than one
+  // row for a station is treated as a configuration error (fail closed).
+  const matches = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1)
+    .createTextFinder(stationUuid)
+    .matchEntireCell(true)
+    .matchCase(false)
+    .findAll();
+  if (!matches || matches.length !== 1) {
+    if (matches && matches.length > 1) {
+      throw new Error('STATION_REGISTRY_DUPLICATE');
+    }
+    return null;
+  }
+
+  const row = matches[0].getRow();
+  const values = sheet.getRange(row, 1, 1, 3).getDisplayValues()[0];
+  const uuid = String(values[0] || '').trim().toLowerCase();
+  const uid = String(values[1] || '').trim();
+  const systemType = String(values[2] || '').trim();
+  if (uuid !== stationUuid || !uid ||
+      CONFIG.systemTypes.indexOf(systemType) === -1) {
+    throw new Error('STATION_REGISTRY_INVALID_ROW');
+  }
+  return { uid: uid, systemType: systemType };
+}
+
+function assertStationAccess_(binding, stationUuid, systemType, uid) {
   if (!binding || binding.uid !== uid ||
       binding.systemType !== systemType) {
     throw new Error('STATION_NOT_AUTHORIZED');
@@ -375,38 +411,6 @@ function newestFile_(iterator) {
 
 /* ------------------------------- Settings ------------------------------- */
 
-function parseBindings_(raw) {
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch (error) {
-    throw new Error('INVALID_STATION_BINDINGS');
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    throw new Error('INVALID_STATION_BINDINGS');
-  }
-  // This deployment is intentionally licensed for one application user and
-  // one station only. Fail closed if an administrator adds extra bindings.
-  if (Object.keys(parsed).length !== 1) {
-    throw new Error('INVALID_STATION_BINDINGS');
-  }
-  const normalized = {};
-  Object.keys(parsed).forEach(function(uuid) {
-    const key = String(uuid).toLowerCase();
-    const binding = parsed[uuid];
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(key) ||
-        !binding || typeof binding.uid !== 'string' || !binding.uid.trim() ||
-        CONFIG.systemTypes.indexOf(binding.systemType) === -1) {
-      throw new Error('INVALID_STATION_BINDINGS');
-    }
-    normalized[key] = {
-      uid: binding.uid.trim(),
-      systemType: binding.systemType,
-    };
-  });
-  return normalized;
-}
-
 function requiredProperty_(props, key) {
   const value = props.getProperty(key);
   if (!value || !value.trim()) throw new Error('MISSING_CONFIG_' + key);
@@ -421,10 +425,11 @@ function safeErrorCode_(error) {
     'MISSING_ID_TOKEN', 'EMPTY_BACKUP', 'INVALID_BASE64',
     'BACKUP_TOO_LARGE', 'BACKUP_BUSY', 'DRIVE_SIZE_MISMATCH',
     'FIREBASE_TOKEN_REJECTED', 'FIREBASE_USER_INVALID',
-    'STATION_NOT_AUTHORIZED', 'INVALID_STATION_BINDINGS',
+    'STATION_NOT_AUTHORIZED', 'STATION_REGISTRY_UNAVAILABLE',
+    'STATION_REGISTRY_DUPLICATE', 'STATION_REGISTRY_INVALID_ROW',
     'MISSING_CONFIG_FIREBASE_WEB_API_KEY',
     'MISSING_CONFIG_CENTRAL_ROOT_FOLDER_ID',
-    'MISSING_CONFIG_STATION_BINDINGS_JSON',
+    'MISSING_CONFIG_CENTRAL_BINDINGS_SPREADSHEET_ID',
   ];
   return known.indexOf(code) >= 0 ? code : 'INTERNAL_ERROR';
 }
@@ -446,10 +451,12 @@ function publicErrorMessage_(code) {
     FIREBASE_TOKEN_REJECTED: 'Unauthorized: Firebase token is invalid, expired, or from another project',
     FIREBASE_USER_INVALID: 'Firebase user is unavailable or disabled',
     STATION_NOT_AUTHORIZED: 'Firebase user is not authorized for this station and system type',
-    INVALID_STATION_BINDINGS: 'Central station authorization configuration is invalid',
+    STATION_REGISTRY_UNAVAILABLE: 'Central station registry is unavailable or not configured correctly',
+    STATION_REGISTRY_DUPLICATE: 'Central station registry contains duplicate station UUID rows',
+    STATION_REGISTRY_INVALID_ROW: 'Central station registry contains an invalid station row',
     MISSING_CONFIG_FIREBASE_WEB_API_KEY: 'Central bridge is missing Firebase API key configuration',
     MISSING_CONFIG_CENTRAL_ROOT_FOLDER_ID: 'Central bridge is missing Drive root folder configuration',
-    MISSING_CONFIG_STATION_BINDINGS_JSON: 'Central bridge is missing station authorization configuration',
+    MISSING_CONFIG_CENTRAL_BINDINGS_SPREADSHEET_ID: 'Central bridge is missing station registry spreadsheet configuration',
     INTERNAL_ERROR: 'Central backup service error',
   };
   return messages[code] || messages.INTERNAL_ERROR;
