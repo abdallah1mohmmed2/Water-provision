@@ -371,6 +371,9 @@ class BackupService {
     /// Supply only after authenticating the encrypted backup envelope. Plain
     /// file-picker restores must leave this null.
     String? trustedStationUuid,
+    /// The authenticated central binding is authoritative on a clean device.
+    /// When omitted, the current local database type remains authoritative.
+    String? trustedSystemType,
     /// Test seam for deterministically exercising a failed rollback install.
     Future<void> Function()? beforeRollbackRestore,
     /// Test seam for deterministically failing installation after replacement starts.
@@ -387,9 +390,14 @@ class BackupService {
         whereArgs: ['system_type'],
         limit: 1,
       );
-      final expectedSystemType = currentSettings.isEmpty
+      final originalSystemType = currentSettings.isEmpty
           ? 'diesel'
           : '${currentSettings.first['value']}';
+      final expectedSystemType = trustedSystemType ?? originalSystemType;
+      const allowedSystemTypes = {'diesel', 'solar', 'equivalent_hybrid'};
+      if (!allowedSystemTypes.contains(expectedSystemType)) {
+        throw StateError('نوع المنظومة الموثوق للاستعادة غير صالح');
+      }
       final originalStationUuid = await StationBackupIdentity.ensure(liveDb);
       final restoreStationUuid = trustedStationUuid ?? originalStationUuid;
       if (trustedStationUuid != null) {
@@ -490,7 +498,7 @@ class BackupService {
           }
           final restoredCheck = await validateDatabaseFile(
             dbPath,
-            expectedSystemType: expectedSystemType,
+            expectedSystemType: originalSystemType,
             expectedStationUuid: originalStationUuid,
           );
           if (restoredCheck['valid'] != true) {
