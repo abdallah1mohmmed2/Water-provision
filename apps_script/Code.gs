@@ -61,8 +61,10 @@ function doPost(e) {
     // Verify token with Firebase Auth, then enforce the server-side station
     // ownership binding. A client cannot register or change its own binding.
     const user = verifyFirebaseIdToken_(idToken, apiKey);
-    const binding = findStationBinding_(
-      bindingsSpreadsheetId, stationUuid
+    // First authenticated use claims this previously-unbound station UUID.
+    // The claim is serialized and permanently tied to this Firebase UID.
+    const binding = findOrCreateStationBinding_(
+      bindingsSpreadsheetId, stationUuid, systemType, user.uid
     );
     assertStationAccess_(binding, stationUuid, systemType, user.uid);
 
@@ -137,53 +139,75 @@ function verifyFirebaseIdToken_(idToken, apiKey) {
   return { uid: String(payload.users[0].localId) };
 }
 
-function findStationBinding_(spreadsheetId, stationUuid) {
-  let spreadsheet;
+function findOrCreateStationBinding_(spreadsheetId, stationUuid, systemType, uid) {
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) throw new Error('STATION_BINDING_BUSY');
   try {
-    spreadsheet = SpreadsheetApp.openById(spreadsheetId);
-  } catch (error) {
-    throw new Error('STATION_REGISTRY_UNAVAILABLE');
-  }
-  const sheet = spreadsheet.getSheetByName(CONFIG.bindingsSheetName);
-  if (!sheet || sheet.getLastRow() < 2) {
-    throw new Error('STATION_REGISTRY_UNAVAILABLE');
-  }
-
-  // Exact lookup in the administrator-maintained UUID column. More than one
-  // row for a station is treated as a configuration error (fail closed).
-  const matches = sheet.getRange(2, 1, sheet.getLastRow() - 1, 1)
-    .createTextFinder(stationUuid)
-    .matchEntireCell(true)
-    .matchCase(false)
-    .findAll();
-  if (!matches || matches.length !== 1) {
-    if (matches && matches.length > 1) {
-      throw new Error('STATION_REGISTRY_DUPLICATE');
+    let spreadsheet;
+    try {
+      spreadsheet = SpreadsheetApp.openById(spreadsheetId);
+    } catch (error) {
+      throw new Error('STATION_REGISTRY_UNAVAILABLE');
     }
-    return null;
-  }
+    const sheet = spreadsheet.getSheetByName(CONFIG.bindingsSheetName);
+    if (!sheet) throw new Error('STATION_REGISTRY_UNAVAILABLE');
 
-  const row = matches[0].getRow();
-  const values = sheet.getRange(row, 1, 1, 3).getDisplayValues()[0];
-  const uuid = String(values[0] || '').trim().toLowerCase();
-  const uid = String(values[1] || '').trim();
-  const systemType = String(values[2] || '').trim();
-  if (uuid !== stationUuid || !uid ||
-      CONFIG.systemTypes.indexOf(systemType) === -1) {
-    throw new Error('STATION_REGISTRY_INVALID_ROW');
-  }
+    // Initialize only a truly empty sheet. Never overwrite unexpected headers.
+    if (sheet.getLastRow() === 0) {
+      sheet.getRange(1, 1, 1, 3).setValues([[
+        'stationUuid', 'uid', 'systemType'
+      ]]);
+    }
+    const headers = sheet.getRange(1, 1, 1, 3).getDisplayValues()[0]
+      .map(function(value) { return String(value || '').trim(); });
+    if (headers[0] !== 'stationUuid' || headers[1] !== 'uid' ||
+        headers[2] !== 'systemType') {
+      throw new Error('STATION_REGISTRY_INVALID_HEADERS');
+    }
 
-  // Enforce one station per Firebase account as well as one account per
-  // station. Duplicate ownership rows fail closed rather than choosing one.
-  const uidMatches = sheet.getRange(2, 2, sheet.getLastRow() - 1, 1)
-    .createTextFinder(uid)
-    .matchEntireCell(true)
-    .matchCase(true)
-    .findAll();
-  if (!uidMatches || uidMatches.length !== 1) {
-    throw new Error('STATION_REGISTRY_DUPLICATE');
+    const lastRow = sheet.getLastRow();
+    const rows = lastRow >= 2 ?
+      sheet.getRange(2, 1, lastRow - 1, 3).getDisplayValues() : [];
+    let stationRow = -1;
+    let uidRow = -1;
+
+    for (let i = 0; i < rows.length; i++) {
+      const rowUuid = String(rows[i][0] || '').trim().toLowerCase();
+      const rowUid = String(rows[i][1] || '').trim();
+      if (rowUuid === stationUuid) {
+        if (stationRow !== -1) throw new Error('STATION_REGISTRY_DUPLICATE');
+        stationRow = i;
+      }
+      if (rowUid === uid) {
+        if (uidRow !== -1) throw new Error('STATION_REGISTRY_DUPLICATE');
+        uidRow = i;
+      }
+    }
+
+    // Existing bindings are immutable from the client. A matching pair is
+    // accepted; any attempt to switch UID, UUID, or system type is rejected.
+    if (stationRow !== -1) {
+      const row = rows[stationRow];
+      if (String(row[1] || '').trim() !== uid ||
+          String(row[2] || '').trim() !== systemType) {
+        throw new Error('STATION_NOT_AUTHORIZED');
+      }
+      if (uidRow !== stationRow) throw new Error('STATION_REGISTRY_DUPLICATE');
+      return { uid: uid, systemType: systemType };
+    }
+
+    // One Firebase account may claim only one station. Do not auto-migrate or
+    // overwrite an existing administrative binding.
+    if (uidRow !== -1) throw new Error('STATION_NOT_AUTHORIZED');
+
+    // First successful authenticated request claims the station. UUIDv4 is
+    // generated locally and persisted in SQLite; the claim is server-side.
+    sheet.appendRow([stationUuid, uid, systemType]);
+    SpreadsheetApp.flush();
+    return { uid: uid, systemType: systemType };
+  } finally {
+    lock.releaseLock();
   }
-  return { uid: uid, systemType: systemType };
 }
 
 function assertStationAccess_(binding, stationUuid, systemType, uid) {
@@ -437,6 +461,7 @@ function safeErrorCode_(error) {
     'BACKUP_TOO_LARGE', 'BACKUP_BUSY', 'DRIVE_SIZE_MISMATCH',
     'FIREBASE_TOKEN_REJECTED', 'FIREBASE_USER_INVALID',
     'STATION_NOT_AUTHORIZED', 'STATION_REGISTRY_UNAVAILABLE',
+    'STATION_BINDING_BUSY', 'STATION_REGISTRY_INVALID_HEADERS',
     'STATION_REGISTRY_DUPLICATE', 'STATION_REGISTRY_INVALID_ROW',
     'MISSING_CONFIG_FIREBASE_WEB_API_KEY',
     'MISSING_CONFIG_CENTRAL_ROOT_FOLDER_ID',
@@ -462,6 +487,8 @@ function publicErrorMessage_(code) {
     FIREBASE_TOKEN_REJECTED: 'Unauthorized: Firebase token is invalid, expired, or from another project',
     FIREBASE_USER_INVALID: 'Firebase user is unavailable or disabled',
     STATION_NOT_AUTHORIZED: 'Firebase user is not authorized for this station and system type',
+    STATION_BINDING_BUSY: 'Another station registration is in progress; retry shortly',
+    STATION_REGISTRY_INVALID_HEADERS: 'Central station registry headers are invalid',
     STATION_REGISTRY_UNAVAILABLE: 'Central station registry is unavailable or not configured correctly',
     STATION_REGISTRY_DUPLICATE: 'Central station registry contains duplicate station UUID rows',
     STATION_REGISTRY_INVALID_ROW: 'Central station registry contains an invalid station row',
