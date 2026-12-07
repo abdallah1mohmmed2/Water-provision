@@ -18445,10 +18445,13 @@ class _BackupState extends State<BackupPage> {
       // by another station/account during central restore.
       final localDb = await widget.r.accounting.database.db;
       final localUuid = await StationBackupIdentity.read(localDb);
-      if (localUuid != null && localUuid != stationUuid) {
-        throw StateError('هوية المحطة الموجودة على هذا الجهاز لا تطابق المحطة المرتبطة بحساب Firebase؛ لن نستبدل بيانات محطة أخرى');
+      final localHasBusinessData =
+          await service.hasStationBusinessData(localDb);
+      if (localHasBusinessData &&
+          (localUuid == null || localUuid != stationUuid)) {
+        throw StateError('قاعدة هذا الجهاز تحتوي بيانات محطة بهوية مختلفة أو بلا هوية موثوقة؛ لن نستبدل بيانات محطة أخرى');
       }
-      if (localUuid != null) {
+      if (localHasBusinessData) {
         final localSettings = await widget.r.settings();
         if ((localSettings['system_type'] ?? 'diesel') != systemType) {
           throw StateError('نوع المنظومة المحلية لا يطابق نوع المحطة المرتبطة بحساب Firebase');
