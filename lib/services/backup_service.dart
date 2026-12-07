@@ -73,9 +73,10 @@ class BackupService {
     final rawStationName = stationRows.isEmpty ? '' : '${stationRows.first['value']}';
     final stationName = rawStationName.trim().replaceAll(RegExp(r'[\\/:*?\\"<>|\\\\]'), '_');
 
-    // خذ snapshot متسقة عبر SQLite Online Backup API دون إغلاق اتصال قاعدة
-    // التطبيق. هذا يتجنب اعتماد النسخ على إصدار SQLite الخاص بنظام Android.
-    final liveDb = await accounting.database.db;
+    // أخذ snapshot عبر SQLite Online Backup API بعد إغلاق اتصال sqflite مؤقتًا.
+    // فتح الملف نفسه من محركين مختلفين (sqflite + sqlite3 FFI) أثناء اتصال
+    // sqflite نشط قد ينتظر قفل WAL بلا نهاية؛ بوابة الصيانة تمنع عمليات التطبيق
+    // الجديدة، ثم نعيد فتح قاعدة التشغيل دائمًا حتى عند فشل النسخ.
     final dir = await getTemporaryDirectory();
     final createdAt = DateTime.now();
     final name = 'نسخة_${stationName.isEmpty ? 'المنظومة' : stationName}_${_backupTimestamp(createdAt)}.db';
@@ -83,7 +84,20 @@ class BackupService {
     if (await target.exists()) await target.delete();
     var completed = false;
     try {
-      await createConsistentSnapshot(liveDb, target.path);
+      await accounting.database.runExclusiveMaintenance(() async {
+        final liveDb = await accounting.database.maintenanceDb;
+        await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+        await accounting.database.close();
+        try {
+          // The source connection is now closed, so the bundled SQLite backup
+          // engine can read the checkpointed database without competing locks.
+          await createConsistentSnapshot(liveDb, target.path);
+        } finally {
+          // Reopen the production database before continuing validation or
+          // returning an error to the UI.
+          await accounting.database.maintenanceDb;
+        }
+      });
       // Store this backup's manifest in the snapshot, not the live database.
       final snapshotDb = await openDatabase(target.path);
       try {
