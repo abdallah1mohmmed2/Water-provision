@@ -203,6 +203,14 @@ void main() {
       await candidate.close();
     }
 
+    // Simulate a genuinely clean second device: no UUID and no station
+    // business records. The restore must not mint a competing local UUID.
+    await database.db.then((db) => db.delete(
+      'settings',
+      where: 'key=?',
+      whereArgs: [StationBackupIdentity.settingKey],
+    ));
+
     const authenticatedUuid = 'authenticated-station-from-envelope';
     final service = BackupService(AccountingService(database));
     final result = await service.restoreDatabaseFromFile(
@@ -211,7 +219,7 @@ void main() {
       trustedStationUuid: authenticatedUuid,
     );
     expect(result['restored'], isTrue, reason: '${result['error']}');
-    final restoredUuid = await StationBackupIdentity.ensure(await database.db);
+    final restoredUuid = await StationBackupIdentity.read(await database.db);
     expect(restoredUuid, authenticatedUuid);
   });
 
