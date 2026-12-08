@@ -51,6 +51,8 @@ void main() {
             'fileName': 'base_snapshot.saqia',
             'fileBase64': base64Encode(bytes),
             'sizeBytes': bytes.length,
+            'sha256': '63d987d1c6d69751c17297f410f5b3547a65d096a8993b35bcb4f9cad054f176',
+            'verified': true,
           }),
           200,
         );
@@ -108,6 +110,8 @@ void main() {
             'fileId': 'central-file-1',
             'fileName': 'base_snapshot.saqia',
             'sizeBytes': 3,
+            'sha256': '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
+            'verified': true,
           }),
           200,
         );
@@ -128,6 +132,7 @@ void main() {
       expect(request['stationUuid'], '01234567-89ab-cdef-0123-456789abcdef');
       expect(request['systemType'], 'equivalent_hybrid');
       expect(request['fileName'], 'base_snapshot.saqia');
+      expect(request['sha256'], '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81');
       expect(base64Decode(request['fileBase64'] as String), [1, 2, 3]);
     } finally {
       api.close();
