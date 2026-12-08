@@ -87,12 +87,12 @@ check('restore validates source before replacement',
       'validateDatabaseFile(source)' in backup_restore)
 check('restore reopens installed database before success',
       "await File(source).copy(dbPath);" in backup_restore and
-      'await accounting.database.db;' in backup_restore and
+      'await accounting.database.maintenanceDb;' in backup_restore and
       'validateDatabaseFile(dbPath)' in backup_restore)
 check('restore has rollback copy and reopens rollback DB',
       'rollback' in backup_restore and
       'await rollback.copy(dbPath)' in backup_restore and
-      'await accounting.database.db;' in backup_restore[backup_restore.index('catch'):])
+      'await accounting.database.maintenanceDb;' in backup_restore[backup_restore.index('catch'):])
 check('restore WAL checkpoint helper exists and is called before file replacement',
       'Future<void> _checkpointWalBeforeFileCopy(Database liveDb)' in backup and
       'await _checkpointWalBeforeFileCopy(liveDb);' in backup_restore)
