@@ -229,7 +229,7 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
         if (options == null) throw StateError('إعداد Firebase للمحطة غير متوفر');
         await Firebase.initializeApp(options: options);
       }
-      firebaseToken = await FirebaseAuth.instance.currentUser?.getIdToken(true);
+      firebaseToken = await FirebaseAuth.instance.currentUser?.getIdToken();
       if (firebaseToken == null || firebaseToken.isEmpty) {
         throw StateError('جلسة Firebase غير متاحة؛ سجّل الدخول ثم أعد المحاولة');
       }
@@ -242,14 +242,20 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
     }
   }
 
+  // A central backup with no usable Firebase token must remain queued.
+  // Returning false asks WorkManager to retry with exponential backoff; the
+  // dirty marker is deliberately left untouched. A personal Drive upload may
+  // still proceed when its own authorization is available.
+  if (centralDue && firebaseToken == null &&
+      (!personalDue || driveToken == null)) {
+    return false;
+  }
+
   // Do not create/upload a snapshot unless at least one destination can run.
   if (!personalDue || driveToken == null) {
     if (!centralDue || firebaseToken == null) return true;
   }
   if (personalDue && driveToken == null && (!centralDue || firebaseToken == null)) {
-    return true;
-  }
-  if (centralDue && firebaseToken == null && (!personalDue || driveToken == null)) {
     return true;
   }
 
