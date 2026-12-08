@@ -126,6 +126,14 @@ class BackupService {
     try {
       await accounting.database.runExclusiveMaintenance(() async {
         final liveDb = await accounting.database.maintenanceDb;
+        final lockedStationUuid = await StationBackupIdentity.ensure(liveDb);
+        final lockedTypeRows = await liveDb.query(
+          'settings', columns: ['value'], where: 'key=?', whereArgs: ['system_type'], limit: 1,
+        );
+        final lockedType = lockedTypeRows.isEmpty ? 'diesel' : '${lockedTypeRows.first['value']}';
+        if (lockedStationUuid != stationUuid || lockedType != currentType) {
+          throw StateError('تغيرت هوية المحطة أو نوع المنظومة أثناء تجهيز النسخة؛ أعد المحاولة');
+        }
         await createConsistentSnapshot(liveDb, target.path);
         if (!await target.exists() || await target.length() < 16) {
           throw StateError('تعذر إنشاء نسخة SQLite متسقة');
@@ -385,7 +393,15 @@ class BackupService {
     if (!const {'.db', '.sqlite'}.contains(p.extension(source).toLowerCase())) {
       return {'restored': false, 'error': 'يرجى اختيار ملف قاعدة بيانات بامتداد DB أو SQLite'};
     }
-    return restoreDatabaseFromFile(source);
+    final temporaryDirectory = await getTemporaryDirectory();
+    final isPickerCacheCopy = p.isWithin(temporaryDirectory.path, p.normalize(source));
+    try {
+      return await restoreDatabaseFromFile(source);
+    } finally {
+      if (isPickerCacheCopy) {
+        try { await File(source).delete(); } catch (_) {}
+      }
+    }
   }
 
   /// A database without a station UUID may only adopt a server-owned
