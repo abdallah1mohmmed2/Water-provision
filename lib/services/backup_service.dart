@@ -54,6 +54,13 @@ class BackupService {
     return p.join(dir, 'saqia_station_v2.db');
   }
 
+  Future<void> _checkpointWalBeforeFileCopy(Database liveDb) async {
+    final result = await liveDb.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+    if (result.isNotEmpty && ((result.first['busy'] as num?)?.toInt() ?? 0) != 0) {
+      throw StateError('قاعدة البيانات مشغولة؛ تعذر تجهيز نسخة الإنقاذ بأمان');
+    }
+  }
+
   String _backupTimestamp(DateTime value) {
     String two(int number) => number.toString().padLeft(2, '0');
     return '${value.year}-${two(value.month)}-${two(value.day)}_'
