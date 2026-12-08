@@ -1396,6 +1396,15 @@ void main() {
     final backup = BackupService(svc);
     final bytes = Uint8List.fromList(utf8.encode(json));
     expect((await backup.validatePortableJson(bytes))['valid'], true);
+    final foreignStation = jsonDecode(json) as Map<String, dynamic>;
+    final foreignSettings = foreignStation['settings'] as List;
+    final identityRow = foreignSettings.cast<Map>().singleWhere(
+      (row) => row['key'] == StationBackupIdentity.settingKey,
+    );
+    identityRow['value'] = 'station-from-another-device';
+    final foreignBytes = Uint8List.fromList(utf8.encode(jsonEncode(foreignStation)));
+    expect((await backup.validatePortableJson(foreignBytes))['valid'], isFalse);
+    await expectLater(backup.restorePortableJson(foreignBytes), throwsA(isA<StateError>()));
     await backup.restorePortableJson(bytes);
     expect(await count('cloud_periods'), clouds);
     expect(await count('period_closures'), closures);
