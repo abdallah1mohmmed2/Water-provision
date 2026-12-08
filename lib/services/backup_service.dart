@@ -75,10 +75,22 @@ class BackupService {
         '${two(value.hour)}-${two(value.minute)}-${two(value.second)}';
   }
 
+  Future<void> _cleanupStaleBackups() async {
+    final dir = await getTemporaryDirectory();
+    final cutoff = DateTime.now().subtract(const Duration(hours: 1));
+    try {
+      await for (final entity in dir.list()) {
+        if (entity is! File || !p.basename(entity.path).startsWith('نسخة_')) continue;
+        try { if ((await entity.lastModified()).isBefore(cutoff)) await entity.delete(); } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
   Future<File> createDatabaseBackup() async {
     if (kIsWeb) {
       throw UnsupportedError('النسخ الاحتياطي لقاعدة SQLite غير مدعوم على الويب');
     }
+    await _cleanupStaleBackups();
     final source = File(await databasePath());
     if (!await source.exists()) throw StateError('ملف قاعدة البيانات غير موجود');
 
@@ -106,7 +118,7 @@ class BackupService {
     // available.
     final dir = await getTemporaryDirectory();
     final createdAt = DateTime.now();
-    final name = 'نسخة_${stationName.isEmpty ? 'المنظومة' : stationName}_${_backupTimestamp(createdAt)}.db';
+    final name = 'نسخة_${stationName}_${_backupTimestamp(createdAt)}.db';
     final target = File(p.join(dir.path, name));
     if (await target.exists()) await target.delete();
     var completed = false;
@@ -184,15 +196,15 @@ class BackupService {
         }
         if (stored.isNotEmpty) return;
       }
-      await candidate.insert(
-        'settings',
-        {
-          'key': StationBackupIdentity.settingKey,
-          'value': authenticatedStationUuid,
-          'updated_at': DateTime.now().toUtc().toIso8601String(),
-        },
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+      final columns = await candidate.rawQuery('PRAGMA table_info("settings")');
+      final values = <String, Object?>{
+        'key': StationBackupIdentity.settingKey,
+        'value': authenticatedStationUuid,
+      };
+      if (columns.any((column) => column['name'] == 'updated_at')) {
+        values['updated_at'] = DateTime.now().toUtc().toIso8601String();
+      }
+      await candidate.insert('settings', values, conflictAlgorithm: ConflictAlgorithm.replace);
     } finally {
       await candidate.close();
     }
@@ -211,10 +223,12 @@ class BackupService {
         bytes: bytes,
       );
       if (path == null || path.trim().isEmpty) return null;
-      await _recordBackup(
-        path,
-        'نسخة المنظومة: ${p.basename(path)}. نسخة SQLite حُفظت عبر نافذة الحفظ الأصلية بعد التحقق من محتواها قبل الحفظ',
-      );
+      try {
+        await _recordBackup(
+          path,
+          'نسخة المنظومة: ${p.basename(path)}. نسخة SQLite حُفظت عبر نافذة الحفظ الأصلية بعد التحقق من محتواها قبل الحفظ',
+        );
+      } catch (_) {}
       return path;
     } finally {
       if (await file.exists()) await file.delete();
@@ -223,24 +237,17 @@ class BackupService {
 
   Future<void> createAndShare() async {
     final file = await createDatabaseBackup();
-    try {
-      // Opening the native share sheet does not prove that the recipient
-      // received or saved the file. Do not create a misleading history row
-      // pointing to this temporary file, which is deleted in the finally block.
-      await Share.shareXFiles([
-        XFile(
-          file.path,
-          name: p.basename(file.path),
-          mimeType: 'application/octet-stream',
-        ),
-      ], text: 'نسخة احتياطية للمنظومة: ${p.basename(file.path)}');
-    } finally {
-      if (await file.exists()) await file.delete();
-    }
+    // Keep the source file available while recipient apps open/read its URI.
+    // Stale shared backups are removed by _cleanupStaleBackups after one hour.
+    await Share.shareXFiles([
+      XFile(file.path, name: p.basename(file.path), mimeType: 'application/octet-stream'),
+    ], text: 'نسخة احتياطية للمنظومة: ${p.basename(file.path)}');
   }
 
-  Future<Uint8List> buildPortableJsonBackup() async =>
-      Uint8List.fromList(utf8.encode(await accounting.exportStateJson()));
+  Future<Uint8List> buildPortableJsonBackup() async {
+    await StationBackupIdentity.ensure(await accounting.database.db);
+    return Uint8List.fromList(utf8.encode(await accounting.exportStateJson()));
+  }
 
   Future<Map<String, dynamic>> validateDatabaseFile(
     String path, {
@@ -248,6 +255,7 @@ class BackupService {
     String? expectedStationUuid,
     bool allowMissingStationIdentity = false,
   }) async {
+    Database? openedDb;
     try {
       final f = File(path);
       if (!await f.exists()) {
@@ -258,7 +266,8 @@ class BackupService {
       if (!header.startsWith('SQLite format 3')) {
         return {'valid': false, 'error': 'الملف ليس قاعدة SQLite صحيحة'};
       }
-      final db = await openReadOnlyDatabase(path);
+      openedDb = await openReadOnlyDatabase(path);
+      final db = openedDb!;
       final required = [
         'stations',
         'pumps',
@@ -279,18 +288,15 @@ class BackupService {
         if (r.isEmpty) missing.add(t);
       }
       if (missing.isNotEmpty) {
-        await db.close();
         return {'valid': false, 'error': 'النسخة ناقصة: ${missing.join(', ')}'};
       }
       final settingRows = await db.query('settings', where: 'key=?', whereArgs: ['system_type'], limit: 1);
       final backupType = settingRows.isEmpty ? null : '${settingRows.first['value']}';
       const allowed = {'diesel', 'solar', 'equivalent_hybrid'};
       if (backupType == null || !allowed.contains(backupType)) {
-        await db.close();
         return {'valid': false, 'error': 'النسخة لا تحتوي نوع منظومة صالحاً'};
       }
       if (expectedSystemType != null && backupType != expectedSystemType) {
-        await db.close();
         return {'valid': false, 'error': 'النسخة تخص منظومة $backupType بينما هذه المحطة تعمل على $expectedSystemType'};
       }
       final manifestTable = await db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='backup_manifest'");
@@ -298,8 +304,7 @@ class BackupService {
       if (manifestTable.isNotEmpty) {
         final manifests = await db.query('backup_manifest', limit: 2);
         if (manifests.length != 1) {
-          await db.close();
-          return {
+            return {
             'valid': false,
             'error': 'بيانات هوية النسخة الاحتياطية أو إصدار قاعدة البيانات غير مكتملة',
           };
@@ -314,8 +319,7 @@ class BackupService {
             (manifest['manifest_version'] as num?)?.toInt() != 1 ||
             manifestDatabaseVersion < 1 ||
             manifestDatabaseVersion != actualDatabaseVersion) {
-          await db.close();
-          return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية أو إصدار قاعدة البيانات غير مكتملة'};
+            return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية أو إصدار قاعدة البيانات غير مكتملة'};
         }
         backupStationUuid = '${manifest['station_uuid']}';
         final identityRows = await db.query(
@@ -327,8 +331,7 @@ class BackupService {
         );
         if (identityRows.isEmpty ||
             '${identityRows.single['value'] ?? ''}'.trim() != backupStationUuid) {
-          await db.close();
-          return {'valid': false, 'error': 'هوية المحطة داخل الإعدادات لا تطابق بيان النسخة'};
+            return {'valid': false, 'error': 'هوية المحطة داخل الإعدادات لا تطابق بيان النسخة'};
         }
       } else {
         // Compatibility for older unencrypted DB backups: accept only when the
@@ -348,36 +351,33 @@ class BackupService {
       if ((!allowMissingStationIdentity &&
               (backupStationUuid == null || backupStationUuid.isEmpty)) ||
           (expectedStationUuid != null && backupStationUuid != expectedStationUuid)) {
-        await db.close();
         return {'valid': false, 'error': 'هوية المحطة غير موجودة أو لا تطابق المحطة المستهدفة'};
       }
       final integrity = await db.rawQuery('PRAGMA integrity_check');
       if (integrity.isEmpty || integrity.first.values.first != 'ok') {
-        await db.close();
         return {'valid': false, 'error': 'قاعدة SQLite داخل النسخة غير سليمة'};
       }
       final foreignKeyIssues = await db.rawQuery('PRAGMA foreign_key_check');
       if (foreignKeyIssues.isNotEmpty) {
-        await db.close();
         return {'valid': false, 'error': 'النسخة تحتوي مراجع غير مرتبطة بين الجداول'};
       }
-      await db.close();
       return {'valid': true, 'system_type': backupType};
     } catch (e) {
       return {'valid': false, 'error': 'تعذر فحص قاعدة البيانات: $e'};
+    } finally {
+      await openedDb?.close();
     }
   }
 
   Future<Map<String, dynamic>> pickAndRestoreDatabase() async {
-    final result = await FilePicker.platform.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: ['db', 'sqlite'],
-      withData: false,
-    );
-    if (result == null || result.files.single.path == null) {
+    final result = await FilePicker.platform.pickFiles(type: FileType.any, withData: false);
+    if (result == null || result.files.isEmpty || result.files.single.path == null) {
       return {'restored': false, 'cancelled': true};
     }
     final source = result.files.single.path!;
+    if (!const {'.db', '.sqlite'}.contains(p.extension(source).toLowerCase())) {
+      return {'restored': false, 'error': 'يرجى اختيار ملف قاعدة بيانات بامتداد DB أو SQLite'};
+    }
     return restoreDatabaseFromFile(source);
   }
 
@@ -402,8 +402,6 @@ class BackupService {
       'general_account_transactions',
       'journal_entries',
       'journal_lines',
-      'audit_logs',
-      'notifications',
       'downtime_records',
       'period_closures',
       'cash_reconciliations',
@@ -411,10 +409,6 @@ class BackupService {
       'accountant_reconciliation_months',
       'beneficiary_auth_codes',
       'beneficiary_sessions',
-      'sync_queue',
-      'sync_inbox',
-      'sync_entity_versions',
-      'sync_change_log',
     ];
     for (final table in businessTables) {
       final exists = await db.rawQuery(
@@ -511,7 +505,7 @@ class BackupService {
       final current = File(dbPath);
       final wal = File('$dbPath-wal');
       final shm = File('$dbPath-shm');
-      final dir = rollbackDirectory ?? await getTemporaryDirectory();
+      final dir = rollbackDirectory ?? await getApplicationDocumentsDirectory();
       final rollback = File(
         p.join(
           dir.path,
@@ -526,6 +520,7 @@ class BackupService {
       var preserveRollbackForManualRecovery = false;
       try {
         await dir.create(recursive: true);
+        await liveDb.execute('DROP TABLE IF EXISTS backup_manifest');
         await _checkpointWalBeforeFileCopy(liveDb);
         await accounting.database.close();
         if (!await current.exists()) {
@@ -537,25 +532,27 @@ class BackupService {
         replacementStarted = true;
         await beforeSourceInstall?.call();
 
+        final staged = File('$dbPath.restore_tmp');
+        if (await staged.exists()) await staged.delete();
+        await File(source).copy(staged.path);
+        final stagedCheck = await validateDatabaseFile(staged.path,
+          expectedSystemType: expectedSystemType, expectedStationUuid: restoreStationUuid);
+        if (stagedCheck['valid'] != true) {
+          throw StateError('${stagedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}');
+        }
         if (await wal.exists()) await wal.delete();
         if (await shm.exists()) await shm.delete();
-        await File(source).copy(dbPath);
-
+        await staged.rename(dbPath);
+        // Validate raw installed bytes before AccountingService runs migrations.
+        final installedCheck = await validateDatabaseFile(dbPath,
+          expectedSystemType: expectedSystemType, expectedStationUuid: restoreStationUuid);
+        if (installedCheck['valid'] != true) {
+          throw StateError('${installedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}');
+        }
         final installed = await accounting.database.maintenanceDb;
+        await installed.execute('DROP TABLE IF EXISTS backup_manifest');
         await installed.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
         await accounting.database.close();
-
-        final installedCheck = await validateDatabaseFile(
-          dbPath,
-          expectedSystemType: expectedSystemType,
-          expectedStationUuid: restoreStationUuid,
-        );
-        if (installedCheck['valid'] != true) {
-          throw StateError(
-            '${installedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}',
-          );
-        }
-
         final reopened = await accounting.database.maintenanceDb;
         await reopened.insert('backup_records', {
           'path': source,
@@ -574,13 +571,16 @@ class BackupService {
         try {
           await accounting.database.close();
           if (replacementStarted) {
-            if (await wal.exists()) await wal.delete();
-            if (await shm.exists()) await shm.delete();
+            final stagedRollback = File('$dbPath.rollback_tmp');
+            if (await stagedRollback.exists()) await stagedRollback.delete();
             if (!rollbackReady || !await rollback.exists() || await rollback.length() == 0) {
               throw StateError('ملف التراجع غير متاح أو فارغ');
             }
             await beforeRollbackRestore?.call();
-            await rollback.copy(dbPath);
+            await rollback.copy(stagedRollback.path);
+            if (await wal.exists()) await wal.delete();
+            if (await shm.exists()) await shm.delete();
+            await stagedRollback.rename(dbPath);
           }
           final restoredCheck = await validateDatabaseFile(
             dbPath,
@@ -591,7 +591,8 @@ class BackupService {
           if (restoredCheck['valid'] != true) {
             throw StateError('فشل التحقق من قاعدة البيانات السابقة: ${restoredCheck['error']}');
           }
-          await accounting.database.maintenanceDb;
+          final recoveredDb = await accounting.database.maintenanceDb;
+          await recoveredDb.execute('DROP TABLE IF EXISTS backup_manifest');
           rollbackSucceeded = true;
         } catch (restoreError) {
           rollbackError = '$restoreError';
@@ -614,6 +615,10 @@ class BackupService {
           'technical_error': 'سبب الاسترجاع: $e؛ سبب فشل التراجع: ${rollbackError ?? 'غير متاح'}',
         };
       } finally {
+        final staged = File('$dbPath.restore_tmp');
+        final stagedRollback = File('$dbPath.rollback_tmp');
+        try { if (await staged.exists()) await staged.delete(); } catch (_) {}
+        try { if (await stagedRollback.exists()) await stagedRollback.delete(); } catch (_) {}
         if (!preserveRollbackForManualRecovery && await rollback.exists()) {
           try { await rollback.delete(); } catch (_) {}
         }
@@ -705,10 +710,8 @@ class BackupService {
     }
   }
   Future<void> restorePortableJson(Uint8List bytes) async {
-    final decoded = jsonDecode(utf8.decode(bytes));
-    if (decoded is! Map<String, dynamic>) {
-      throw StateError('ملف النسخة ليس JSON صالحًا');
-    }
+    final decoded = await compute(_decodePortableJsonBytes, bytes);
+    await _validatePortableIdentity(decoded);
     const tables = AccountingService.portableTables;
     const optional = AccountingService.optionalPortableTables;
     // الجداول الأساسية إلزامية. الجداول المضافة لاحقًا اختيارية في الملفات القديمة،
@@ -719,6 +722,7 @@ class BackupService {
       if (v is! List) throw StateError('النسخة ناقصة: $table');
     }
     await accounting.database.transaction((tx) async {
+      await tx.execute('PRAGMA defer_foreign_keys = ON');
       await _validatePortableRows(tx, decoded);
       await _validatePortableForeignKeyOrder(tx);
       for (final table in tables.reversed) {
@@ -739,24 +743,51 @@ class BackupService {
       if (stations.length == 1) {
         await tx.rawUpdate('UPDATE journal_entries SET station_id=? WHERE station_id IS NULL', [stations.first['id']]);
       }
+      final foreignKeyIssues = await tx.rawQuery('PRAGMA foreign_key_check');
+      if (foreignKeyIssues.isNotEmpty) {
+        throw StateError('استعادة JSON ستترك سجلات يتيمة؛ أُلغيت العملية لحماية العلاقات');
+      }
     });
+  }
+
+  Future<void> _validatePortableIdentity(Map<String, dynamic> decoded) async {
+    final incomingSettings = decoded['settings'];
+    if (incomingSettings is! List) throw StateError('إعدادات المحطة غير موجودة في النسخة');
+    String? incomingValue(String key) {
+      for (final row in incomingSettings) {
+        if (row is Map && row['key'] == key) return '${row['value'] ?? ''}'.trim();
+      }
+      return null;
+    }
+    final incomingType = incomingValue('system_type');
+    final incomingUuid = incomingValue(StationBackupIdentity.settingKey);
+    final liveDb = await accounting.database.db;
+    final liveTypeRows = await liveDb.query('settings', columns: ['value'], where: 'key=?', whereArgs: ['system_type'], limit: 1);
+    final liveType = liveTypeRows.isEmpty ? null : '${liveTypeRows.single['value'] ?? ''}'.trim();
+    final liveUuid = await StationBackupIdentity.ensure(liveDb);
+    if (incomingType == null || incomingType != liveType) {
+      throw StateError('نوع المنظومة داخل ملف JSON لا يطابق نوع هذه المحطة');
+    }
+    if (incomingUuid == null || incomingUuid.isEmpty || incomingUuid != liveUuid) {
+      throw StateError('هوية المحطة داخل ملف JSON غير موجودة أو لا تطابق هذه المحطة');
+    }
   }
 
   Future<Map<String, dynamic>> validatePortableJson(Uint8List bytes) async {
     try {
-      final x = jsonDecode(utf8.decode(bytes));
-      if (x is! Map) return {'valid': false, 'error': 'ملف النسخة ليس JSON صالحًا'};
+      final x = await compute(_decodePortableJsonBytes, bytes);
+      await _validatePortableIdentity(x);
       for (final k in AccountingService.portableTables) {
         final v = x[k];
-        if (v == null && AccountingService.optionalPortableTables.contains(k)) {
-          continue;
-        }
+        if (v == null && AccountingService.optionalPortableTables.contains(k)) continue;
         if (v is! List) return {'valid': false, 'error': 'النسخة ناقصة: $k'};
       }
-      final missingOptional = [
-        for (final k in AccountingService.optionalPortableTables)
-          if (x[k] == null) k,
-      ];
+      await accounting.database.transaction((tx) async {
+        await tx.execute('PRAGMA defer_foreign_keys = ON');
+        await _validatePortableRows(tx, x);
+        await _validatePortableForeignKeyOrder(tx);
+      });
+      final missingOptional = [for (final k in AccountingService.optionalPortableTables) if (x[k] == null) k];
       return {
         'valid': true,
         'tables': x.keys.where((k) => !'$k'.startsWith('_')).length,
@@ -766,4 +797,10 @@ class BackupService {
       return {'valid': false, 'error': 'ملف النسخة غير صالح: $e'};
     }
   }
+}
+
+Map<String, dynamic> _decodePortableJsonBytes(Uint8List bytes) {
+  final decoded = jsonDecode(utf8.decode(bytes));
+  if (decoded is! Map) throw StateError('ملف النسخة ليس JSON صالحًا');
+  return Map<String, dynamic>.from(decoded);
 }
