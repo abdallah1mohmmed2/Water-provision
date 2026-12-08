@@ -394,6 +394,15 @@ void main() {
       service.restorePortableJson(Uint8List.fromList(utf8.encode(jsonEncode(exported)))),
       throwsA(isA<StateError>().having((error) => error.message, 'message', contains('column_from_future_version'))),
     );
+    final invalidValue = jsonDecode(await AccountingService(database).exportStateJson()) as Map<String, dynamic>;
+    final invalidStations = invalidValue['stations'] as List;
+    final invalidFirst = Map<String, dynamic>.from(invalidStations.first as Map);
+    invalidFirst['name'] = {'unexpected': 'object'};
+    invalidStations[0] = invalidFirst;
+    await expectLater(
+      service.restorePortableJson(Uint8List.fromList(utf8.encode(jsonEncode(invalidValue)))),
+      throwsA(isA<StateError>().having((error) => error.message, 'message', contains('نوع قيمة غير مدعوم'))),
+    );
     final after = await database.query('SELECT COUNT(*) AS n FROM stations');
     expect(after.single['n'], before.single['n']);
   });
