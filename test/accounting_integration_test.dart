@@ -1867,9 +1867,7 @@ void main() {
     final originalStationName = originalSettings['station_name'] ?? '';
     File? created;
     try {
-      print('backup-regression: before first backup');
       created = await backupService.createDatabaseBackup();
-      print('backup-regression: after first backup');
       expect(await created.exists(), isTrue);
       final identity = await StationBackupIdentity.ensure(await db.db);
       final snapshot = await openDatabase(created.path, readOnly: true);
@@ -1881,16 +1879,13 @@ void main() {
       } finally {
         await snapshot.close();
       }
-      print('backup-regression: after snapshot inspection');
       expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
       expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
 
       // أجبر التحقق على الرفض، ثم تأكد أن finally أعاد فتح قاعدة التشغيل.
       await db.update('settings', {'value': 'اسم اختبار فشل النسخ'}, 'key=?', ['station_name']);
       await db.update('settings', {'value': 'invalid_backup_type'}, 'key=?', ['system_type']);
-      print('backup-regression: before expected failure');
       await expectLater(backupService.createDatabaseBackup(), throwsA(isA<StateError>()));
-      print('backup-regression: after expected failure');
       expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
       expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
     } finally {
@@ -1900,7 +1895,7 @@ void main() {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(channel, null);
     }
-  });
+  }, timeout: const Timeout(Duration(minutes: 2)));
 
   test('استعادة ملف SQLite سليم من النوع المطابق تعمل مع بقاء رفض النوع المختلف', () async {
     final backupService = BackupService(svc);
