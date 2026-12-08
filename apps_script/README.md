@@ -15,9 +15,8 @@ Configure these in **Apps Script → Project Settings → Script Properties**:
 | `FIREBASE_WEB_API_KEY` | Firebase Web API key used to verify Firebase ID tokens. |
 | `CENTRAL_ROOT_FOLDER_ID` | Google Drive folder ID that contains central backups. |
 | `CENTRAL_BINDINGS_SPREADSHEET_ID` | Spreadsheet ID containing the `StationBindings` sheet. |
-| `ALLOWED_UIDS` | Required only for first-time station claims; comma, space, or newline separated Firebase UIDs. |
 
-`ALLOWED_UIDS` is checked only when a Firebase UID has no existing station binding. Existing bindings continue to work when the property is absent or later changed. Add the Firebase Auth UID (not the email address) of every purchaser who may perform a first-time claim.
+A first-time station claim is authorized by the Firebase Authentication account itself: the bridge verifies the Firebase ID token, confirms the account exists and is not disabled, then creates the binding. Add purchaser accounts manually in Firebase Console → Authentication → Users. No separate UID list or `ALLOWED_UIDS` Script Property is needed. Keep public account creation disabled unless every newly created Firebase account is intended to be eligible for a station claim.
 
 The station registry sheet must use these headers in columns A-C:
 
