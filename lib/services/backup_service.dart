@@ -719,7 +719,7 @@ class BackupService {
   }
   Future<void> restorePortableJson(Uint8List bytes) async {
     final decoded = await compute(_decodePortableJsonBytes, bytes);
-    await _validatePortableIdentity(decoded);
+    await StationBackupIdentity.ensure(await accounting.database.db);
     const tables = AccountingService.portableTables;
     const optional = AccountingService.optionalPortableTables;
     // الجداول الأساسية إلزامية. الجداول المضافة لاحقًا اختيارية في الملفات القديمة،
@@ -730,6 +730,7 @@ class BackupService {
       if (v is! List) throw StateError('النسخة ناقصة: $table');
     }
     await accounting.database.transaction((tx) async {
+      await _validatePortableIdentity(decoded, executor: tx);
       await tx.execute('PRAGMA defer_foreign_keys = ON');
       await _validatePortableRows(tx, decoded);
       await _validatePortableForeignKeyOrder(tx);
@@ -758,7 +759,10 @@ class BackupService {
     });
   }
 
-  Future<void> _validatePortableIdentity(Map<String, dynamic> decoded) async {
+  Future<void> _validatePortableIdentity(
+    Map<String, dynamic> decoded, {
+    DatabaseExecutor? executor,
+  }) async {
     final incomingSettings = decoded['settings'];
     if (incomingSettings is! List) throw StateError('إعدادات المحطة غير موجودة في النسخة');
     String? incomingValue(String key) {
@@ -769,10 +773,12 @@ class BackupService {
     }
     final incomingType = incomingValue('system_type');
     final incomingUuid = incomingValue(StationBackupIdentity.settingKey);
-    final liveDb = await accounting.database.db;
+    final liveDb = executor ?? await accounting.database.db;
     final liveTypeRows = await liveDb.query('settings', columns: ['value'], where: 'key=?', whereArgs: ['system_type'], limit: 1);
     final liveType = liveTypeRows.isEmpty ? null : '${liveTypeRows.single['value'] ?? ''}'.trim();
-    final liveUuid = await StationBackupIdentity.ensure(liveDb);
+    final liveUuid = executor == null
+        ? await StationBackupIdentity.ensure(liveDb)
+        : await StationBackupIdentity.read(liveDb);
     if (incomingType == null || incomingType != liveType) {
       throw StateError('نوع المنظومة داخل ملف JSON لا يطابق نوع هذه المحطة');
     }
