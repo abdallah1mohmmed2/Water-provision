@@ -103,6 +103,8 @@ check('portable JSON validates installed columns and required fields before dele
 check('portable JSON validates actual foreign-key order before deletion',
       '_validatePortableForeignKeyOrder(tx)' in backup and
       'PRAGMA foreign_key_list' in backup)
+check('portable table order places app users before general-account transaction dependents',
+      acct.index("'app_users'") < acct.index("'general_account_transactions'"))
 check('missing optional portable tables preserve existing data',
       'decoded[table] == null && optional.contains(table)' in backup_restore)
 check('restore recovery path is separated from user-facing error text',
