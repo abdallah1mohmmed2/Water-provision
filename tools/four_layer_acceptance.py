@@ -71,11 +71,13 @@ check('all report categories route through official PDF template',
 check('internal system enum is never emitted raw by PDF formatter',
       "'system_type'" in pdf and "_ => 'غير محدد'" in pdf)
 
-# 4) Backup lifecycle: close -> copy -> reopen -> log; restore validates installed DB and rollback.
+# 4) Backup lifecycle: online SQLite snapshot -> validate -> log; restore validates installed DB and rollback.
 backup_create = backup[backup.index('Future<File> createDatabaseBackup'):backup.index('Future<String?> saveBackupToLocation')]
 backup_restore = backup[backup.index('Future<Map<String, dynamic>> pickAndRestoreDatabase'):backup.index('Future<List<Map<String, Object?>>> history')]
-check('backup checkpoints and closes before copying',
-      'wal_checkpoint(TRUNCATE)' in backup_create and 'await accounting.database.close();' in backup_create)
+check('backup uses SQLite online snapshot without closing live DB',
+      'createConsistentSnapshot(liveDb, target.path)' in backup_create and
+      'runExclusiveMaintenance' in backup_create and
+      'await accounting.database.close();' not in backup_create)
 check('backup validates copied file before logging',
       'validateDatabaseFile(target.path)' in backup_create)
 check('backup reopens DB before inserting history',
