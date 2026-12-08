@@ -140,6 +140,65 @@ void main() {
     }
   });
 
+  test('preserves binding-not-found code for the first authorized claim flow', () async {
+    final api = CentralAppsScriptBackupApi(
+      client: MockClient((_) async => http.Response(jsonEncode({
+        'status': 'error',
+        'code': 'STATION_BINDING_NOT_FOUND',
+        'message': 'No binding',
+      }), 200)),
+    );
+    try {
+      await expectLater(
+        api.getStationBinding(idToken: 'token'),
+        throwsA(isA<CentralAppsScriptBackupException>()
+            .having((error) => error.code, 'code', 'STATION_BINDING_NOT_FOUND')),
+      );
+    } finally {
+      api.close();
+    }
+  });
+
+  test('downloads newest archive only after base file reports checksum corruption', () async {
+    final requestedActions = <String>[];
+    final api = CentralAppsScriptBackupApi(
+      client: MockClient((http.Request req) async {
+        final body = jsonDecode(req.body) as Map<String, dynamic>;
+        requestedActions.add('${body['action']}');
+        if (body['action'] == 'download') {
+          return http.Response(jsonEncode({
+            'status': 'error',
+            'code': 'STORED_FILE_CORRUPTED',
+            'message': 'Stored checksum failed',
+          }), 200);
+        }
+        final bytes = [4, 3, 2, 1];
+        return http.Response(jsonEncode({
+          'status': 'success',
+          'stationUuid': '01234567-89ab-cdef-0123-456789abcdef',
+          'systemType': 'solar',
+          'fileName': 'archive_2026-12-08.saqia',
+          'fileBase64': base64Encode(bytes),
+          'sizeBytes': bytes.length,
+          'sha256': 'ee10da4aefe61a37df1dee937ca3221afa3b2351f9ea34edbbb769573c6785f7',
+        }), 200);
+      }),
+    );
+    File? recovered;
+    try {
+      recovered = await api.downloadEncryptedBackup(
+        stationUuid: '01234567-89ab-cdef-0123-456789abcdef',
+        systemType: 'solar',
+        idToken: 'token',
+      );
+      expect(requestedActions, ['download', 'downloadLatestArchive']);
+      expect(await recovered.readAsBytes(), [4, 3, 2, 1]);
+    } finally {
+      api.close();
+      if (recovered != null && await recovered.exists()) await recovered.delete();
+    }
+  });
+
   test('rejects unsupported system type before sending', () async {
     final api = CentralAppsScriptBackupApi(
       client: MockClient((_) async => http.Response('{}', 200)),
