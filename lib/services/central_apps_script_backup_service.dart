@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
@@ -13,7 +14,8 @@ class CentralAppsScriptBackupApi {
   static const endpoint =
       'https://script.google.com/macros/s/AKfycbyHgXWhE6xqPtV9T19hhTh2nLrv03ErD0n9WgIMMou7V00dd9hkkZT5IXo7uoKCm154/exec';
   static const baseSnapshotName = 'base_snapshot.saqia';
-  static const maxBackupBytes = 20 * 1024 * 1024;
+  static const maxUploadBytes = 15 * 1024 * 1024;
+  static const maxDownloadBytes = 20 * 1024 * 1024;
 
   final http.Client _client;
 
@@ -85,9 +87,9 @@ class CentralAppsScriptBackupApi {
       operation: 'التحقق من هوية المحطة',
     );
     if (decoded['status'] != 'success') {
-      final message = decoded['message'];
-      throw StateError(
-        'تعذر العثور على محطة مرتبطة بهذا الحساب: ${message ?? 'استجابة غير صالحة'}',
+      throw CentralAppsScriptBackupException(
+        '${decoded['code'] ?? 'BINDING_LOOKUP_FAILED'}',
+        '${decoded['message'] ?? 'تعذر العثور على محطة مرتبطة بهذا الحساب'}',
       );
     }
 
@@ -125,9 +127,10 @@ class CentralAppsScriptBackupApi {
     }
     final bytes = await file.readAsBytes();
     if (bytes.isEmpty) throw StateError('ملف النسخة المشفرة فارغ');
-    if (bytes.length > maxBackupBytes) {
-      throw StateError('حجم النسخة يتجاوز الحد المسموح به 20 ميجابايت');
+    if (bytes.length > maxUploadBytes) {
+      throw StateError('حجم النسخة يتجاوز حد الرفع المركزي 15 ميجابايت');
     }
+    final digest = sha256.convert(bytes).toString();
     final token = await _token(
       idToken,
       'يلزم تسجيل الدخول إلى حساب Firebase قبل النسخ المركزي',
@@ -140,11 +143,13 @@ class CentralAppsScriptBackupApi {
         'systemType': systemType,
         'fileName': baseSnapshotName,
         'fileBase64': base64Encode(bytes),
+        'sha256': digest,
       },
       operation: 'رفع النسخة',
     );
     if (decoded['status'] != 'success') {
-      throw StateError(
+      throw CentralAppsScriptBackupException(
+        '${decoded['code'] ?? 'UPLOAD_FAILED'}',
         'رفض جسر النسخ المركزي الطلب: ${decoded['message'] ?? 'استجابة غير صالحة'}',
       );
     }
@@ -153,70 +158,117 @@ class CentralAppsScriptBackupApi {
     if (fileId is! String ||
         fileId.isEmpty ||
         storedSize is! num ||
-        storedSize.toInt() != bytes.length) {
-      throw StateError('لم يجتز الملف تحقق الحفظ المركزي');
+        storedSize.toInt() != bytes.length ||
+        decoded['sha256'] != digest ||
+        decoded['verified'] != true) {
+      throw StateError('لم يجتز الملف تحقق الحفظ المركزي من الحجم وSHA-256');
     }
     return decoded;
   }
 
-  /// Downloads only the base snapshot for the identity returned by the server.
+  /// Downloads the base snapshot and falls back to the newest archive only
+  /// when the bridge explicitly reports a stored checksum failure.
   Future<File> downloadEncryptedBackup({
     required String stationUuid,
     required String systemType,
     String? idToken,
   }) async {
-    if (!_allowedSystemTypes.contains(systemType) ||
-        !RegExp(
-          r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-        ).hasMatch(stationUuid)) {
+    try {
+      return await _downloadNamed(
+        stationUuid: stationUuid,
+        systemType: systemType,
+        fileName: baseSnapshotName,
+        idToken: idToken,
+      );
+    } on CentralAppsScriptBackupException catch (error) {
+      if (error.code != 'STORED_FILE_CORRUPTED') rethrow;
+      return _downloadNamed(
+        stationUuid: stationUuid,
+        systemType: systemType,
+        latestArchive: true,
+        idToken: idToken,
+      );
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> listArchives({
+    required String stationUuid,
+    required String systemType,
+    String? idToken,
+  }) async {
+    final token = await _token(idToken, 'يلزم تسجيل الدخول إلى حساب Firebase أولاً');
+    final decoded = await _postJson({
+      'action': 'listArchives', 'idToken': token,
+      'stationUuid': stationUuid, 'systemType': systemType,
+    }, operation: 'عرض أرشيف النسخ');
+    if (decoded['status'] != 'success' || decoded['stationUuid'] != stationUuid ||
+        decoded['systemType'] != systemType || decoded['archives'] is! List) {
+      throw CentralAppsScriptBackupException(
+        '${decoded['code'] ?? 'ARCHIVE_LIST_FAILED'}',
+        '${decoded['message'] ?? 'تعذر قراءة أرشيف النسخ المركزي'}',
+      );
+    }
+    return (decoded['archives'] as List)
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+  }
+
+  Future<File> _downloadNamed({
+    required String stationUuid,
+    required String systemType,
+    String? fileName,
+    bool latestArchive = false,
+    String? idToken,
+  }) async {
+    if (!_allowedSystemTypes.contains(systemType) || !RegExp(
+      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+    ).hasMatch(stationUuid)) {
       throw StateError('هوية المحطة أو نوع المنظومة غير صالح للتنزيل');
     }
-    final token = await _token(
-      idToken,
-      'يلزم تسجيل الدخول إلى حساب Firebase أولاً',
-    );
-    final decoded = await _postJson(
-      {
-        'action': 'download',
-        'idToken': token,
-        'stationUuid': stationUuid,
-        'systemType': systemType,
-        'fileName': baseSnapshotName,
-      },
-      operation: 'تنزيل النسخة',
-    );
+    final token = await _token(idToken, 'يلزم تسجيل الدخول إلى حساب Firebase أولاً');
+    final decoded = await _postJson({
+      'action': latestArchive ? 'downloadLatestArchive' : 'download',
+      'idToken': token, 'stationUuid': stationUuid, 'systemType': systemType,
+      if (!latestArchive) 'fileName': fileName,
+    }, operation: latestArchive ? 'تنزيل أحدث أرشيف' : 'تنزيل النسخة');
 
-    if (decoded['status'] == 'not_found') {
-      throw StateError('لا توجد نسخة احتياطية مركزية لهذه المحطة حتى الآن');
+    if (decoded['status'] == 'error') {
+      throw CentralAppsScriptBackupException(
+        '${decoded['code'] ?? 'DOWNLOAD_FAILED'}',
+        '${decoded['message'] ?? 'رفض الخادم تنزيل النسخة'}',
+      );
     }
-    if (decoded['status'] != 'success' ||
-        decoded['stationUuid'] != stationUuid ||
-        decoded['systemType'] != systemType ||
-        decoded['fileName'] != baseSnapshotName) {
+    if (decoded['status'] == 'not_found') {
+      throw StateError(latestArchive
+          ? 'لا يوجد أرشيف مركزي متاح لاستعادة النسخة'
+          : 'لا توجد نسخة احتياطية مركزية لهذه المحطة حتى الآن');
+    }
+    final returnedName = '${decoded['fileName'] ?? ''}';
+    final validName = latestArchive
+        ? RegExp(r'^archive_[A-Za-z0-9][A-Za-z0-9._-]{0,100}\\.saqia$').hasMatch(returnedName)
+        : returnedName == fileName;
+    if (decoded['status'] != 'success' || decoded['stationUuid'] != stationUuid ||
+        decoded['systemType'] != systemType || !validName) {
       throw StateError('رفض الخادم النسخة أو لم تتطابق هويتها مع الحساب');
     }
-
     final encoded = decoded['fileBase64'];
-    if (encoded is! String || encoded.isEmpty) {
-      throw StateError('ملف النسخة المركزية فارغ');
-    }
+    if (encoded is! String || encoded.isEmpty) throw StateError('ملف النسخة المركزية فارغ');
     late final List<int> bytes;
-    try {
-      bytes = base64Decode(encoded);
-    } on FormatException {
-      throw StateError('محتوى النسخة المركزية ليس Base64 صالحاً');
-    }
+    try { bytes = base64Decode(encoded); }
+    on FormatException { throw StateError('محتوى النسخة المركزية ليس Base64 صالحاً'); }
     final size = decoded['sizeBytes'];
-    if (bytes.isEmpty ||
-        bytes.length > maxBackupBytes ||
-        size is! num ||
+    if (bytes.isEmpty || bytes.length > maxDownloadBytes || size is! num ||
         size.toInt() != bytes.length) {
       throw StateError('حجم النسخة المنزلة لا يطابق الحجم المسجل بالخادم');
     }
-
-    final file = File(
-      '${Directory.systemTemp.path}/saqia-central-${DateTime.now().microsecondsSinceEpoch}.saqia',
-    );
+    final digest = sha256.convert(bytes).toString();
+    if (decoded['sha256'] != digest) {
+      throw CentralAppsScriptBackupException(
+        'STORED_FILE_CORRUPTED', 'فشل التحقق من SHA-256 للنسخة المنزلة',
+      );
+    }
+    final file = File('${Directory.systemTemp.path}/saqia-central-${DateTime.now().microsecondsSinceEpoch}.saqia');
     try {
       await file.writeAsBytes(bytes, flush: true);
       return file;
@@ -227,4 +279,10 @@ class CentralAppsScriptBackupApi {
   }
 
   void close() => _client.close();
+}
+
+/// Preserves the machine-readable Apps Script error code for safe fallback logic.
+class CentralAppsScriptBackupException extends StateError {
+  CentralAppsScriptBackupException(this.code, String message) : super(message);
+  final String code;
 }
