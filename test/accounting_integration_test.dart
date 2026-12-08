@@ -1422,7 +1422,8 @@ void main() {
     expect((await backup.validatePortableJson(oldBytes))['valid'], true);
     await backup.restorePortableJson(oldBytes);
     expect(await count('period_closures'), closures);
-    expect(await count('cash_reconciliations'), 0);
+    // Omitted optional tables are preserved, then checked for valid references.
+    expect(await count('cash_reconciliations'), cashEvidence);
     expect((await db.query('SELECT COUNT(*) n FROM journal_entries WHERE station_id IS NULL')).first['n'], 0);
   });
 
