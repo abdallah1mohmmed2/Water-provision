@@ -26,7 +26,10 @@ Future<void> createConsistentSnapshot(Database database, String targetPath) asyn
   // engine; this also keeps FFI integration tests on the same VACUUM INTO path
   // that is independently verified by CI instead of opening a second native
   // SQLite connection against the test database.
-  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
+  if (kIsWeb) {
+    throw UnsupportedError('إنشاء نسخة SQLite من هذا المسار غير مدعوم على الويب');
+  }
+  if (defaultTargetPlatform != TargetPlatform.android) {
     final escapedTargetPath = targetPath.replaceAll("'", "''");
     await database.execute("VACUUM INTO '$escapedTargetPath'");
     return;
@@ -73,6 +76,9 @@ class BackupService {
   }
 
   Future<File> createDatabaseBackup() async {
+    if (kIsWeb) {
+      throw UnsupportedError('النسخ الاحتياطي لقاعدة SQLite غير مدعوم على الويب');
+    }
     final source = File(await databasePath());
     if (!await source.exists()) throw StateError('ملف قاعدة البيانات غير موجود');
 
@@ -83,7 +89,14 @@ class BackupService {
     final currentType = typeRows.isEmpty ? 'diesel' : '${typeRows.first['value']}';
     final stationRows = await accounting.database.query("SELECT value FROM settings WHERE key='station_name' LIMIT 1");
     final rawStationName = stationRows.isEmpty ? '' : '${stationRows.first['value']}';
-    final stationName = rawStationName.trim().replaceAll(RegExp(r'[\\/:*?\\"<>|\\\\]'), '_');
+    final sanitizedStationName = rawStationName
+        .trim()
+        .replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
+    final stationName = sanitizedStationName.isEmpty
+        ? 'المنظومة'
+        : sanitizedStationName.length > 80
+            ? sanitizedStationName.substring(0, 80)
+            : sanitizedStationName;
 
     // Create a transactionally consistent snapshot through SQLite's Online
     // Backup API. Do not close the live sqflite handle: other app/background
@@ -211,6 +224,9 @@ class BackupService {
   Future<void> createAndShare() async {
     final file = await createDatabaseBackup();
     try {
+      // Opening the native share sheet does not prove that the recipient
+      // received or saved the file. Do not create a misleading history row
+      // pointing to this temporary file, which is deleted in the finally block.
       await Share.shareXFiles([
         XFile(
           file.path,
@@ -218,7 +234,6 @@ class BackupService {
           mimeType: 'application/octet-stream',
         ),
       ], text: 'نسخة احتياطية للمنظومة: ${p.basename(file.path)}');
-      await _recordBackup(file.path, 'نسخة المنظومة: ${p.basename(file.path)}. نسخة SQLite مكتملة ومتحقق منها ومُرسلة إلى المشاركة');
     } finally {
       if (await file.exists()) await file.delete();
     }
@@ -282,20 +297,27 @@ class BackupService {
       String? backupStationUuid;
       if (manifestTable.isNotEmpty) {
         final manifests = await db.query('backup_manifest', limit: 2);
+        if (manifests.length != 1) {
+          await db.close();
+          return {
+            'valid': false,
+            'error': 'بيانات هوية النسخة الاحتياطية أو إصدار قاعدة البيانات غير مكتملة',
+          };
+        }
+        final manifest = manifests.first;
         final actualDatabaseVersion = await db.getVersion();
         final manifestDatabaseVersion =
-            (manifests.single['database_user_version'] as num?)?.toInt() ?? 0;
-        if (manifests.length != 1 ||
-            (manifests.single['backup_id'] as String? ?? '').trim().isEmpty ||
-            (manifests.single['station_uuid'] as String? ?? '').trim().isEmpty ||
-            manifests.single['system_type'] != backupType ||
-            (manifests.single['manifest_version'] as num?)?.toInt() != 1 ||
+            (manifest['database_user_version'] as num?)?.toInt() ?? 0;
+        if ((manifest['backup_id'] as String? ?? '').trim().isEmpty ||
+            (manifest['station_uuid'] as String? ?? '').trim().isEmpty ||
+            manifest['system_type'] != backupType ||
+            (manifest['manifest_version'] as num?)?.toInt() != 1 ||
             manifestDatabaseVersion < 1 ||
             manifestDatabaseVersion != actualDatabaseVersion) {
           await db.close();
           return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية أو إصدار قاعدة البيانات غير مكتملة'};
         }
-        backupStationUuid = '${manifests.single['station_uuid']}';
+        backupStationUuid = '${manifest['station_uuid']}';
         final identityRows = await db.query(
           'settings',
           columns: ['value'],
