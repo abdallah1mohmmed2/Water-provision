@@ -24,6 +24,8 @@ const _passwordKey = 'saqia.auto_drive_backup.encryption_password';
 const _lastSuccessKey = 'saqia.auto_drive_backup.last_success_utc';
 const _lastErrorKey = 'saqia.auto_drive_backup.last_error';
 const _lastCentralSuccessKey = 'saqia.auto_central_backup.last_success_utc';
+const _centralRequestStatusKey = 'saqia.auto_central_backup.request_status';
+const _centralRequestErrorKey = 'saqia.auto_central_backup.request_error';
 
 class AutomaticDriveBackupScheduler {
   static Future<void> initializeAndSchedule() async {
@@ -107,17 +109,30 @@ class AutomaticDriveBackupScheduler {
         ['central_backup_dirty_since_utc', now, now],
       );
     }
-    await Workmanager().registerOneOffTask(
-      'saqia-central-drive-backup-now',
-      automaticDriveBackupTask,
-      inputData: const {'forceCentral': true},
-      initialDelay: Duration.zero,
-      constraints: Constraints(networkType: NetworkType.connected),
-      existingWorkPolicy: ExistingWorkPolicy.replace,
-      backoffPolicy: BackoffPolicy.exponential,
-      backoffPolicyDelay: const Duration(minutes: 1),
-    );
+    await _secureStorage.write(key: _centralRequestStatusKey, value: 'queued');
+    await _secureStorage.delete(key: _centralRequestErrorKey);
+    try {
+      await Workmanager().registerOneOffTask(
+        'saqia-central-drive-backup-now',
+        automaticDriveBackupTask,
+        inputData: const {'forceCentral': true},
+        initialDelay: Duration.zero,
+        constraints: Constraints(networkType: NetworkType.connected),
+        existingWorkPolicy: ExistingWorkPolicy.replace,
+        backoffPolicy: BackoffPolicy.exponential,
+        backoffPolicyDelay: const Duration(minutes: 1),
+      );
+    } catch (error) {
+      await _secureStorage.write(key: _centralRequestStatusKey, value: 'failed');
+      await _secureStorage.write(key: _centralRequestErrorKey, value: error.toString());
+      rethrow;
+    }
   }
+
+  static Future<String?> centralRequestStatus() =>
+      _secureStorage.read(key: _centralRequestStatusKey);
+  static Future<String?> centralRequestError() =>
+      _secureStorage.read(key: _centralRequestErrorKey);
 
   static Future<void> disable() async => _secureStorage.write(key: _enabledKey, value: 'false');
   static Future<bool> isEnabled() async => await _secureStorage.read(key: _enabledKey) == 'true';
@@ -133,11 +148,39 @@ void automaticDriveBackupDispatcher() {
     ui.DartPluginRegistrant.ensureInitialized();
     try {
       if (taskName != automaticDriveBackupTask) return true;
-      return await _runAutomaticDriveBackup(
-        forceCentral: inputData?['forceCentral'] == true,
-      );
+      final forceCentral = inputData?['forceCentral'] == true;
+      if (forceCentral) {
+        await _secureStorage.write(key: _centralRequestStatusKey, value: 'running');
+        await _secureStorage.delete(key: _centralRequestErrorKey);
+      }
+      final previousCentralSuccess = await _secureStorage.read(key: _lastCentralSuccessKey);
+      final completed = await _runAutomaticDriveBackup(forceCentral: forceCentral);
+      if (forceCentral) {
+        final latestCentralSuccess = await _secureStorage.read(key: _lastCentralSuccessKey);
+        if (latestCentralSuccess != null && latestCentralSuccess != previousCentralSuccess) {
+          await _secureStorage.write(key: _centralRequestStatusKey, value: 'success');
+          await _secureStorage.delete(key: _centralRequestErrorKey);
+        } else if (!completed) {
+          await _secureStorage.write(key: _centralRequestStatusKey, value: 'retrying');
+          await _secureStorage.write(
+            key: _centralRequestErrorKey,
+            value: await _secureStorage.read(key: _lastErrorKey) ?? 'تعذر التنفيذ مؤقتًا؛ ستتم إعادة المحاولة.',
+          );
+        } else {
+          await _secureStorage.write(key: _centralRequestStatusKey, value: 'failed');
+          await _secureStorage.write(
+            key: _centralRequestErrorKey,
+            value: await _secureStorage.read(key: _lastErrorKey) ?? 'انتهت المهمة دون تسجيل نجاح الرفع المركزي.',
+          );
+        }
+      }
+      return completed;
     } catch (error) {
       await _secureStorage.write(key: _lastErrorKey, value: error.toString());
+      if (inputData?['forceCentral'] == true) {
+        await _secureStorage.write(key: _centralRequestStatusKey, value: 'retrying');
+        await _secureStorage.write(key: _centralRequestErrorKey, value: error.toString());
+      }
       return false;
     }
   });
