@@ -272,12 +272,13 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
         // Firebase account may create its one station binding on upload.
         if (error.code != 'STATION_BINDING_NOT_FOUND') rethrow;
       }
-      if (serverBinding != null) {
+      final binding = serverBinding;
+      if (binding != null) {
         await database.transaction((tx) async {
           await backup.adoptCentralStationBinding(
             tx,
-            stationUuid: serverBinding!['stationUuid']!,
-            systemType: serverBinding!['systemType']!,
+            stationUuid: binding['stationUuid']!,
+            systemType: binding['systemType']!,
           );
         });
       }
