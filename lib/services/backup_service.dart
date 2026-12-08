@@ -580,10 +580,11 @@ class BackupService {
           'rollback_succeeded': rollbackSucceeded,
           if (preserveRollbackForManualRecovery) 'rollback_path': rollback.path,
           'error': rollbackSucceeded
-              ? 'فشل الاسترجاع، وتمت استعادة قاعدة البيانات السابقة والتحقق منها: $e'
+              ? 'فشل الاسترجاع، وتمت استعادة قاعدة البيانات السابقة والتحقق منها.'
               : preserveRollbackForManualRecovery
-                  ? 'فشل الاسترجاع والتراجع التلقائي. احتُفظ بملف الإنقاذ ولم يُحذف: ${rollback.path}. لا تحذف الملف قبل استعادة قاعدة البيانات يدويًا. السبب: $e؛ خطأ التراجع: $rollbackError'
-                  : 'فشل الاسترجاع وفشل تأكيد سلامة قاعدة البيانات السابقة: $e؛ خطأ التراجع: $rollbackError',
+                  ? 'فشل الاسترجاع والتراجع التلقائي. احتُفظ بنسخة الإنقاذ؛ لا تحذفها واطلب الدعم الفني.'
+                  : 'فشل الاسترجاع وتعذر تأكيد سلامة قاعدة البيانات السابقة. أوقف استخدام التطبيق واطلب الدعم الفني.',
+          'technical_error': 'سبب الاسترجاع: $e؛ سبب فشل التراجع: ${rollbackError ?? 'غير متاح'}',
         };
       } finally {
         if (!preserveRollbackForManualRecovery && await rollback.exists()) {
