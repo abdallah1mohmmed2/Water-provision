@@ -1907,7 +1907,7 @@ void main() {
       await db.update('settings', {'value': 'محطة مؤقتة بعد النسخ'}, 'key=?', ['station_name']);
       final liveUuid = await StationBackupIdentity.ensure(await db.db);
       final liveVersion = await db.db.then((value) => value.getVersion());
-      await db.execute('CREATE TABLE IF NOT EXISTS backup_manifest (backup_id TEXT PRIMARY KEY, station_uuid TEXT NOT NULL, system_type TEXT NOT NULL, created_at_utc TEXT NOT NULL, database_user_version INTEGER NOT NULL, manifest_version INTEGER NOT NULL)');
+      await (await db.db).execute('CREATE TABLE IF NOT EXISTS backup_manifest (backup_id TEXT PRIMARY KEY, station_uuid TEXT NOT NULL, system_type TEXT NOT NULL, created_at_utc TEXT NOT NULL, database_user_version INTEGER NOT NULL, manifest_version INTEGER NOT NULL)');
       await db.insert('backup_manifest', {
         'backup_id': 'stale-live-manifest', 'station_uuid': liveUuid,
         'system_type': 'diesel', 'created_at_utc': DateTime.now().toUtc().toIso8601String(),
