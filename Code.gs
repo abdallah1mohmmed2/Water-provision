@@ -11,9 +11,9 @@
  *   CENTRAL_ROOT_FOLDER_ID
  *   CENTRAL_BINDINGS_SPREADSHEET_ID
  *
- * Required for first-time station claims:
- *   ALLOWED_UIDS (comma/newline/space-separated Firebase UIDs). Existing
- *     bindings remain usable; only new claims require a listed Firebase UID.
+ * First-time station claims require a valid, enabled Firebase Authentication
+ * account. Purchaser accounts are provisioned by the station administrator
+ * in Firebase Console; no parallel UID allowlist is maintained in Script Properties.
  *
  * Source of truth: this file is mirrored byte-for-byte at apps_script/Code.gs.
  *
@@ -121,7 +121,7 @@ function doPost(e) {
       if (!lock.tryLock(25000)) throw new Error('BACKUP_BUSY');
       try {
         const binding = findOrCreateStationBindingLocked_(
-          bindingsSpreadsheetId, stationUuid, systemType, user.uid, props
+          bindingsSpreadsheetId, stationUuid, systemType, user.uid
         );
         if (binding.stationUuid !== stationUuid ||
             binding.systemType !== systemType) {
@@ -334,7 +334,7 @@ function lookupStationBindingByUid_(spreadsheetId, uid) {
 }
 
 function findOrCreateStationBindingLocked_(
-  spreadsheetId, stationUuid, systemType, uid, props
+  spreadsheetId, stationUuid, systemType, uid
 ) {
   let spreadsheet;
   try {
@@ -390,19 +390,11 @@ function findOrCreateStationBindingLocked_(
   // One Firebase account may claim only one station.
   if (uidRow !== -1) throw new Error('STATION_NOT_AUTHORIZED');
 
-  // A first-time claim is allowed only for an administrator-listed Firebase UID.
-  // Existing bindings returned above are deliberately unaffected by this gate.
-  const allowedUidsRaw = props.getProperty('ALLOWED_UIDS');
-  if (!allowedUidsRaw || !allowedUidsRaw.trim()) {
-    throw new Error('STATION_CLAIM_ALLOWLIST_NOT_CONFIGURED');
-  }
-  const allowedSet = allowedUidsRaw
-    .split(/[\s,]+/)
-    .map(function(s) { return s.trim(); })
-    .filter(Boolean);
-  if (allowedSet.indexOf(uid) === -1) {
-    throw new Error('STATION_NOT_AUTHORIZED');
-  }
+  // This function is called only after verifyFirebaseIdToken_ has confirmed
+  // that the caller's Firebase ID token belongs to an existing, enabled user.
+  // Firebase Auth is the purchaser-account source of truth; no UID allowlist
+  // is duplicated in Apps Script. Existing and new claims share the same
+  // one-UID/one-station checks above.
 
   const newRowIndex = lastRow + 1;
   const newRange = sheet.getRange(newRowIndex, 1, 1, 3);
@@ -810,7 +802,7 @@ function safeErrorCode_(error) {
     'MISSING_CHECKSUM', 'INVALID_CHECKSUM', 'CHECKSUM_MISMATCH', 'STORED_FILE_CORRUPTED',
     'RATE_LIMIT_EXCEEDED', 'ROOT_FOLDER_UNAVAILABLE',
     'FIREBASE_TOKEN_REJECTED', 'FIREBASE_USER_INVALID',
-    'STATION_NOT_AUTHORIZED', 'STATION_CLAIM_ALLOWLIST_NOT_CONFIGURED', 'STATION_REGISTRY_UNAVAILABLE',
+    'STATION_NOT_AUTHORIZED', 'STATION_REGISTRY_UNAVAILABLE',
     'STATION_REGISTRY_INVALID_HEADERS',
     'STATION_BINDING_NOT_FOUND',
     'STATION_REGISTRY_DUPLICATE', 'STATION_REGISTRY_INVALID_ROW',
@@ -845,7 +837,6 @@ function publicErrorMessage_(code) {
     FIREBASE_TOKEN_REJECTED: 'Unauthorized: Firebase token is invalid, expired, or from another project',
     FIREBASE_USER_INVALID: 'Firebase user is unavailable or disabled',
     STATION_NOT_AUTHORIZED: 'Firebase user is not authorized for this station and system type',
-    STATION_CLAIM_ALLOWLIST_NOT_CONFIGURED: 'First-time station claims are disabled until ALLOWED_UIDS is configured',
     STATION_BINDING_NOT_FOUND: 'No station is registered for this Firebase account yet',
     STATION_REGISTRY_INVALID_HEADERS: 'Central station registry headers are invalid',
     STATION_REGISTRY_UNAVAILABLE: 'Central station registry is unavailable or not configured correctly',
