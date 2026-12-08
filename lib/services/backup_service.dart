@@ -21,7 +21,12 @@ import 'station_backup_identity.dart';
 /// content) and creates a consistent snapshot while the sqflite connection
 /// remains open. The web implementation keeps using its supported SQL engine.
 Future<void> createConsistentSnapshot(Database database, String targetPath) async {
-  if (kIsWeb) {
+  // Android devices may ship SQLite older than 3.27, so use the pinned
+  // sqlite3 amalgamation there. Desktop/iOS and web use their platform SQL
+  // engine; this also keeps FFI integration tests on the same VACUUM INTO path
+  // that is independently verified by CI instead of opening a second native
+  // SQLite connection against the test database.
+  if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) {
     final escapedTargetPath = targetPath.replaceAll("'", "''");
     await database.execute("VACUUM INTO '$escapedTargetPath'");
     return;
