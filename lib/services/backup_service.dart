@@ -597,6 +597,55 @@ class BackupService {
     'SELECT * FROM backup_records ORDER BY created_at DESC',
   );
 
+  Future<void> _validatePortableRows(DatabaseExecutor db, Map<String, dynamic> decoded) async {
+    for (final table in AccountingService.portableTables) {
+      final rows = decoded[table];
+      if (rows == null) continue;
+      final schema = await db.rawQuery('PRAGMA table_info("$table")');
+      if (schema.isEmpty) throw StateError('جدول النسخة غير موجود في قاعدة هذا الإصدار: $table');
+      final columns = <String, Map<String, Object?>>{
+        for (final column in schema) '${column['name']}': Map<String, Object?>.from(column),
+      };
+      for (var index = 0; index < (rows as List).length; index++) {
+        final raw = rows[index];
+        if (raw is! Map) throw StateError('السجل رقم ${index + 1} في جدول $table ليس كائنًا صالحًا');
+        final row = <String, Object?>{};
+        for (final entry in raw.entries) {
+          if (entry.key is! String) throw StateError('اسم عمود غير صالح في جدول $table');
+          final name = entry.key as String;
+          if (!columns.containsKey(name)) throw StateError('العمود "$name" غير موجود في جدول $table');
+          row[name] = entry.value;
+        }
+        for (final entry in columns.entries) {
+          final name = entry.key;
+          final info = entry.value;
+          final required = (info['notnull'] as num?)?.toInt() == 1;
+          final primaryKey = (info['pk'] as num?)?.toInt() != 0;
+          final hasDefault = info['dflt_value'] != null;
+          if (required && !primaryKey && !hasDefault && !row.containsKey(name)) {
+            throw StateError('الحقل الإلزامي "$name" مفقود من جدول $table');
+          }
+          if (required && !primaryKey && row.containsKey(name) && row[name] == null) {
+            throw StateError('الحقل الإلزامي "$name" فارغ في جدول $table');
+          }
+        }
+      }
+    }
+  }
+
+  Future<void> _validatePortableForeignKeyOrder(DatabaseExecutor db) async {
+    const tables = AccountingService.portableTables;
+    final order = <String, int>{for (var i = 0; i < tables.length; i++) tables[i]: i};
+    for (final child in tables) {
+      final references = await db.rawQuery('PRAGMA foreign_key_list("$child")');
+      for (final reference in references) {
+        final parent = '${reference['table'] ?? ''}';
+        if (order.containsKey(parent) && order[parent]! >= order[child]!) {
+          throw StateError('ترتيب الجداول غير آمن: $child يعتمد على $parent');
+        }
+      }
+    }
+  }
   Future<void> restorePortableJson(Uint8List bytes) async {
     final decoded = jsonDecode(utf8.decode(bytes));
     if (decoded is! Map<String, dynamic>) {
@@ -612,19 +661,18 @@ class BackupService {
       if (v is! List) throw StateError('النسخة ناقصة: $table');
     }
     await accounting.database.transaction((tx) async {
-      // ملاحظة: PRAGMA foreign_keys لا أثر له داخل معاملة في SQLite، لذا نعتمد
-      // على ترتيب الحذف (عكسي) والإدراج (أمامي) المتوافق مع المفاتيح الأجنبية.
+      await _validatePortableRows(tx, decoded);
+      await _validatePortableForeignKeyOrder(tx);
       for (final table in tables.reversed) {
-        // ملف قديم بلا period_closures: نُبقي الفترات المغلقة الحالية بدل فتحها.
-        if (table == 'period_closures' && decoded[table] == null) continue;
+        // An omitted optional table belongs to an older format: preserve it.
+        if (decoded[table] == null && optional.contains(table)) continue;
         await tx.delete(table);
       }
       for (final table in tables) {
         final rows = decoded[table];
         if (rows == null) continue;
         for (final row in (rows as List)) {
-          if (row is! Map) throw StateError('بيانات غير صالحة في $table');
-          await tx.insert(table, Map<String, Object?>.from(row));
+          await tx.insert(table, Map<String, Object?>.from(row as Map));
         }
       }
       // ملفات JSON القديمة لم تكن تحفظ محطة قيد اليومية. في تثبيت أحادي المحطة
