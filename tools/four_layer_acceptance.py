@@ -93,6 +93,22 @@ check('restore has rollback copy and reopens rollback DB',
       'rollback' in backup_restore and
       'await rollback.copy(dbPath)' in backup_restore and
       'await accounting.database.db;' in backup_restore[backup_restore.index('catch'):])
+check('restore WAL checkpoint helper exists and is called before file replacement',
+      'Future<void> _checkpointWalBeforeFileCopy(Database liveDb)' in backup and
+      'await _checkpointWalBeforeFileCopy(liveDb);' in backup_restore)
+check('portable JSON validates installed columns and required fields before deletion',
+      '_validatePortableRows(tx, decoded)' in backup and
+      'PRAGMA table_info' in backup and
+      'الحقل الإلزامي' in backup)
+check('portable JSON validates actual foreign-key order before deletion',
+      '_validatePortableForeignKeyOrder(tx)' in backup and
+      'PRAGMA foreign_key_list' in backup)
+check('missing optional portable tables preserve existing data',
+      'decoded[table] == null && optional.contains(table)' in backup_restore)
+check('restore recovery path is separated from user-facing error text',
+      "'rollback_path': rollback.path" in backup_restore and
+      "'technical_error':" in backup_restore and
+      'احتُفظ بملف الإنقاذ ولم يُحذف: ${rollback.path}' not in backup_restore)
 
 failed = [x for x in checks if not x[1]]
 for name, ok, detail in checks:
