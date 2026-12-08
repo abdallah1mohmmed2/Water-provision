@@ -94,33 +94,30 @@ test('oversized Base64 is rejected before decoding', () => {
   );
 });
 
-test('missing ALLOWED_UIDS blocks a new claim without writing a row', () => {
-  const { context, writes } = makeContext();
-  assert.throws(
-    () => run(context,
-      "findOrCreateStationBindingLocked_(" +
-      "'sheet-id'," +
-      "'12345678-1234-4234-8234-123456789abc'," +
-      "'solar'," +
-      "'new-firebase-uid'," +
-      "{ getProperty() { return ''; } })"),
-    /STATION_CLAIM_ALLOWLIST_NOT_CONFIGURED/,
-  );
-  assert.equal(writes.length, 0);
-});
-
-test('allowlisted UID can claim once and existing binding remains usable', () => {
-  const newClaim = makeContext();
-  const created = run(newClaim.context,
+test('an authenticated Firebase UID can claim one station without a separate allowlist', () => {
+  const first = makeContext();
+  const created = run(first.context,
     "findOrCreateStationBindingLocked_(" +
     "'sheet-id'," +
     "'12345678-1234-4234-8234-123456789abc'," +
     "'solar'," +
-    "'approved-uid'," +
-    "{ getProperty(key) { return key === 'ALLOWED_UIDS' ? 'other-uid, approved-uid' : null; } })");
+    "'firebase-authenticated-uid')");
   assert.equal(created.stationUuid, '12345678-1234-4234-8234-123456789abc');
-  assert.equal(newClaim.writes.length, 1);
+  assert.equal(first.writes.length, 1);
 
+  assert.throws(
+    () => run(first.context,
+      "findOrCreateStationBindingLocked_(" +
+      "'sheet-id'," +
+      "'87654321-4321-4321-8321-cba987654321'," +
+      "'solar'," +
+      "'firebase-authenticated-uid')"),
+    /STATION_NOT_AUTHORIZED/,
+  );
+  assert.equal(first.writes.length, 1);
+});
+
+test('existing binding remains usable and cannot be claimed by another UID', () => {
   const existing = makeContext({
     rows: [['12345678-1234-4234-8234-123456789abc', 'already-bound-uid', 'solar']],
   });
@@ -129,8 +126,18 @@ test('allowlisted UID can claim once and existing binding remains usable', () =>
     "'sheet-id'," +
     "'12345678-1234-4234-8234-123456789abc'," +
     "'solar'," +
-    "'already-bound-uid'," +
-    "{ getProperty() { return ''; } })");
+    "'already-bound-uid')");
   assert.equal(unchanged.stationUuid, '12345678-1234-4234-8234-123456789abc');
+  assert.equal(existing.writes.length, 0);
+
+  assert.throws(
+    () => run(existing.context,
+      "findOrCreateStationBindingLocked_(" +
+      "'sheet-id'," +
+      "'12345678-1234-4234-8234-123456789abc'," +
+      "'solar'," +
+      "'different-firebase-uid')"),
+    /STATION_NOT_AUTHORIZED/,
+  );
   assert.equal(existing.writes.length, 0);
 });
