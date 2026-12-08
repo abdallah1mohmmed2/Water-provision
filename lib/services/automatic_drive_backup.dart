@@ -260,6 +260,28 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
   File? snapshot;
   File? encrypted;
   try {
+    // Existing accounts resolve the immutable station UUID/type from the
+    // central registry before this device is allowed to mint a local UUID.
+    Map<String, String>? serverBinding;
+    if (centralDue && firebaseToken != null) {
+      try {
+        serverBinding = await central.getStationBinding(idToken: firebaseToken);
+      } on CentralAppsScriptBackupException catch (error) {
+        // A missing binding is the first-device claim path. The bridge's
+        // ALLOWED_UIDS allowlist decides whether this manually provisioned
+        // Firebase account may create its one station binding on upload.
+        if (error.code != 'STATION_BINDING_NOT_FOUND') rethrow;
+      }
+      if (serverBinding != null) {
+        await database.transaction((tx) async {
+          await backup.adoptCentralStationBinding(
+            tx,
+            stationUuid: serverBinding!['stationUuid']!,
+            systemType: serverBinding['systemType']!,
+          );
+        });
+      }
+    }
     final stationUuid = await StationBackupIdentity.ensure(await database.db);
     final configRows = await database.query(
       'settings', columns: ['key', 'value'],
@@ -270,6 +292,11 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
     };
     final systemType = config['system_type'] ?? 'diesel';
     final stationName = config['station_name'] ?? 'المحطة';
+    if (serverBinding != null &&
+        (stationUuid != serverBinding['stationUuid'] ||
+            systemType != serverBinding['systemType'])) {
+      throw StateError('لم يتم اعتماد هوية المحطة المركزية بأمان؛ أُوقف الرفع');
+    }
     snapshot = await backup.createDatabaseBackup();
     encrypted = File('${snapshot.path}.saqia');
     await BackupEncryptionService().encryptDatabase(
