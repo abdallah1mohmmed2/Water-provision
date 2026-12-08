@@ -274,7 +274,8 @@ void main() {
     expect(result['restored'], isFalse);
     expect(result['rollback_succeeded'], isFalse);
     expect(result['error'], contains('فشل الاسترجاع والتراجع التلقائي'));
-    expect(result['error'], contains('احتُفظ بملف الإنقاذ'));
+    expect(result['error'], contains('احتُفظ بنسخة الإنقاذ'));
+    expect(result['technical_error'], contains('simulated source installation failure'));
     final recoveryPath = result['rollback_path'] as String;
     final recoveryFile = File(recoveryPath);
     expect(await recoveryFile.exists(), isTrue);
