@@ -74,8 +74,15 @@ class BackupService {
         '${two(value.hour)}-${two(value.minute)}-${two(value.second)}';
   }
 
+  Future<Directory> _temporaryBackupDirectory() async {
+    final temporary = await getTemporaryDirectory();
+    final directory = Directory(p.join(temporary.path, 'saqia_backups'));
+    await directory.create(recursive: true);
+    return directory;
+  }
+
   Future<void> _cleanupStaleBackups() async {
-    final dir = await getTemporaryDirectory();
+    final dir = await _temporaryBackupDirectory();
     final cutoff = DateTime.now().subtract(const Duration(hours: 1));
     try {
       await for (final entity in dir.list()) {
@@ -115,7 +122,7 @@ class BackupService {
     // fail with database_closed. SQLite's backup API includes committed WAL
     // content and produces a point-in-time snapshot while the live DB remains
     // available.
-    final dir = await getTemporaryDirectory();
+    final dir = await _temporaryBackupDirectory();
     final createdAt = DateTime.now();
     final name = 'نسخة_${stationName}_${_backupTimestamp(createdAt)}.db';
     final target = File(p.join(dir.path, name));
