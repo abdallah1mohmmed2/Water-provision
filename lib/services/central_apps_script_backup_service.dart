@@ -26,8 +26,11 @@ class CentralAppsScriptBackupApi {
   };
 
   Future<String> _token(String? supplied, String message) async {
+    // Prefer the SDK-managed token: it reuses a still-valid cached token and
+    // refreshes an expired one when needed. Forcing a network refresh on every
+    // backup made transient connectivity failures block otherwise valid sessions.
     final token = supplied ??
-        await FirebaseAuth.instance.currentUser?.getIdToken(true);
+        await FirebaseAuth.instance.currentUser?.getIdToken();
     if (token == null || token.isEmpty) throw StateError(message);
     return token;
   }
