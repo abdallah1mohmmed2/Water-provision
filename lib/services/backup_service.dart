@@ -122,6 +122,8 @@ class BackupService {
     final target = File(p.join(dir.path, name));
     if (await target.exists()) await target.delete();
     var completed = false;
+    final targetWal = File('${target.path}-wal');
+    final targetShm = File('${target.path}-shm');
     try {
       await accounting.database.runExclusiveMaintenance(() async {
         final liveDb = await accounting.database.maintenanceDb;
@@ -155,8 +157,10 @@ class BackupService {
       completed = true;
     } finally {
       // Snapshot is discarded unless its manifest and integrity checks pass.
-      if (!completed && await target.exists()) {
-        await target.delete();
+      if (!completed) {
+        if (await target.exists()) await target.delete();
+        if (await targetWal.exists()) await targetWal.delete();
+        if (await targetShm.exists()) await targetShm.delete();
       }
     }
     return target;
@@ -223,6 +227,10 @@ class BackupService {
         bytes: bytes,
       );
       if (path == null || path.trim().isEmpty) return null;
+      if (!kIsWeb && defaultTargetPlatform != TargetPlatform.android &&
+          defaultTargetPlatform != TargetPlatform.iOS) {
+        await File(path).writeAsBytes(bytes, flush: true);
+      }
       try {
         await _recordBackup(
           path,
