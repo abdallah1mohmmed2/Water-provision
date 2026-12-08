@@ -5094,6 +5094,8 @@ class AccountingService {
     'expenses',
     'worker_transactions',
     'partner_transactions',
+    // app_users is a parent of general-account transaction audit fields.
+    'app_users',
     'general_accounts',
     'general_account_transactions',
     'accounts',
@@ -5104,7 +5106,6 @@ class AccountingService {
     'notifications',
     'backup_records',
     'sync_queue',
-    'app_users',
     'accountant_reconciliation_months',
     'cash_reconciliations',
     'period_closures',
