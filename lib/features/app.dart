@@ -18216,6 +18216,9 @@ class _BackupState extends State<BackupPage> {
   String? automaticBackupLastSuccess;
   String? automaticCentralBackupLastSuccess;
   String? automaticBackupError;
+  String? centralRequestStatus;
+  String? centralRequestError;
+  Timer? _centralStatusTimer;
   static const schemaVersion = 15;
   BackupService get service => BackupService(widget.r.accounting);
   final PersonalDriveAuthorization driveAuthorization = PersonalDriveAuthorization();
@@ -18232,23 +18235,36 @@ class _BackupState extends State<BackupPage> {
   }
 
   @override
-  void initState() { super.initState(); load(); _loadAutomaticBackupState(); }
+  void initState() {
+    super.initState();
+    load();
+    _loadAutomaticBackupState();
+    _centralStatusTimer = Timer.periodic(
+      const Duration(seconds: 4),
+      (_) => _loadAutomaticBackupState(),
+    );
+  }
 
   Future<void> _loadAutomaticBackupState() async {
     final enabled = await AutomaticDriveBackupScheduler.isEnabled();
     final lastSuccess = await AutomaticDriveBackupScheduler.lastSuccess();
     final centralLastSuccess = await AutomaticDriveBackupScheduler.lastCentralSuccess();
     final lastError = await AutomaticDriveBackupScheduler.lastError();
+    final requestStatus = await AutomaticDriveBackupScheduler.centralRequestStatus();
+    final requestError = await AutomaticDriveBackupScheduler.centralRequestError();
     if (mounted) setState(() {
       automaticBackupEnabled = enabled;
       automaticBackupLastSuccess = lastSuccess;
       automaticCentralBackupLastSuccess = centralLastSuccess;
       automaticBackupError = lastError;
+      centralRequestStatus = requestStatus;
+      centralRequestError = requestError;
     });
   }
 
   @override
   void dispose() {
+    _centralStatusTimer?.cancel();
     driveApi.close();
     centralBackupApi.close();
     super.dispose();
@@ -18506,17 +18522,25 @@ class _BackupState extends State<BackupPage> {
   }
 
   Future<void> requestCentralBackupNow() async {
-    setState(() => busy = true);
+    setState(() {
+      busy = true;
+      centralRequestStatus = 'queued';
+      centralRequestError = null;
+    });
     try {
       await AutomaticDriveBackupScheduler.requestCentralBackupNow();
-      msg('تم وضع طلب الرفع المركزي الفوري في الطابور. انتظر تنفيذ الخلفية ثم حدّث سجل Apps Script.');
+      await _loadAutomaticBackupState();
+      msg('تم إرسال طلب الرفع المركزي. ستتحدث الحالة تلقائيًا حتى اكتمال الرفع أو ظهور سبب التعذر.');
     } catch (e) {
+      if (mounted) {
+        setState(() {
+          centralRequestStatus = 'failed';
+          centralRequestError = friendlyError(e);
+        });
+      }
       msg('تعذر جدولة الرفع المركزي: ${friendlyError(e)}');
     } finally {
-      if (mounted) {
-        setState(() => busy = false);
-        await _loadAutomaticBackupState();
-      }
+      if (mounted) setState(() => busy = false);
     }
   }
 
@@ -18916,15 +18940,78 @@ class _BackupState extends State<BackupPage> {
             if (automaticBackupEnabled)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
-                child: Text(
-                  automaticBackupError != null
-                      ? 'حالة النسخ التلقائي: يحتاج إجراء — ${automaticBackupError}'
-                      : 'النسخ التلقائي مفعّل كل 3 ساعات. الشخصي: ${automaticBackupLastSuccess ?? 'لم يرفع بعد'} • المركزي: ${automaticCentralBackupLastSuccess ?? 'لم يرفع بعد'}',
-                  style: TextStyle(
-                    color: automaticBackupError != null ? _reportOrange : _reportOliveDark,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                  ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      automaticBackupError != null
+                          ? 'حالة النسخ التلقائي: يحتاج إجراء — ${automaticBackupError}'
+                          : 'النسخ التلقائي مفعّل كل 3 ساعات. الشخصي: ${automaticBackupLastSuccess ?? 'لم يرفع بعد'} • المركزي: ${automaticCentralBackupLastSuccess ?? 'لم يرفع بعد'}',
+                      style: TextStyle(
+                        color: automaticBackupError != null ? _reportOrange : _reportOliveDark,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (centralRequestStatus != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: centralRequestStatus == 'success'
+                              ? _reportOlive.withValues(alpha: .10)
+                              : centralRequestStatus == 'failed'
+                                  ? _reportOrange.withValues(alpha: .10)
+                                  : _reportOlive.withValues(alpha: .06),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: centralRequestStatus == 'failed'
+                                ? _reportOrange.withValues(alpha: .35)
+                                : _reportOlive.withValues(alpha: .25),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              centralRequestStatus == 'success'
+                                  ? Icons.cloud_done_rounded
+                                  : centralRequestStatus == 'failed'
+                                      ? Icons.error_outline_rounded
+                                      : Icons.cloud_sync_rounded,
+                              size: 18,
+                              color: centralRequestStatus == 'failed'
+                                  ? _reportOrange
+                                  : _reportOliveDark,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                centralRequestStatus == 'success'
+                                    ? 'الرفع المركزي مكتمل بنجاح • ${automaticCentralBackupLastSuccess ?? ''}'
+                                    : centralRequestStatus == 'failed'
+                                        ? 'فشل الرفع المركزي: ${centralRequestError ?? 'راجع سجل الخطأ'}'
+                                        : centralRequestStatus == 'running'
+                                            ? 'جارٍ إنشاء النسخة ورفعها إلى التخزين المركزي…'
+                                            : centralRequestStatus == 'retrying'
+                                                ? 'تعذر الاتصال أو التنفيذ مؤقتًا؛ سيعيد النظام المحاولة تلقائيًا. ${centralRequestError ?? ''}'
+                                                : 'طلب الرفع المركزي في الطابور؛ ينتظر تنفيذ الخلفية وتوفر الشبكة.',
+                                style: TextStyle(
+                                  color: centralRequestStatus == 'failed'
+                                      ? _reportOrange
+                                      : _reportInk,
+                                  fontSize: 11,
+                                  height: 1.45,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
                 ),
               ),
             if (busy && driveProgressMessage != null) ...[
