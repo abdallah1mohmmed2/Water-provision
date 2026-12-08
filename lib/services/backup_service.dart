@@ -617,7 +617,7 @@ class BackupService {
         [table],
       );
       final withoutRowId = tableSqlRows.isNotEmpty &&
-          RegExp(r'\\bWITHOUT\\s+ROWID\\b', caseSensitive: false)
+          RegExp(r'\bWITHOUT\s+ROWID\b', caseSensitive: false)
               .hasMatch('${tableSqlRows.first['sql'] ?? ''}');
       final primaryKeyColumns = columns.values
           .where((column) => (column['pk'] as num?)?.toInt() != 0)
