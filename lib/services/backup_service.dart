@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
@@ -275,7 +274,7 @@ class BackupService {
         return {'valid': false, 'error': 'الملف ليس قاعدة SQLite صحيحة'};
       }
       openedDb = await openReadOnlyDatabase(path);
-      final db = openedDb!;
+      final db = openedDb;
       final required = [
         'stations',
         'pumps',
@@ -804,7 +803,7 @@ class BackupService {
       final missingOptional = [for (final k in AccountingService.optionalPortableTables) if (x[k] == null) k];
       return {
         'valid': true,
-        'tables': x.keys.where((k) => !'$k'.startsWith('_')).length,
+        'tables': x.keys.where((k) => !k.toString().startsWith('_')).length,
         'missing_optional': missingOptional,
       };
     } catch (e) {
