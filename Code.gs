@@ -11,9 +11,11 @@
  *   CENTRAL_ROOT_FOLDER_ID
  *   CENTRAL_BINDINGS_SPREADSHEET_ID
  *
- * Optional Script Properties:
- *   ALLOWED_UIDS (comma/newline/space-separated Firebase UIDs; restricts ONLY
- *     new station claims. Existing bindings in the sheet remain unaffected.)
+ * Required for first-time station claims:
+ *   ALLOWED_UIDS (comma/newline/space-separated Firebase UIDs). Existing
+ *     bindings remain usable; only new claims require a listed Firebase UID.
+ *
+ * Source of truth: this file is mirrored byte-for-byte at apps_script/Code.gs.
  *
  * Operational Notes:
  *   - Station bindings are cached for 60 seconds (bindingCacheTtlSeconds).
@@ -62,7 +64,12 @@ function doPost(e) {
     if (!e || !e.postData || !e.postData.contents) {
       throw new Error('EMPTY_REQUEST');
     }
-    const request = JSON.parse(e.postData.contents);
+    let request;
+    try {
+      request = JSON.parse(e.postData.contents);
+    } catch (_) {
+      throw new Error('INVALID_REQUEST');
+    }
     if (!request || typeof request !== 'object' || Array.isArray(request)) {
       throw new Error('INVALID_REQUEST');
     }
@@ -106,7 +113,7 @@ function doPost(e) {
       const fileName = validateBackupFileName_(
         request.fileName || CONFIG.baseFileName
       );
-      const expectedSha256 = validateOptionalSha256_(request.sha256);
+      const expectedSha256 = validateRequiredSha256_(request.sha256);
       const bytes = decodeBackup_(request.fileBase64);
 
       // Single script lock covers both station binding claim and Drive file replacement.
@@ -383,16 +390,18 @@ function findOrCreateStationBindingLocked_(
   // One Firebase account may claim only one station.
   if (uidRow !== -1) throw new Error('STATION_NOT_AUTHORIZED');
 
-  // Optional allowlist check before creating a new station binding.
+  // A first-time claim is allowed only for an administrator-listed Firebase UID.
+  // Existing bindings returned above are deliberately unaffected by this gate.
   const allowedUidsRaw = props.getProperty('ALLOWED_UIDS');
-  if (allowedUidsRaw && allowedUidsRaw.trim()) {
-    const allowedSet = allowedUidsRaw
-      .split(/[\s,]+/)
-      .map(function(s) { return s.trim(); })
-      .filter(Boolean);
-    if (allowedSet.indexOf(uid) === -1) {
-      throw new Error('STATION_NOT_AUTHORIZED');
-    }
+  if (!allowedUidsRaw || !allowedUidsRaw.trim()) {
+    throw new Error('STATION_CLAIM_ALLOWLIST_NOT_CONFIGURED');
+  }
+  const allowedSet = allowedUidsRaw
+    .split(/[\s,]+/)
+    .map(function(s) { return s.trim(); })
+    .filter(Boolean);
+  if (allowedSet.indexOf(uid) === -1) {
+    throw new Error('STATION_NOT_AUTHORIZED');
   }
 
   const newRowIndex = lastRow + 1;
@@ -439,9 +448,9 @@ function validateBackupFileName_(value) {
   throw new Error('INVALID_FILE_NAME');
 }
 
-function validateOptionalSha256_(value) {
+function validateRequiredSha256_(value) {
   if (value === undefined || value === null || String(value).trim() === '') {
-    return null;
+    throw new Error('MISSING_CHECKSUM');
   }
   const hex = String(value).trim().toLowerCase();
   if (!/^[0-9a-f]{64}$/.test(hex)) {
@@ -467,19 +476,34 @@ function extractStoredSha256_(file) {
 
 function decodeBackup_(value) {
   if (typeof value !== 'string' || !value) throw new Error('EMPTY_BACKUP');
-  const padding = value.endsWith('==') ? 2 : (value.endsWith('=') ? 1 : 0);
-  const estimated = Math.floor(value.length * 3 / 4) - padding;
-  if (estimated <= 0 || estimated > CONFIG.maxUploadBytes) {
-    throw new Error('BACKUP_TOO_LARGE');
+
+  // Reject oversized input before decoding or allocating the byte array.
+  const maxBase64Length = Math.ceil(CONFIG.maxUploadBytes / 3) * 4;
+  if (value.length > maxBase64Length) throw new Error('BACKUP_TOO_LARGE');
+
+  // Accept canonical RFC 4648 Base64 only: no whitespace, URL-safe alphabet,
+  // misplaced padding, omitted padding, or trailing garbage.
+  if (value.length % 4 !== 0 ||
+      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+    throw new Error('INVALID_BASE64');
   }
+
+  const padding = value.endsWith('==') ? 2 : (value.endsWith('=') ? 1 : 0);
+  const estimatedBytes = (value.length / 4) * 3 - padding;
+  if (estimatedBytes <= 0) throw new Error('EMPTY_BACKUP');
+  if (estimatedBytes > CONFIG.maxUploadBytes) throw new Error('BACKUP_TOO_LARGE');
+
   let bytes;
   try {
     bytes = Utilities.base64Decode(value);
-  } catch (error) {
+  } catch (_) {
     throw new Error('INVALID_BASE64');
   }
   if (!bytes || bytes.length === 0) throw new Error('EMPTY_BACKUP');
   if (bytes.length > CONFIG.maxUploadBytes) throw new Error('BACKUP_TOO_LARGE');
+
+  // Some decoders are permissive; round-tripping guarantees canonical input.
+  if (Utilities.base64Encode(bytes) !== value) throw new Error('INVALID_BASE64');
   return bytes;
 }
 
@@ -525,7 +549,7 @@ function handleUpload_(
   rootId, uid, stationUuid, systemType, fileName, bytes, expectedSha256
 ) {
   const actualSha256 = computeSha256Hex_(bytes);
-  if (expectedSha256 && actualSha256 !== expectedSha256) {
+  if (actualSha256 !== expectedSha256) {
     throw new Error('CHECKSUM_MISMATCH');
   }
 
@@ -581,7 +605,7 @@ function handleUpload_(
     fileName: newFile.getName(),
     sizeBytes: newFile.getSize(),
     sha256: actualSha256,
-    verified: expectedSha256 !== null,
+    verified: true,
     stationUuid: stationUuid,
     systemType: systemType,
     updatedAt: newFile.getLastUpdated().toISOString(),
@@ -783,10 +807,10 @@ function safeErrorCode_(error) {
     'INVALID_STATION_ID', 'INVALID_SYSTEM_TYPE', 'INVALID_FILE_NAME',
     'MISSING_ID_TOKEN', 'EMPTY_BACKUP', 'INVALID_BASE64',
     'BACKUP_TOO_LARGE', 'BACKUP_BUSY', 'DRIVE_SIZE_MISMATCH',
-    'INVALID_CHECKSUM', 'CHECKSUM_MISMATCH', 'STORED_FILE_CORRUPTED',
+    'MISSING_CHECKSUM', 'INVALID_CHECKSUM', 'CHECKSUM_MISMATCH', 'STORED_FILE_CORRUPTED',
     'RATE_LIMIT_EXCEEDED', 'ROOT_FOLDER_UNAVAILABLE',
     'FIREBASE_TOKEN_REJECTED', 'FIREBASE_USER_INVALID',
-    'STATION_NOT_AUTHORIZED', 'STATION_REGISTRY_UNAVAILABLE',
+    'STATION_NOT_AUTHORIZED', 'STATION_CLAIM_ALLOWLIST_NOT_CONFIGURED', 'STATION_REGISTRY_UNAVAILABLE',
     'STATION_REGISTRY_INVALID_HEADERS',
     'STATION_BINDING_NOT_FOUND',
     'STATION_REGISTRY_DUPLICATE', 'STATION_REGISTRY_INVALID_ROW',
@@ -812,6 +836,7 @@ function publicErrorMessage_(code) {
     BACKUP_TOO_LARGE: 'Backup exceeds the allowed file size limit',
     BACKUP_BUSY: 'Another central backup operation is in progress',
     DRIVE_SIZE_MISMATCH: 'Drive did not store the complete backup',
+    MISSING_CHECKSUM: 'SHA-256 checksum is required for every upload',
     INVALID_CHECKSUM: 'Invalid SHA-256 checksum format',
     CHECKSUM_MISMATCH: 'Uploaded backup checksum does not match payload',
     STORED_FILE_CORRUPTED: 'Stored backup checksum verification failed',
@@ -820,6 +845,7 @@ function publicErrorMessage_(code) {
     FIREBASE_TOKEN_REJECTED: 'Unauthorized: Firebase token is invalid, expired, or from another project',
     FIREBASE_USER_INVALID: 'Firebase user is unavailable or disabled',
     STATION_NOT_AUTHORIZED: 'Firebase user is not authorized for this station and system type',
+    STATION_CLAIM_ALLOWLIST_NOT_CONFIGURED: 'First-time station claims are disabled until ALLOWED_UIDS is configured',
     STATION_BINDING_NOT_FOUND: 'No station is registered for this Firebase account yet',
     STATION_REGISTRY_INVALID_HEADERS: 'Central station registry headers are invalid',
     STATION_REGISTRY_UNAVAILABLE: 'Central station registry is unavailable or not configured correctly',
