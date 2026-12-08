@@ -454,6 +454,40 @@ class BackupService {
     return false;
   }
 
+  /// Applies the Firebase account's server-owned station binding only to a
+  /// clean local installation. Existing station data is never reassigned.
+  /// Call inside the caller's SQLite transaction before creating a snapshot.
+  Future<void> adoptCentralStationBinding(
+    DatabaseExecutor db, {
+    required String stationUuid,
+    required String systemType,
+  }) async {
+    if (!RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
+        .hasMatch(stationUuid) ||
+        !const {'diesel', 'solar', 'equivalent_hybrid'}.contains(systemType)) {
+      throw StateError('ربط المحطة المركزي غير صالح');
+    }
+    final localUuid = await StationBackupIdentity.read(db);
+    final typeRows = await db.query(
+      'settings', columns: ['value'], where: 'key=?',
+      whereArgs: ['system_type'], limit: 1,
+    );
+    final localType = typeRows.isEmpty ? 'diesel' : '${typeRows.first['value'] ?? ''}'.trim();
+    final hasBusinessData = await this.hasStationBusinessData(db);
+    if (hasBusinessData && (localUuid != stationUuid || localType != systemType)) {
+      throw StateError('بيانات الجهاز تخص محطة أو نوع منظومة مختلفًا؛ لن يتم تغيير هويتها');
+    }
+    final now = DateTime.now().toUtc().toIso8601String();
+    await db.insert('settings', {
+      'key': StationBackupIdentity.settingKey,
+      'value': stationUuid,
+      'updated_at': now,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+    await db.insert('settings', {
+      'key': 'system_type', 'value': systemType, 'updated_at': now,
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
   Future<Map<String, dynamic>> restoreDatabaseFromFile(
     String source, {
     Directory? rollbackDirectory,
