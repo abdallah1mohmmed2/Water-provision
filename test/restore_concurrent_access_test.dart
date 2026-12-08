@@ -382,6 +382,41 @@ void main() {
     expect(await database.query('PRAGMA foreign_key_check'), isEmpty);
   });
 
+  test('portable JSON validates text primary keys and integer values before deleting live data', () async {
+    final service = BackupService(AccountingService(database));
+    final exported = jsonDecode(await AccountingService(database).exportStateJson()) as Map<String, dynamic>;
+    final settings = exported['settings'] as List;
+    final invalidSettings = Map<String, dynamic>.from(settings.first as Map)..remove('key');
+    settings[0] = invalidSettings;
+    final before = await database.query('SELECT COUNT(*) AS n FROM stations');
+    await expectLater(
+      service.restorePortableJson(Uint8List.fromList(utf8.encode(jsonEncode(exported)))),
+      throwsA(isA<StateError>().having(
+        (error) => error.message,
+        'message',
+        contains('الحقل الإلزامي "key" مفقود'),
+      )),
+    );
+
+    final fractional = jsonDecode(await AccountingService(database).exportStateJson()) as Map<String, dynamic>;
+    final stations = fractional['stations'] as List;
+    final firstStation = Map<String, dynamic>.from(stations.first as Map);
+    firstStation['id'] = 1.5;
+    stations[0] = firstStation;
+    await expectLater(
+      service.restorePortableJson(Uint8List.fromList(utf8.encode(jsonEncode(fractional)))),
+      throwsA(isA<StateError>().having(
+        (error) => error.message,
+        'message',
+        contains('القيمة العشرية غير متوافقة'),
+      )),
+    );
+    expect(
+      (await database.query('SELECT COUNT(*) AS n FROM stations')).single['n'],
+      before.single['n'],
+    );
+  });
+
   test('portable JSON rejects unknown columns before deleting live data', () async {
     final service = BackupService(AccountingService(database));
     final exported = jsonDecode(await AccountingService(database).exportStateJson()) as Map<String, dynamic>;
