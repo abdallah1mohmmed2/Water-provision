@@ -277,7 +277,7 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
           await backup.adoptCentralStationBinding(
             tx,
             stationUuid: serverBinding!['stationUuid']!,
-            systemType: serverBinding['systemType']!,
+            systemType: serverBinding!['systemType']!,
           );
         });
       }
