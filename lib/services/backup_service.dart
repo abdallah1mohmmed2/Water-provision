@@ -12,23 +12,6 @@ import 'package:uuid/uuid.dart';
 import '../domain/accounting/accounting_service.dart';
 import 'station_backup_identity.dart';
 
-/// Refuse file-level copies unless SQLite confirms every WAL frame reached
-/// the main database. A successful PRAGMA call alone is not sufficient.
-Future<void> _checkpointWalBeforeFileCopy(Database database) async {
-  final rows = await database.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
-  if (rows.length != 1) {
-    throw StateError('تعذر التحقق من اكتمال ترحيل WAL قبل التعامل مع ملف قاعدة البيانات');
-  }
-  final row = rows.single;
-  final busy = (row['busy'] as num?)?.toInt();
-  final logFrames = (row['log'] as num?)?.toInt();
-  final checkpointedFrames = (row['checkpointed'] as num?)?.toInt();
-  if (busy == null || logFrames == null || checkpointedFrames == null ||
-      busy != 0 || logFrames != checkpointedFrames) {
-    throw StateError('تعذر إكمال ترحيل WAL؛ أُوقف النسخ لحماية البيانات');
-  }
-}
-
 /// Creates a consistent SQLite snapshot without depending on the Android
 /// platform SQLite version. Android's bundled SQLite can be older than 3.27
 /// and reject VACUUM INTO, even when the same command passes on desktop CI.
@@ -90,9 +73,12 @@ class BackupService {
     final rawStationName = stationRows.isEmpty ? '' : '${stationRows.first['value']}';
     final stationName = rawStationName.trim().replaceAll(RegExp(r'[\\/:*?\\"<>|\\\\]'), '_');
 
-    // Snapshot a closed SQLite file. Checkpoint WAL and close sqflite while
-    // the maintenance gate blocks all app callers; copying the main DB file
-    // then avoids cross-engine WAL locks and is atomic with respect to writes.
+    // Create a transactionally consistent snapshot through SQLite's Online
+    // Backup API. Do not close the live sqflite handle: other app/background
+    // work may already hold it, and closing it can make a concurrent caller
+    // fail with database_closed. SQLite's backup API includes committed WAL
+    // content and produces a point-in-time snapshot while the live DB remains
+    // available.
     final dir = await getTemporaryDirectory();
     final createdAt = DateTime.now();
     final name = 'نسخة_${stationName.isEmpty ? 'المنظومة' : stationName}_${_backupTimestamp(createdAt)}.db';
@@ -102,19 +88,9 @@ class BackupService {
     try {
       await accounting.database.runExclusiveMaintenance(() async {
         final liveDb = await accounting.database.maintenanceDb;
-        await _checkpointWalBeforeFileCopy(liveDb);
-        await accounting.database.close();
-        try {
-          if (!await source.exists()) {
-            throw StateError('ملف قاعدة البيانات غير موجود بعد إغلاق الاتصال');
-          }
-          await source.copy(target.path);
-          if (!await target.exists() || await target.length() < 16) {
-            throw StateError('تعذر إنشاء نسخة قاعدة البيانات المغلقة');
-          }
-        } finally {
-          // Always restore the live connection, even if file copying fails.
-          await accounting.database.maintenanceDb;
+        await createConsistentSnapshot(liveDb, target.path);
+        if (!await target.exists() || await target.length() < 16) {
+          throw StateError('تعذر إنشاء نسخة SQLite متسقة');
         }
       });
       // Store this backup's manifest in the snapshot, not the live database.
