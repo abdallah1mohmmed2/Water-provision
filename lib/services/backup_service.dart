@@ -615,7 +615,11 @@ class BackupService {
           if (entry.key is! String) throw StateError('اسم عمود غير صالح في جدول $table');
           final name = entry.key as String;
           if (!columns.containsKey(name)) throw StateError('العمود "$name" غير موجود في جدول $table');
-          row[name] = entry.value;
+          final value = entry.value;
+          if (value != null && value is! num && value is! String && value is! Uint8List) {
+            throw StateError('نوع قيمة غير مدعوم في الحقل "$name" بجدول $table');
+          }
+          row[name] = value;
         }
         for (final entry in columns.entries) {
           final name = entry.key;
