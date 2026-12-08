@@ -607,6 +607,22 @@ class BackupService {
       final columns = <String, Map<String, Object?>>{
         for (final column in schema) '${column['name']}': Map<String, Object?>.from(column),
       };
+      final tableSqlRows = await db.rawQuery(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?",
+        [table],
+      );
+      final withoutRowId = tableSqlRows.isNotEmpty &&
+          RegExp(r'\\bWITHOUT\\s+ROWID\\b', caseSensitive: false)
+              .hasMatch('${tableSqlRows.first['sql'] ?? ''}');
+      final primaryKeyColumns = columns.values
+          .where((column) => (column['pk'] as num?)?.toInt() != 0)
+          .toList();
+      // Only a single INTEGER PRIMARY KEY on a rowid table aliases rowid
+      // and may be omitted/null for SQLite to generate it. TEXT/UUID and
+      // composite keys must be present in every exported row.
+      final hasGeneratedRowId = !withoutRowId &&
+          primaryKeyColumns.length == 1 &&
+          '${primaryKeyColumns.single['type'] ?? ''}'.trim().toUpperCase() == 'INTEGER';
       for (var index = 0; index < (rows as List).length; index++) {
         final raw = rows[index];
         if (raw is! Map) throw StateError('السجل رقم ${index + 1} في جدول $table ليس كائنًا صالحًا');
@@ -624,14 +640,22 @@ class BackupService {
         for (final entry in columns.entries) {
           final name = entry.key;
           final info = entry.value;
-          final required = (info['notnull'] as num?)?.toInt() == 1;
           final primaryKey = (info['pk'] as num?)?.toInt() != 0;
+          final generatedRowId = hasGeneratedRowId && primaryKey;
+          final required = (info['notnull'] as num?)?.toInt() == 1 ||
+              (primaryKey && !generatedRowId);
           final hasDefault = info['dflt_value'] != null;
-          if (required && !primaryKey && !hasDefault && !row.containsKey(name)) {
+          if (required && !hasDefault && !row.containsKey(name)) {
             throw StateError('الحقل الإلزامي "$name" مفقود من جدول $table');
           }
-          if (required && !primaryKey && row.containsKey(name) && row[name] == null) {
-            throw StateError('الحقل الإلزامي "$name" فارغ في جدول $table');
+          if (required && row.containsKey(name) && row[name] == null) {
+            throw StateError('الحقل الإلزامي "$name" فارغ من جدول $table');
+          }
+          final value = row[name];
+          final declaredType = '${info['type'] ?? ''}'.trim().toUpperCase();
+          if (value is num && declaredType.contains('INT') &&
+              value is double && value != value.truncateToDouble()) {
+            throw StateError('القيمة العشرية غير متوافقة مع الحقل الصحيح "$name" في جدول $table');
           }
         }
       }
