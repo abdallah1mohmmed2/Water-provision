@@ -191,29 +191,6 @@ void main() {
     expect(await database.query('PRAGMA foreign_key_check'), isEmpty);
     expect(await File(await service.databasePath()).exists(), isTrue);
   });
-  test('portable JSON restore validates the real foreign-key order', () async {
-    final service = BackupService(AccountingService(database));
-    final json = await AccountingService(database).exportStateJson();
-    await service.restorePortableJson(Uint8List.fromList(utf8.encode(json)));
-    expect((await database.query('PRAGMA integrity_check')).single.values.single, 'ok');
-    expect(await database.query('PRAGMA foreign_key_check'), isEmpty);
-  });
-
-  test('portable JSON rejects unknown columns before deleting live data', () async {
-    final service = BackupService(AccountingService(database));
-    final exported = jsonDecode(await AccountingService(database).exportStateJson()) as Map<String, dynamic>;
-    final stations = exported['stations'] as List;
-    final first = Map<String, dynamic>.from(stations.first as Map);
-    first['column_from_future_version'] = 'unsupported';
-    stations[0] = first;
-    final before = await database.query('SELECT COUNT(*) AS n FROM stations');
-    await expectLater(
-      service.restorePortableJson(Uint8List.fromList(utf8.encode(jsonEncode(exported)))),
-      throwsA(isA<StateError>().having((error) => error.message, 'message', contains('column_from_future_version'))),
-    );
-    final after = await database.query('SELECT COUNT(*) AS n FROM stations');
-    expect(after.single['n'], before.single['n']);
-  });
   test('trusted encrypted station identity can be adopted on a replacement device', () async {
     final replacementSource = File('${root.path}/replacement-device.db');
     await snapshot.copy(replacementSource.path);
@@ -397,5 +374,28 @@ void main() {
     }
   });
 
+  test('portable JSON restore validates the real foreign-key order', () async {
+    final service = BackupService(AccountingService(database));
+    final json = await AccountingService(database).exportStateJson();
+    await service.restorePortableJson(Uint8List.fromList(utf8.encode(json)));
+    expect((await database.query('PRAGMA integrity_check')).single.values.single, 'ok');
+    expect(await database.query('PRAGMA foreign_key_check'), isEmpty);
+  });
+
+  test('portable JSON rejects unknown columns before deleting live data', () async {
+    final service = BackupService(AccountingService(database));
+    final exported = jsonDecode(await AccountingService(database).exportStateJson()) as Map<String, dynamic>;
+    final stations = exported['stations'] as List;
+    final first = Map<String, dynamic>.from(stations.first as Map);
+    first['column_from_future_version'] = 'unsupported';
+    stations[0] = first;
+    final before = await database.query('SELECT COUNT(*) AS n FROM stations');
+    await expectLater(
+      service.restorePortableJson(Uint8List.fromList(utf8.encode(jsonEncode(exported)))),
+      throwsA(isA<StateError>().having((error) => error.message, 'message', contains('column_from_future_version'))),
+    );
+    final after = await database.query('SELECT COUNT(*) AS n FROM stations');
+    expect(after.single['n'], before.single['n']);
+  });
 
 }
