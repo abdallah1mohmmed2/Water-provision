@@ -1391,6 +1391,7 @@ void main() {
     expect(closures, greaterThan(0));
     expect(cashEvidence, greaterThan(0));
 
+    await StationBackupIdentity.ensure(await db.db);
     final json = await svc.exportStateJson();
     final backup = BackupService(svc);
     final bytes = Uint8List.fromList(utf8.encode(json));
@@ -1896,6 +1897,7 @@ void main() {
     final originalType = originalSettings['system_type'] ?? 'diesel';
     final originalStationName = originalSettings['station_name'] ?? '';
     try {
+      await StationBackupIdentity.ensure(await db.db);
       await db.update('settings', {'value': 'solar'}, 'key=?', ['system_type']);
       await db.query('PRAGMA wal_checkpoint(TRUNCATE)');
       await db.close();
@@ -1903,6 +1905,14 @@ void main() {
 
       await db.db;
       await db.update('settings', {'value': 'محطة مؤقتة بعد النسخ'}, 'key=?', ['station_name']);
+      final liveUuid = await StationBackupIdentity.read(await db.db);
+      final liveVersion = await db.db.then((value) => value.getVersion());
+      await db.execute('CREATE TABLE IF NOT EXISTS backup_manifest (backup_id TEXT PRIMARY KEY, station_uuid TEXT NOT NULL, system_type TEXT NOT NULL, created_at_utc TEXT NOT NULL, database_user_version INTEGER NOT NULL, manifest_version INTEGER NOT NULL)');
+      await db.insert('backup_manifest', {
+        'backup_id': 'stale-live-manifest', 'station_uuid': liveUuid,
+        'system_type': 'diesel', 'created_at_utc': DateTime.now().toUtc().toIso8601String(),
+        'database_user_version': liveVersion - 1, 'manifest_version': 1,
+      });
       final wrongType = await backupService.validateDatabaseFile(
         source.path,
         expectedSystemType: 'diesel',
@@ -1919,6 +1929,7 @@ void main() {
       expect((await db.query("SELECT value FROM settings WHERE key='station_name'")).single['value'], originalStationName);
       expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
       expect(await db.query('PRAGMA foreign_key_check'), isEmpty);
+      expect(await db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='backup_manifest'"), isEmpty);
 
       // أعد إعداد الاختبارات اللاحقة إلى قيمها الأصلية.
       await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
