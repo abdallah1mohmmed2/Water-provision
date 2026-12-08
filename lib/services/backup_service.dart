@@ -641,7 +641,9 @@ class BackupService {
       final references = await db.rawQuery('PRAGMA foreign_key_list("$child")');
       for (final reference in references) {
         final parent = '${reference['table'] ?? ''}';
-        if (order.containsKey(parent) && order[parent]! >= order[child]!) {
+        // Self-referencing tables (accounts, payments, diesel movements) are
+        // ordered by their exported primary-key order and are validated by SQLite.
+        if (parent != child && order.containsKey(parent) && order[parent]! >= order[child]!) {
           throw StateError('ترتيب الجداول غير آمن: $child يعتمد على $parent');
         }
       }
