@@ -359,9 +359,9 @@ class BackupService {
             return {'valid': false, 'error': 'هوية المحطة داخل الإعدادات لا تطابق بيان النسخة'};
           }
         }
-      } else {
-        // Compatibility for older unencrypted DB backups: accept only when the
-        // station identity is embedded in settings and can be checked.
+      } else if (validateStationIdentity) {
+        // Compatibility for older backups: read the embedded UUID only when
+        // the caller explicitly requests station-identity validation.
         final identityRows = await db.query(
           'settings',
           columns: ['value'],
@@ -794,7 +794,7 @@ class BackupService {
       if (v is! List) throw StateError('النسخة ناقصة: $table');
     }
     await accounting.database.transaction((tx) async {
-      await _validatePortableIdentity(decoded, executor: tx);
+      await _validatePortableSystemType(decoded);
       await tx.execute('PRAGMA defer_foreign_keys = ON');
       await _validatePortableRows(tx, decoded);
       await _validatePortableForeignKeyOrder(tx);
@@ -823,10 +823,9 @@ class BackupService {
     });
   }
 
-  Future<void> _validatePortableIdentity(
-    Map<String, dynamic> decoded, {
-    DatabaseExecutor? executor,
-  }) async {
+  Future<void> _validatePortableSystemType(
+    Map<String, dynamic> decoded,
+  ) async {
     final incomingSettings = decoded['settings'];
     if (incomingSettings is! List) throw StateError('إعدادات المحطة غير موجودة في النسخة');
     String? incomingValue(String key) {
@@ -847,7 +846,7 @@ class BackupService {
   Future<Map<String, dynamic>> validatePortableJson(Uint8List bytes) async {
     try {
       final x = await compute(_decodePortableJsonBytes, bytes);
-      await _validatePortableIdentity(x);
+      await _validatePortableSystemType(x);
       for (final k in AccountingService.portableTables) {
         final v = x[k];
         if (v == null && AccountingService.optionalPortableTables.contains(k)) continue;
