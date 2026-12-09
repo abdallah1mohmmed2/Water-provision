@@ -12,14 +12,6 @@ String _firebaseDiagnosticMessage(
   final message = response['message']?.toString() ?? fallback;
   final status = response['firebaseHttpStatus'];
   final rawCode = response['firebaseErrorCode']?.toString() ?? '';
-  final safeCode = RegExp(r'^[A-Z0-9_]{1,80}
-String _firebaseDiagnosticMessage(
-  Map<String, dynamic> response,
-  String fallback,
-) {
-  final message = response['message']?.toString() ?? fallback;
-  final status = response['firebaseHttpStatus'];
-  final rawCode = response['firebaseErrorCode']?.toString() ?? '';
   final safeCode = RegExp(r'^[A-Z0-9_]{1,80}$').hasMatch(rawCode)
       ? rawCode
       : '';
