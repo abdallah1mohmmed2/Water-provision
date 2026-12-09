@@ -285,7 +285,7 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
     }
   }
 
-  // A central backup with no usable Firebase token must remain queued.
+  // A central backup with no signed-in account UID must remain queued.
   // Returning false asks WorkManager to retry with exponential backoff; the
   // dirty marker is deliberately left untouched. A personal Drive upload may
   // still proceed when its own authorization is available.
