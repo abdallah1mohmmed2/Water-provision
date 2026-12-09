@@ -496,8 +496,8 @@ class BackupService {
   Future<Map<String, dynamic>> restoreDatabaseFromFile(
     String source, {
     Directory? rollbackDirectory,
-    /// Supply only after authenticating the encrypted backup envelope. Plain
-    /// file-picker restores must leave this null.
+    /// Retained for compatibility with older callers. Station UUID is
+    /// descriptive metadata and is never an authorization or restore gate.
     String? trustedStationUuid,
     /// The authenticated central binding is authoritative on a clean device.
     /// When omitted, the current local database type remains authoritative.
@@ -526,38 +526,18 @@ class BackupService {
           !allowedSystemTypes.contains(trustedSystemType)) {
         throw StateError('نوع المنظومة الموثوق للاستعادة المركزية غير صالح');
       }
-      // Local file restores do not require the current device to have the
-      // same station UUID as the backup. Only encrypted central restores may
-      // supply trustedStationUuid and apply that explicit binding.
-      final originalStationUuid = await StationBackupIdentity.read(liveDb);
-      if (trustedStationUuid != null) {
-        final hasBusinessData = await hasStationBusinessData(liveDb);
-        // An empty installation may already have generated a throwaway local
-        // UUID (for example, by an earlier backup attempt). It can safely adopt
-        // the server identity only while it contains no station/business data.
-        if (hasBusinessData &&
-            (originalStationUuid == null ||
-                originalStationUuid != trustedStationUuid)) {
-          throw StateError('قاعدة هذا الجهاز تحتوي بيانات محطة بهوية مختلفة أو بلا هوية موثوقة؛ أُوقفت الاستعادة لمنع استبدال بيانات محطة أخرى');
-        }
-        if (hasBusinessData && originalSystemType != trustedSystemType) {
-          throw StateError('نوع المنظومة المحلية لا يطابق نوع المحطة المرتبطة بالحساب');
-        }
-      }
-      if (trustedStationUuid != null) {
-        // This only modifies the temporary candidate; the caller must have
-        // authenticated the envelope before supplying this identity.
-        await ensureBackupIdentityInDatabaseFile(source, trustedStationUuid);
-      }
+      // Station UUID is never compared with the current device during restore.
+      // The backup carries its own station metadata; only its system type and
+      // SQLite data integrity are relevant to the restore operation.
       final candidateCheck = await validateDatabaseFile(
         source,
         // A local restore adopts the backup's own system type and station
         // identity. SQLite structure/integrity checks still run; there is no
         // comparison against the currently installed station identity.
         expectedSystemType: trustedSystemType,
-        expectedStationUuid: trustedStationUuid,
-        allowMissingStationIdentity: trustedStationUuid == null,
-        validateStationIdentity: trustedStationUuid != null,
+        expectedStationUuid: null,
+        allowMissingStationIdentity: true,
+        validateStationIdentity: false,
       );
       if (candidateCheck['valid'] != true) {
         return {'restored': false, ...candidateCheck};
@@ -600,9 +580,9 @@ class BackupService {
         final stagedCheck = await validateDatabaseFile(
           staged.path,
           expectedSystemType: restoredSystemType,
-          expectedStationUuid: trustedStationUuid,
-          allowMissingStationIdentity: trustedStationUuid == null,
-          validateStationIdentity: trustedStationUuid != null,
+          expectedStationUuid: null,
+          allowMissingStationIdentity: true,
+          validateStationIdentity: false,
         );
         if (stagedCheck['valid'] != true) {
           throw StateError('${stagedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}');
@@ -614,9 +594,9 @@ class BackupService {
         final installedCheck = await validateDatabaseFile(
           dbPath,
           expectedSystemType: restoredSystemType,
-          expectedStationUuid: trustedStationUuid,
-          allowMissingStationIdentity: trustedStationUuid == null,
-          validateStationIdentity: trustedStationUuid != null,
+          expectedStationUuid: null,
+          allowMissingStationIdentity: true,
+          validateStationIdentity: false,
         );
         if (installedCheck['valid'] != true) {
           throw StateError('${installedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}');
@@ -657,8 +637,8 @@ class BackupService {
           final restoredCheck = await validateDatabaseFile(
             dbPath,
             expectedSystemType: originalSystemType,
-            expectedStationUuid: originalStationUuid,
-            allowMissingStationIdentity: originalStationUuid == null,
+            expectedStationUuid: null,
+            allowMissingStationIdentity: true,
             validateStationIdentity: false,
           );
           if (restoredCheck['valid'] != true) {
