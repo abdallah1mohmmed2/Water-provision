@@ -31,6 +31,7 @@ import '../services/erp_alert_audio_service.dart';
 import '../services/irrigation_time_voice_service.dart';
 import '../core/period_ranges.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pdf/pdf.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter/material.dart';
@@ -18430,15 +18431,15 @@ class _BackupState extends State<BackupPage> {
     if (mounted) setState(() => automaticBackupEnabled = false);
     msg('تم إيقاف النسخ التلقائي دون حذف النسخ الموجودة في Drive.');
   }
-  /// Restore the signed-in account's server-owned station onto this device.
-  /// The server identity is resolved before any local UUID is trusted.
+  /// Restore a selected system type from the signed-in Firebase account folder.
+  /// UID selects the account folder; station UUID is descriptive metadata only.
   Future<void> restoreCentralBackupToThisDevice() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
-        title: const Text('استعادة محطة الحساب على هذا الجهاز'),
+        title: const Text('استعادة نسخة الحساب المركزي'),
         content: const Text(
-          'سيجلب التطبيق أولاً هوية المحطة المرتبطة بحساب Firebase، ثم ينزّل النسخة المركزية ويفك تشفيرها ويفحصها قبل الاستبدال. ستُنشأ نقطة رجوع تلقائية لقاعدة البيانات الحالية. تحتاج كلمة مرور النسخة الاحتياطية.',
+          'سينزّل التطبيق النسخة المركزية من مجلد حساب Firebase الحالي ونوع المنظومة المحدد، ثم يفك تشفيرها ويفحص سلامة قاعدة البيانات قبل الاستبدال. ستُنشأ نقطة رجوع تلقائية للبيانات الحالية. تحتاج كلمة مرور النسخة الاحتياطية.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
@@ -18448,71 +18449,50 @@ class _BackupState extends State<BackupPage> {
     ) ?? false;
     if (!confirmed) return;
 
-    setState(() { busy = true; driveProgressMessage = 'التحقق من هوية المحطة المرتبطة بالحساب…'; });
+    setState(() { busy = true; driveProgressMessage = 'تحديد حساب النسخ المركزي…'; });
     File? encryptedFile;
     File? decryptedFile;
     try {
-      final binding = await centralBackupApi.getStationBinding();
-      final stationUuid = binding['stationUuid']!;
-      final systemType = binding['systemType']!;
-
-      // Resolve the Firebase-owned binding before touching the local identity.
-      // A populated device must never be silently adopted by another
-      // station/account. An empty installation may replace a throwaway UUID.
-      final localDb = await widget.r.accounting.database.db;
-      final localUuid = await StationBackupIdentity.read(localDb);
-      final localHasBusinessData =
-          await service.hasStationBusinessData(localDb);
-      if (localHasBusinessData &&
-          (localUuid == null || localUuid != stationUuid)) {
-        throw StateError('قاعدة هذا الجهاز تحتوي بيانات محطة بهوية مختلفة أو بلا هوية موثوقة؛ لن نستبدل بيانات محطة أخرى');
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null || uid.trim().isEmpty) {
+        throw StateError('يجب تسجيل الدخول إلى حساب Firebase قبل استعادة النسخة المركزية');
       }
-      if (localHasBusinessData) {
-        final localSettings = await widget.r.settings();
-        if ((localSettings['system_type'] ?? 'diesel') != systemType) {
-          throw StateError('نوع المنظومة المحلية لا يطابق نوع المحطة المرتبطة بحساب Firebase');
-        }
+      final config = await widget.r.settings();
+      final systemType = config['system_type'] ?? 'diesel';
+      if (!{'diesel', 'solar', 'equivalent_hybrid'}.contains(systemType)) {
+        throw StateError('نوع المنظومة الحالي غير صالح للاستعادة المركزية');
       }
-
       final password = await _requestBackupPassword(confirm: false);
       if (password == null) return;
 
       if (mounted) setState(() => driveProgressMessage = 'تنزيل النسخة المركزية…');
-      final downloadedEncryptedFile =
-          await centralBackupApi.downloadEncryptedBackup(
-        stationUuid: stationUuid,
+      encryptedFile = await centralBackupApi.downloadEncryptedBackup(
+        uid: uid,
         systemType: systemType,
       );
-      encryptedFile = downloadedEncryptedFile;
       final tempDir = await getTemporaryDirectory();
       decryptedFile = File(
         '${tempDir.path}/saqia-central-restore-${DateTime.now().microsecondsSinceEpoch}.db',
       );
-      if (mounted) setState(() => driveProgressMessage = 'فك التشفير وفحص هوية النسخة…');
-      final envelope = await encryption.decryptDatabase(
-        source: downloadedEncryptedFile,
+      if (mounted) setState(() => driveProgressMessage = 'فك التشفير وفحص سلامة النسخة…');
+      await encryption.decryptDatabase(
+        source: encryptedFile,
         destination: decryptedFile,
         password: password,
-        expectedStationUuid: stationUuid,
         expectedSystemType: systemType,
       );
-      if (envelope['station_uuid'] != stationUuid ||
-          envelope['system_type'] != systemType) {
-        throw StateError('هوية الحزمة المشفرة لا تطابق ربط حسابك بالمحطة');
-      }
-      if (mounted) setState(() => driveProgressMessage = 'إنشاء نقطة الرجوع واستعادة قاعدة المحطة…');
+      if (mounted) setState(() => driveProgressMessage = 'إنشاء نقطة الرجوع واستعادة قاعدة البيانات…');
       final result = await service.restoreDatabaseFromFile(
         decryptedFile.path,
-        trustedStationUuid: stationUuid,
         trustedSystemType: systemType,
       );
       if (result['restored'] != true) {
         throw StateError('${result['error'] ?? 'تعذرت استعادة النسخة المركزية'}');
       }
       await load();
-      msg('تمت استعادة محطة الحساب بنجاح. أغلق التطبيق وافتحه مجدداً لتحديث جميع الشاشات بهوية المحطة المستعادة.');
+      msg('تمت استعادة النسخة المركزية للحساب بنجاح. أغلق التطبيق وافتحه مجدداً لتحديث جميع الشاشات.');
     } catch (e) {
-      msg('تعذرت استعادة المحطة من النسخة المركزية: ${friendlyError(e)}');
+      msg('تعذرت استعادة النسخة المركزية: ${friendlyError(e)}');
     } finally {
       for (final file in [encryptedFile, decryptedFile]) {
         if (file != null && await file.exists()) {
@@ -18549,7 +18529,6 @@ class _BackupState extends State<BackupPage> {
 
   Future<Map<String, dynamic>?> _choosePersonalDriveBackup(
     List<Map<String, dynamic>> backups,
-    String currentStationUuid,
   ) {
     return showDialog<Map<String, dynamic>>(
       context: context,
@@ -18562,8 +18541,8 @@ class _BackupState extends State<BackupPage> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
-                'وجد التطبيق نسخًا في حسابك. اختر النسخة التي رفعتها لهذه المحطة. '
-                'سيتم فك تشفيرها وفحص نوع المنظومة وهوية النسخة قبل استبدال البيانات.',
+                'وجد التطبيق نسخًا في حساب Drive الشخصي. اختر النسخة المطلوبة. '
+                'سيتم فك تشفيرها وفحص سلامة قاعدة البيانات ونوع المنظومة قبل استبدال البيانات، دون اشتراط تطابق معرّف المحطة.',
                 style: TextStyle(fontSize: 12, height: 1.45),
               ),
               const SizedBox(height: 10),
@@ -18575,9 +18554,7 @@ class _BackupState extends State<BackupPage> {
                     final item = backups[index];
                     final name = '${item['name'] ?? 'نسخة Drive'}';
                     final description = '${item['description'] ?? ''}';
-                    final uuidMatch = RegExp(r'station_uuid=([^;\s]+)').firstMatch(description);
-                    final stationUuid = uuidMatch?.group(1) ?? '';
-                    final stationMatch = RegExp(r'station_name=(.*?);\s*system_type=').firstMatch(description);
+                    final stationMatch = RegExp(r'station_name=(.*?);\\s*system_type=').firstMatch(description);
                     final stationName = stationMatch?.group(1)?.trim();
                     final typeMatch = RegExp(r'system_type=([^;\\s]+)').firstMatch(description);
                     final systemType = typeMatch?.group(1) ?? 'غير محدد';
@@ -18585,17 +18562,16 @@ class _BackupState extends State<BackupPage> {
                     final dateText = modified == null
                         ? '${item['modifiedTime'] ?? 'تاريخ غير متوفر'}'
                         : DateFormat('yyyy/MM/dd  HH:mm').format(modified.toLocal());
-                    final sameIdentity = stationUuid.isNotEmpty && stationUuid == currentStationUuid;
                     return ListTile(
                       dense: true,
-                      leading: Icon(
-                        sameIdentity ? Icons.verified_user_outlined : Icons.backup_outlined,
-                        color: sameIdentity ? Colors.green : _reportOrange,
+                      leading: const Icon(Icons.backup_outlined),
+                      title: Text(
+                        stationName?.isNotEmpty == true ? stationName! : name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
-                      title: Text(stationName?.isNotEmpty == true ? stationName! : name,
-                          maxLines: 2, overflow: TextOverflow.ellipsis),
                       subtitle: Text(
-                        '$dateText\\nالنوع: $systemType • ${sameIdentity ? 'هوية المحطة الحالية' : 'نسخة بهوية محفوظة أخرى'}',
+                        '$dateText\\nالنوع: $systemType',
                         style: const TextStyle(fontSize: 11),
                       ),
                       isThreeLine: true,
@@ -18623,9 +18599,7 @@ class _BackupState extends State<BackupPage> {
       builder: (d) => AlertDialog(
         title: const Text('استعادة نسخة من Drive'),
         content: const Text(
-          'سيبحث التطبيق في نسخ Drive الشخصية لهذا الحساب، وليس فقط عن النسخ التي تحمل معرّف المحطة الحالي. '
-          'بعد اختيار النسخة، سيتحقق من كلمة المرور ونوع المنظومة وسلامة قاعدة البيانات وهوية النسخة. '
-          'لن تُستبدل البيانات إلا بعد التحقق، وستُنشأ نقطة رجوع تلقائية. هل تريد المتابعة؟',
+          'سيبحث التطبيق في نسخ Drive الشخصية لهذا الحساب. بعد اختيار النسخة، سيتحقق من كلمة المرور وسلامة قاعدة البيانات ونوع المنظومة المدعوم دون اشتراط تطابق معرّف المحطة. لن تُستبدل البيانات إلا بعد التحقق، وستُنشأ نقطة رجوع تلقائية. هل تريد المتابعة؟',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
@@ -18644,49 +18618,20 @@ class _BackupState extends State<BackupPage> {
     File? decrypted;
     try {
       final authorization = await driveAuthorization.authorize();
-      final db = await widget.r.accounting.database.db;
-      final currentStationUuid = await StationBackupIdentity.ensure(db);
-      final config = await widget.r.settings();
-      final expectedSystemType = config['system_type'] ?? 'diesel';
       final backups = await driveApi.listBackups(authorization.token);
       if (backups.isEmpty) {
         msg('لم يعثر التطبيق على ملفات نسخ شخصية في مجلد SaqiaPersonalBackups لهذا الحساب.');
         return;
       }
 
-      final selected = await _choosePersonalDriveBackup(backups, currentStationUuid);
+      final selected = await _choosePersonalDriveBackup(backups);
       if (selected == null) return;
-
       final description = '${selected['description'] ?? ''}';
-      final selectedUuidMatch = RegExp(r'station_uuid=([^;\s]+)').firstMatch(description);
-      final selectedUuid = selectedUuidMatch?.group(1);
+      final typeMatch = RegExp(r'system_type=([^;\\s]+)').firstMatch(description);
+      final expectedSystemType = typeMatch?.group(1);
       final fileId = selected['id'] as String?;
       if (fileId == null || fileId.isEmpty) {
         throw StateError('ملف النسخة المختارة لا يحتوي معرّف Drive صالحًا');
-      }
-
-      if (selectedUuid != null && selectedUuid != currentStationUuid) {
-        final adoptConfirmed = await showDialog<bool>(
-          context: context,
-          builder: (d) => AlertDialog(
-            title: const Text('تأكيد هوية النسخة'),
-            content: Text(
-              'النسخة المختارة تحمل معرّف محطة مختلفًا عن المعرّف الحالي. '
-              'إذا كانت هذه هي النسخة التي رفعتها لهذه المحطة قبل تغيّر المعرّف، فمتابعة الاستعادة ستعيد قاعدة البيانات ومعرّفها المحفوظ معًا. '
-              'لن يتم اعتماد الهوية إلا بعد نجاح فك التشفير والتحقق.\\n\\n'
-              'معرّف النسخة: $selectedUuid\\nمعرّف الجهاز الحالي: $currentStationUuid',
-            ),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('رجوع')),
-              FilledButton(
-                onPressed: () => Navigator.pop(d, true),
-                style: FilledButton.styleFrom(backgroundColor: _reportOrange),
-                child: const Text('هذه نسختي، متابعة'),
-              ),
-            ],
-          ),
-        ) ?? false;
-        if (!adoptConfirmed) return;
       }
 
       final password = await _requestBackupPassword(confirm: false);
@@ -18696,25 +18641,17 @@ class _BackupState extends State<BackupPage> {
         fileId: fileId,
       );
       decrypted = File('${downloaded.path}.decrypted.db');
-      final decryptedMetadata = await encryption.decryptDatabase(
+      await encryption.decryptDatabase(
         source: downloaded,
         destination: decrypted,
         password: password,
         expectedSystemType: expectedSystemType,
       );
-      final recoveredUuid = '${decryptedMetadata['station_uuid'] ?? ''}'.trim();
-      if (recoveredUuid.isEmpty) {
-        throw StateError('النسخة المفكوكة لا تحتوي معرّف محطة صالحًا');
-      }
-      if (selectedUuid != null && selectedUuid != recoveredUuid) {
-        throw StateError('معرّف النسخة داخل التشفير لا يطابق بيانات ملف Drive؛ أُوقفت الاستعادة للحماية');
-      }
 
-      await service.ensureBackupIdentityInDatabaseFile(decrypted.path, recoveredUuid);
       final validation = await service.validateDatabaseFile(
         decrypted.path,
-        expectedSystemType: expectedSystemType,
-        expectedStationUuid: recoveredUuid,
+        allowMissingStationIdentity: true,
+        validateStationIdentity: false,
       );
       if (validation['valid'] != true) {
         throw StateError('${validation['error'] ?? 'النسخة المنزّلة غير صالحة'}');
@@ -18722,15 +18659,12 @@ class _BackupState extends State<BackupPage> {
       final result = await service.restoreDatabaseFromFile(
         decrypted.path,
         rollbackDirectory: await getTemporaryDirectory(),
-        // The UUID came from the authenticated AES-GCM envelope above. This
-        // permits restoring this station's backup onto a replacement device.
-        trustedStationUuid: recoveredUuid,
       );
       if (result['restored'] != true) {
         throw StateError('${result['error'] ?? 'فشلت الاستعادة'}');
       }
       if (mounted) setState(() => driveAccount = authorization.email);
-      msg('تم استعادة النسخة المختارة بنجاح والتحقق من قاعدة البيانات. تم اعتماد هوية المحطة الموجودة داخل النسخة.');
+      msg('تم استعادة النسخة المختارة بنجاح والتحقق من سلامة قاعدة البيانات ونوع المنظومة.');
       await load();
     } catch (e) {
       msg('تعذر استعادة نسخة Drive: ${friendlyError(e)}');
