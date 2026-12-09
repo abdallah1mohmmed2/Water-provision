@@ -264,7 +264,7 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
     }
   }
 
-  String? firebaseToken;
+  String? firebaseUid;
   if (centralDue) {
     try {
       if (Firebase.apps.isEmpty) {
@@ -272,9 +272,9 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
         if (options == null) throw StateError('إعداد Firebase للمحطة غير متوفر');
         await Firebase.initializeApp(options: options);
       }
-      firebaseToken = await FirebaseAuth.instance.currentUser?.getIdToken();
-      if (firebaseToken == null || firebaseToken.isEmpty) {
-        throw StateError('جلسة Firebase غير متاحة؛ سجّل الدخول ثم أعد المحاولة');
+      firebaseUid = FirebaseAuth.instance.currentUser?.uid;
+      if (firebaseUid == null || firebaseUid.isEmpty) {
+        throw StateError('لا يوجد حساب Firebase مسجل الدخول؛ سجّل الدخول ثم أعد المحاولة');
       }
     } catch (error) {
       await _secureStorage.write(
@@ -289,16 +289,16 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
   // Returning false asks WorkManager to retry with exponential backoff; the
   // dirty marker is deliberately left untouched. A personal Drive upload may
   // still proceed when its own authorization is available.
-  if (centralDue && firebaseToken == null &&
+  if (centralDue && firebaseUid == null &&
       (!personalDue || driveToken == null)) {
     return false;
   }
 
   // Do not create/upload a snapshot unless at least one destination can run.
   if (!personalDue || driveToken == null) {
-    if (!centralDue || firebaseToken == null) return true;
+    if (!centralDue || firebaseUid == null) return true;
   }
-  if (personalDue && driveToken == null && (!centralDue || firebaseToken == null)) {
+  if (personalDue && driveToken == null && (!centralDue || firebaseUid == null)) {
     return true;
   }
 
@@ -309,29 +309,8 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
   File? snapshot;
   File? encrypted;
   try {
-    // Existing accounts resolve the immutable station UUID/type from the
-    // central registry before this device is allowed to mint a local UUID.
-    Map<String, String>? serverBinding;
-    if (centralDue && firebaseToken != null) {
-      try {
-        serverBinding = await central.getStationBinding(idToken: firebaseToken);
-      } on CentralAppsScriptBackupException catch (error) {
-        // A missing binding is the first-device claim path. The bridge's
-        // ALLOWED_UIDS allowlist decides whether this manually provisioned
-        // Firebase account may create its one station binding on upload.
-        if (error.code != 'STATION_BINDING_NOT_FOUND') rethrow;
-      }
-      final binding = serverBinding;
-      if (binding != null) {
-        await database.transaction((tx) async {
-          await backup.adoptCentralStationBinding(
-            tx,
-            stationUuid: binding['stationUuid']!,
-            systemType: binding['systemType']!,
-          );
-        });
-      }
-    }
+    // Station UUID remains local backup metadata only. It is not sent to the
+    // central bridge and does not determine which account folder is accessed.
     final stationUuid = await StationBackupIdentity.ensure(await database.db);
     final configRows = await database.query(
       'settings', columns: ['key', 'value'],
@@ -342,11 +321,6 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
     };
     final systemType = config['system_type'] ?? 'diesel';
     final stationName = config['station_name'] ?? 'المحطة';
-    if (serverBinding != null &&
-        (stationUuid != serverBinding['stationUuid'] ||
-            systemType != serverBinding['systemType'])) {
-      throw StateError('لم يتم اعتماد هوية المحطة المركزية بأمان؛ أُوقف الرفع');
-    }
     snapshot = await backup.createDatabaseBackup();
     encrypted = File('${snapshot.path}.saqia');
     await BackupEncryptionService().encryptDatabase(
@@ -383,12 +357,11 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
       );
     }
 
-    if (centralDue && firebaseToken != null) {
+    if (centralDue && firebaseUid != null) {
       final uploaded = await central.uploadEncryptedBackup(
         file: encrypted,
-        stationUuid: stationUuid,
+        uid: firebaseUid,
         systemType: systemType,
-        idToken: firebaseToken,
       );
       await database.clearCentralBackupDirtyIfUnchanged(capturedCentral);
       await database.insert('backup_records', {
@@ -407,7 +380,7 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
       // Keep personal dirty state to retry when the user reconnects Drive.
       return true;
     }
-    if (centralDue && firebaseToken == null) {
+    if (centralDue && firebaseUid == null) {
       // Keep central dirty state; a later WorkManager retry/app resume will
       // attempt again without requiring the personal marker to still exist.
       return false;
