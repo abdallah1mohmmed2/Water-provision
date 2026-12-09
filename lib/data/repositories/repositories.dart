@@ -3666,7 +3666,8 @@ class StationRepository {
               ? await _balanceSql()
               : """
                 b.opening_balance+b.carried_balance
-                +COALESCE((SELECT SUM(md.amount) FROM beneficiary_manual_debts md
+                +COALESCE((SELECT SUM(CASE WHEN COALESCE(md.party_owes_station,1)=1
+                    THEN md.amount ELSE -md.amount END) FROM beneficiary_manual_debts md
                   WHERE md.beneficiary_id=b.id AND md.status='posted' AND md.date<?),0)
                 +COALESCE((SELECT SUM(i.total_amount) FROM irrigations i
                   WHERE i.beneficiary_id=b.id AND i.status!='cancelled' AND i.date<?),0)
