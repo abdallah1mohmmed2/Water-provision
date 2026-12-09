@@ -2,41 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
-import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
-String _firebaseDiagnosticMessage(
-  Map<String, dynamic> response,
-  String fallback,
-) {
-  final message = response['message']?.toString() ?? fallback;
-  final status = response['firebaseHttpStatus'];
-  final rawCode = response['firebaseErrorCode']?.toString() ?? '';
-  final safeCode = RegExp(r'^[A-Z0-9_]{1,80}$').hasMatch(rawCode)
-      ? rawCode
-      : '';
-  final details = <String>[
-    if (status is num) 'Firebase HTTP: ${status.toInt()}',
-    if (safeCode.isNotEmpty) 'Firebase: $safeCode',
-  ];
-  final tokenInfo = response['tokenDiagnostics'];
-  if (tokenInfo is Map) {
-    final parts = tokenInfo['jwtPartCount'];
-    final length = tokenInfo['tokenLength'];
-    final decoded = tokenInfo['payloadDecoded'];
-    final audienceMatch = tokenInfo['audienceMatchesExpectedProject'];
-    final issuerMatch = tokenInfo['issuerMatchesExpectedProject'];
-    final expired = tokenInfo['expired'];
-    details.add('Token shape: parts=${parts ?? '?'}; length=${length ?? '?'}; payloadDecoded=${decoded == true}');
-    details.add('Token project match: aud=${audienceMatch == true}; iss=${issuerMatch == true}');
-    if (expired is bool) details.add('Token expired: ${expired ? 'yes' : 'no'}');
-    final aud = tokenInfo['audience'];
-    if (aud is String && aud.isNotEmpty) details.add('Token aud: ${aud.substring(0, aud.length > 100 ? 100 : aud.length)}');
-  }
-  return details.isEmpty ? message : '$message (${details.join(', ')})';
-}
-
-/// Authenticated client for the deployed Apps Script central backup bridge.
+/// UID-namespaced client for the deployed Apps Script central backup bridge.
 /// The bridge stores encrypted .saqia packages as opaque bytes.
 class CentralAppsScriptBackupApi {
   CentralAppsScriptBackupApi({http.Client? client})
@@ -55,42 +23,6 @@ class CentralAppsScriptBackupApi {
     'solar',
     'equivalent_hybrid',
   };
-
-  String? _activeToken;
-
-  Future<String> _token(String? supplied, String message) async {
-    final token = _activeToken ??
-        supplied ??
-        await FirebaseAuth.instance.currentUser?.getIdToken();
-    if (token == null || token.isEmpty) throw StateError(message);
-    return token;
-  }
-
-  /// Retries once with a forced refresh only after the bridge explicitly
-  /// rejects the ID token. Network failures never trigger forced refresh.
-  Future<Map<String, dynamic>> _postAuthenticatedJson(
-    Map<String, Object?> payload, {
-    required String operation,
-  }) async {
-    final decoded = await _postJson(payload, operation: operation);
-    if (decoded['status'] != 'error' ||
-        decoded['code'] != 'FIREBASE_TOKEN_REJECTED') {
-      return decoded;
-    }
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) {
-      throw CentralAppsScriptBackupException(
-        'FIREBASE_TOKEN_REJECTED',
-        'رفض Firebase رمز الجلسة ولا توجد جلسة مستخدم لتحديثها',
-      );
-    }
-    final refreshedToken = await user.getIdToken(true);
-    if (refreshedToken == null || refreshedToken.isEmpty) {
-      throw StateError('تعذر تحديث رمز جلسة Firebase بعد رفض الرمز السابق');
-    }
-    _activeToken = refreshedToken;
-    return _postJson({...payload, 'idToken': refreshedToken}, operation: operation);
-  }
 
   /// Posts JSON without automatically following Google's POST redirect.
   /// Apps Script ContentService redirects the response body to a
@@ -135,52 +67,13 @@ class CentralAppsScriptBackupApi {
     return decoded;
   }
 
-  /// Resolves the account's immutable server-owned station identity.
-  /// Call this before generating any local station UUID on a clean device.
-  Future<Map<String, String>> getStationBinding({String? idToken}) async {
-    final token = await _token(
-      idToken,
-      'يلزم تسجيل الدخول إلى حساب Firebase أولاً',
-    );
-    final decoded = await _postAuthenticatedJson(
-      {'action': 'getStationBinding', 'idToken': token},
-      operation: 'التحقق من هوية المحطة',
-    );
-    if (decoded['status'] != 'success') {
-      throw CentralAppsScriptBackupException(
-        '${decoded['code'] ?? 'BINDING_LOOKUP_FAILED'}',
-        _firebaseDiagnosticMessage(decoded, 'تعذر العثور على محطة مرتبطة بهذا الحساب'),
-      );
-    }
-
-    final stationUuid =
-        '${decoded['stationUuid'] ?? ''}'.trim().toLowerCase();
-    final systemType = '${decoded['systemType'] ?? ''}'.trim();
-    final validUuid = RegExp(
-      r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$',
-    ).hasMatch(stationUuid);
-    if (!validUuid || !_allowedSystemTypes.contains(systemType)) {
-      throw StateError('أعاد الخادم هوية محطة أو نوع منظومة غير صالح');
-    }
-    return {
-      'stationUuid': stationUuid,
-      'systemType': systemType,
-    };
-  }
-
   Future<Map<String, dynamic>> uploadEncryptedBackup({
     required File file,
-    required String stationUuid,
+    required String uid,
     required String systemType,
-    String? idToken,
   }) async {
     if (!_allowedSystemTypes.contains(systemType)) {
       throw StateError('نوع المنظومة غير صالح للنسخ المركزي');
-    }
-    if (!RegExp(
-      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-    ).hasMatch(stationUuid)) {
-      throw StateError('معرّف المحطة غير صالح');
     }
     if (!await file.exists()) {
       throw StateError('ملف النسخة المشفرة غير موجود');
@@ -191,15 +84,11 @@ class CentralAppsScriptBackupApi {
       throw StateError('حجم النسخة يتجاوز حد الرفع المركزي 15 ميجابايت');
     }
     final digest = sha256.convert(bytes).toString();
-    final token = await _token(
-      idToken,
-      'يلزم تسجيل الدخول إلى حساب Firebase قبل النسخ المركزي',
-    );
-    final decoded = await _postAuthenticatedJson(
+    final accountUid = _validateUid(uid);
+    final decoded = await _postJson(
       {
         'action': 'upload',
-        'idToken': token,
-        'stationUuid': stationUuid,
+        'uid': accountUid,
         'systemType': systemType,
         'fileName': baseSnapshotName,
         'fileBase64': base64Encode(bytes),
@@ -210,7 +99,7 @@ class CentralAppsScriptBackupApi {
     if (decoded['status'] != 'success') {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'UPLOAD_FAILED'}',
-        'رفض جسر النسخ المركزي الطلب: ${_firebaseDiagnosticMessage(decoded, 'استجابة غير صالحة')}',
+        'رفض جسر النسخ المركزي الطلب: ${decoded['message'] ?? 'استجابة غير صالحة'}',
       );
     }
     final fileId = decoded['fileId'];
@@ -229,43 +118,39 @@ class CentralAppsScriptBackupApi {
   /// Downloads the base snapshot and falls back to the newest archive only
   /// when the bridge explicitly reports a stored checksum failure.
   Future<File> downloadEncryptedBackup({
-    required String stationUuid,
+    required String uid,
     required String systemType,
-    String? idToken,
   }) async {
     try {
       return await _downloadNamed(
-        stationUuid: stationUuid,
+        uid: uid,
         systemType: systemType,
         fileName: baseSnapshotName,
-        idToken: idToken,
       );
     } on CentralAppsScriptBackupException catch (error) {
       if (error.code != 'STORED_FILE_CORRUPTED') rethrow;
       return _downloadNamed(
-        stationUuid: stationUuid,
+        uid: uid,
         systemType: systemType,
         latestArchive: true,
-        idToken: idToken,
       );
     }
   }
 
   Future<List<Map<String, dynamic>>> listArchives({
-    required String stationUuid,
+    required String uid,
     required String systemType,
-    String? idToken,
   }) async {
-    final token = await _token(idToken, 'يلزم تسجيل الدخول إلى حساب Firebase أولاً');
-    final decoded = await _postAuthenticatedJson({
-      'action': 'listArchives', 'idToken': token,
-      'stationUuid': stationUuid, 'systemType': systemType,
+    final decoded = await _postJson({
+      'action': 'listArchives',
+      'uid': _validateUid(uid),
+      'systemType': systemType,
     }, operation: 'عرض أرشيف النسخ');
-    if (decoded['status'] != 'success' || decoded['stationUuid'] != stationUuid ||
+    if (decoded['status'] != 'success' ||
         decoded['systemType'] != systemType || decoded['archives'] is! List) {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'ARCHIVE_LIST_FAILED'}',
-        _firebaseDiagnosticMessage(decoded, 'تعذر قراءة أرشيف النسخ المركزي'),
+        '${decoded['message'] ?? 'تعذر قراءة أرشيف النسخ المركزي'}',
       );
     }
     return (decoded['archives'] as List)
@@ -275,28 +160,24 @@ class CentralAppsScriptBackupApi {
   }
 
   Future<File> _downloadNamed({
-    required String stationUuid,
+    required String uid,
     required String systemType,
     String? fileName,
     bool latestArchive = false,
-    String? idToken,
   }) async {
-    if (!_allowedSystemTypes.contains(systemType) || !RegExp(
-      r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
-    ).hasMatch(stationUuid)) {
-      throw StateError('هوية المحطة أو نوع المنظومة غير صالح للتنزيل');
+    if (!_allowedSystemTypes.contains(systemType)) {
+      throw StateError('نوع المنظومة غير صالح للتنزيل');
     }
-    final token = await _token(idToken, 'يلزم تسجيل الدخول إلى حساب Firebase أولاً');
-    final decoded = await _postAuthenticatedJson({
+    final decoded = await _postJson({
       'action': latestArchive ? 'downloadLatestArchive' : 'download',
-      'idToken': token, 'stationUuid': stationUuid, 'systemType': systemType,
+      'uid': _validateUid(uid), 'systemType': systemType,
       if (!latestArchive) 'fileName': fileName,
     }, operation: latestArchive ? 'تنزيل أحدث أرشيف' : 'تنزيل النسخة');
 
     if (decoded['status'] == 'error') {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'DOWNLOAD_FAILED'}',
-        _firebaseDiagnosticMessage(decoded, 'رفض الخادم تنزيل النسخة'),
+        '${decoded['message'] ?? 'رفض الخادم تنزيل النسخة'}',
       );
     }
     if (decoded['status'] == 'not_found') {
@@ -308,9 +189,9 @@ class CentralAppsScriptBackupApi {
     final validName = latestArchive
         ? RegExp(r'^archive_[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.saqia$').hasMatch(returnedName)
         : returnedName == fileName;
-    if (decoded['status'] != 'success' || decoded['stationUuid'] != stationUuid ||
+    if (decoded['status'] != 'success' ||
         decoded['systemType'] != systemType || !validName) {
-      throw StateError('رفض الخادم النسخة أو لم تتطابق هويتها مع الحساب');
+      throw StateError('رفض الخادم النسخة أو لم يطابق نوع المنظومة المطلوب');
     }
     final encoded = decoded['fileBase64'];
     if (encoded is! String || encoded.isEmpty) throw StateError('ملف النسخة المركزية فارغ');
@@ -336,6 +217,14 @@ class CentralAppsScriptBackupApi {
       if (await file.exists()) await file.delete();
       rethrow;
     }
+  }
+
+  String _validateUid(String value) {
+    final uid = value.trim();
+    if (!RegExp(r'^[A-Za-z0-9_-]{1,128}$').hasMatch(uid)) {
+      throw StateError('معرّف حساب Firebase غير صالح');
+    }
+    return uid;
   }
 
   void close() => _client.close();
