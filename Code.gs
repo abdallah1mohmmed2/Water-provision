@@ -60,6 +60,7 @@ function doGet() {
 
 function doPost(e) {
   let uidForLog = 'unknown';
+  let tokenForDiagnostics = '';
   try {
     if (!e || !e.postData || !e.postData.contents) {
       throw new Error('EMPTY_REQUEST');
@@ -79,6 +80,7 @@ function doPost(e) {
 
     const idToken = String(request.idToken || '').trim();
     if (!idToken || idToken.length > 10000) throw new Error('MISSING_ID_TOKEN');
+    tokenForDiagnostics = idToken;
 
     const props = PropertiesService.getScriptProperties();
     const apiKey = requiredProperty_(props, 'FIREBASE_WEB_API_KEY');
@@ -184,6 +186,9 @@ function doPost(e) {
     if (error && error.firebaseErrorCode) {
       response.firebaseErrorCode = error.firebaseErrorCode;
     }
+    if (code === 'FIREBASE_TOKEN_REJECTED' && tokenForDiagnostics) {
+      response.tokenDiagnostics = inspectFirebaseTokenShape_(tokenForDiagnostics);
+    }
     if (code === 'STORED_FILE_CORRUPTED' && error && error.fileName) {
       response.fileName = error.fileName;
     }
@@ -192,6 +197,44 @@ function doPost(e) {
 }
 
 /* -------------------- Authentication & Rate Limiting ------------------ */
+
+/**
+ * Diagnostic only: decode untrusted JWT claims to inspect token shape/project.
+ * This NEVER authenticates the token. Firebase accounts:lookup remains the
+ * sole verification step. Never return/log token body, signature, UID or email.
+ */
+function inspectFirebaseTokenShape_(token) {
+  const parts = String(token || '').split('.');
+  const result = {
+    tokenLength: String(token || '').length,
+    jwtPartCount: parts.length,
+    payloadDecoded: false,
+    audienceMatchesExpectedProject: false,
+    issuerMatchesExpectedProject: false,
+    expired: null,
+  };
+  if (parts.length !== 3 || !parts[1]) return result;
+  try {
+    const bytes = Utilities.base64DecodeWebSafe(parts[1]);
+    const payload = JSON.parse(Utilities.newBlob(bytes).getDataAsString('UTF-8'));
+    result.payloadDecoded = true;
+    const expectedProject = 'manzoma-ststion';
+    const aud = typeof payload.aud === 'string' ? payload.aud : '';
+    const iss = typeof payload.iss === 'string' ? payload.iss : '';
+    result.audience = aud.slice(0, 120);
+    result.issuer = iss.slice(0, 160);
+    result.audienceMatchesExpectedProject = aud === expectedProject;
+    result.issuerMatchesExpectedProject = iss ===
+      'https://securetoken.google.com/' + expectedProject;
+    if (typeof payload.exp === 'number') {
+      result.expired = payload.exp <= Math.floor(Date.now() / 1000);
+      result.expiresAtUnix = payload.exp;
+    }
+  } catch (_) {
+    // Keep only shape indicators; malformed token data is never echoed.
+  }
+  return result;
+}
 
 function firebaseUpstreamErrorCode_(payload) {
   const error = payload && payload.error ? payload.error : {};
