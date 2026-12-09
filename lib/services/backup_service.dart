@@ -382,9 +382,6 @@ class BackupService {
   Future<Map<String, dynamic>> restoreDatabaseFromFile(
     String source, {
     Directory? rollbackDirectory,
-    /// Retained for compatibility with older callers. Station UUID is
-    /// descriptive metadata and is never an authorization or restore gate.
-    String? trustedStationUuid,
     /// Optional expected type selected from the account's central type folder.
     /// Local file restores omit it and adopt the backup's own system type.
     String? trustedSystemType,
