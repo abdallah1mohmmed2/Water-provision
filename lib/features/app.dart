@@ -18554,9 +18554,9 @@ class _BackupState extends State<BackupPage> {
                     final item = backups[index];
                     final name = '${item['name'] ?? 'نسخة Drive'}';
                     final description = '${item['description'] ?? ''}';
-                    final stationMatch = RegExp(r'station_name=(.*?);\\s*system_type=').firstMatch(description);
+                    final stationMatch = RegExp(r'station_name=(.*?);\s*system_type=').firstMatch(description);
                     final stationName = stationMatch?.group(1)?.trim();
-                    final typeMatch = RegExp(r'system_type=([^;\\s]+)').firstMatch(description);
+                    final typeMatch = RegExp(r'system_type=([^;\s]+)').firstMatch(description);
                     final systemType = typeMatch?.group(1) ?? 'غير محدد';
                     final modified = DateTime.tryParse('${item['modifiedTime'] ?? ''}');
                     final dateText = modified == null
@@ -18571,7 +18571,7 @@ class _BackupState extends State<BackupPage> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       subtitle: Text(
-                        '$dateText\\nالنوع: $systemType',
+                        '$dateText\nالنوع: $systemType',
                         style: const TextStyle(fontSize: 11),
                       ),
                       isThreeLine: true,
@@ -18627,7 +18627,7 @@ class _BackupState extends State<BackupPage> {
       final selected = await _choosePersonalDriveBackup(backups);
       if (selected == null) return;
       final description = '${selected['description'] ?? ''}';
-      final typeMatch = RegExp(r'system_type=([^;\\s]+)').firstMatch(description);
+      final typeMatch = RegExp(r'system_type=([^;\s]+)').firstMatch(description);
       final expectedSystemType = typeMatch?.group(1);
       final fileId = selected['id'] as String?;
       if (fileId == null || fileId.isEmpty) {
