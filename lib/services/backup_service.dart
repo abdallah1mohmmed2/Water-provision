@@ -276,6 +276,7 @@ class BackupService {
     String? expectedSystemType,
     String? expectedStationUuid,
     bool allowMissingStationIdentity = false,
+    bool validateStationIdentity = true,
   }) async {
     Database? openedDb;
     try {
@@ -336,7 +337,8 @@ class BackupService {
         final manifestDatabaseVersion =
             (manifest['database_user_version'] as num?)?.toInt() ?? 0;
         if ((manifest['backup_id'] as String? ?? '').trim().isEmpty ||
-            (manifest['station_uuid'] as String? ?? '').trim().isEmpty ||
+            (validateStationIdentity &&
+                (manifest['station_uuid'] as String? ?? '').trim().isEmpty) ||
             manifest['system_type'] != backupType ||
             (manifest['manifest_version'] as num?)?.toInt() != 1 ||
             manifestDatabaseVersion < 1 ||
@@ -344,16 +346,18 @@ class BackupService {
             return {'valid': false, 'error': 'بيانات هوية النسخة الاحتياطية أو إصدار قاعدة البيانات غير مكتملة'};
         }
         backupStationUuid = '${manifest['station_uuid']}';
-        final identityRows = await db.query(
-          'settings',
-          columns: ['value'],
-          where: 'key=?',
-          whereArgs: [StationBackupIdentity.settingKey],
-          limit: 1,
-        );
-        if (identityRows.isEmpty ||
-            '${identityRows.single['value'] ?? ''}'.trim() != backupStationUuid) {
+        if (validateStationIdentity) {
+          final identityRows = await db.query(
+            'settings',
+            columns: ['value'],
+            where: 'key=?',
+            whereArgs: [StationBackupIdentity.settingKey],
+            limit: 1,
+          );
+          if (identityRows.isEmpty ||
+              '${identityRows.single['value'] ?? ''}'.trim() != backupStationUuid) {
             return {'valid': false, 'error': 'هوية المحطة داخل الإعدادات لا تطابق بيان النسخة'};
+          }
         }
       } else {
         // Compatibility for older unencrypted DB backups: accept only when the
@@ -370,9 +374,10 @@ class BackupService {
           if (value.isNotEmpty) backupStationUuid = value;
         }
       }
-      if ((!allowMissingStationIdentity &&
-              (backupStationUuid == null || backupStationUuid.isEmpty)) ||
-          (expectedStationUuid != null && backupStationUuid != expectedStationUuid)) {
+      if (validateStationIdentity &&
+          ((!allowMissingStationIdentity &&
+                  (backupStationUuid == null || backupStationUuid.isEmpty)) ||
+              (expectedStationUuid != null && backupStationUuid != expectedStationUuid))) {
         return {'valid': false, 'error': 'هوية المحطة غير موجودة أو لا تطابق المحطة المستهدفة'};
       }
       final integrity = await db.rawQuery('PRAGMA integrity_check');
@@ -552,6 +557,7 @@ class BackupService {
         expectedSystemType: trustedSystemType,
         expectedStationUuid: trustedStationUuid,
         allowMissingStationIdentity: trustedStationUuid == null,
+        validateStationIdentity: trustedStationUuid != null,
       );
       if (candidateCheck['valid'] != true) {
         return {'restored': false, ...candidateCheck};
@@ -596,6 +602,7 @@ class BackupService {
           expectedSystemType: restoredSystemType,
           expectedStationUuid: trustedStationUuid,
           allowMissingStationIdentity: trustedStationUuid == null,
+          validateStationIdentity: trustedStationUuid != null,
         );
         if (stagedCheck['valid'] != true) {
           throw StateError('${stagedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}');
@@ -609,6 +616,7 @@ class BackupService {
           expectedSystemType: restoredSystemType,
           expectedStationUuid: trustedStationUuid,
           allowMissingStationIdentity: trustedStationUuid == null,
+          validateStationIdentity: trustedStationUuid != null,
         );
         if (installedCheck['valid'] != true) {
           throw StateError('${installedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}');
@@ -651,6 +659,7 @@ class BackupService {
             expectedSystemType: originalSystemType,
             expectedStationUuid: originalStationUuid,
             allowMissingStationIdentity: originalStationUuid == null,
+            validateStationIdentity: false,
           );
           if (restoredCheck['valid'] != true) {
             throw StateError('فشل التحقق من قاعدة البيانات السابقة: ${restoredCheck['error']}');
