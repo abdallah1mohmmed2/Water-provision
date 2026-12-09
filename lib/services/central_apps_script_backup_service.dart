@@ -12,7 +12,7 @@ class CentralAppsScriptBackupApi {
       : _client = client ?? http.Client();
 
   static const endpoint =
-      'https://script.google.com/macros/s/AKfycbwAcqJ94eFSuJdIGifGwPRD6Gv6PyWJBA6DfkdLGjpO786odj6dYkTaHCNk4O538CiN/exec';
+      'https://script.google.com/macros/s/AKfycbzyZ8JfkwG4yzCglOJaEOK0CzTG47hDf9X-bEHXUu2iHqZShVWjvCq7hEneT1lhReBf/exec';
   static const baseSnapshotName = 'base_snapshot.saqia';
   static const maxUploadBytes = 15 * 1024 * 1024;
   static const maxDownloadBytes = 20 * 1024 * 1024;
