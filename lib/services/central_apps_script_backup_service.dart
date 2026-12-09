@@ -19,6 +19,20 @@ String _firebaseDiagnosticMessage(
     if (status is num) 'Firebase HTTP: ${status.toInt()}',
     if (safeCode.isNotEmpty) 'Firebase: $safeCode',
   ];
+  final tokenInfo = response['tokenDiagnostics'];
+  if (tokenInfo is Map) {
+    final parts = tokenInfo['jwtPartCount'];
+    final length = tokenInfo['tokenLength'];
+    final decoded = tokenInfo['payloadDecoded'];
+    final audienceMatch = tokenInfo['audienceMatchesExpectedProject'];
+    final issuerMatch = tokenInfo['issuerMatchesExpectedProject'];
+    final expired = tokenInfo['expired'];
+    details.add('Token shape: parts=${parts ?? '?'}; length=${length ?? '?'}; payloadDecoded=${decoded == true}');
+    details.add('Token project match: aud=${audienceMatch == true}; iss=${issuerMatch == true}');
+    if (expired is bool) details.add('Token expired: ${expired ? 'yes' : 'no'}');
+    final aud = tokenInfo['audience'];
+    if (aud is String && aud.isNotEmpty) details.add('Token aud: ${aud.substring(0, aud.length > 100 ? 100 : aud.length)}');
+  }
   return details.isEmpty ? message : '$message (${details.join(', ')})';
 }
 
