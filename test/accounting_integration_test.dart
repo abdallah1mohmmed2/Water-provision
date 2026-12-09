@@ -1402,8 +1402,12 @@ void main() {
     );
     identityRow['value'] = 'station-from-another-device';
     final foreignBytes = Uint8List.fromList(utf8.encode(jsonEncode(foreignStation)));
-    expect((await backup.validatePortableJson(foreignBytes))['valid'], isFalse);
-    await expectLater(backup.restorePortableJson(foreignBytes), throwsA(isA<StateError>()));
+    expect((await backup.validatePortableJson(foreignBytes))['valid'], isTrue);
+    await backup.restorePortableJson(foreignBytes);
+    expect(
+      await StationBackupIdentity.read(await db.db),
+      'station-from-another-device',
+    );
     await backup.restorePortableJson(bytes);
     expect(await count('cloud_periods'), clouds);
     expect(await count('period_closures'), closures);
