@@ -191,43 +191,6 @@ class BackupService {
     });
   }
 
-  /// Ensures the decrypted temporary snapshot carries the authenticated
-  /// station UUID from its encrypted envelope before it can be installed.
-  /// This only edits the temporary candidate file, never the live database.
-  Future<void> ensureBackupIdentityInDatabaseFile(
-    String path,
-    String authenticatedStationUuid,
-  ) async {
-    final candidate = await openDatabase(path);
-    try {
-      final rows = await candidate.query(
-        'settings',
-        columns: ['value'],
-        where: 'key=?',
-        whereArgs: [StationBackupIdentity.settingKey],
-        limit: 1,
-      );
-      if (rows.isNotEmpty) {
-        final stored = '${rows.single['value'] ?? ''}'.trim();
-        if (stored.isNotEmpty && stored != authenticatedStationUuid) {
-          throw StateError('معرّف المحطة داخل قاعدة النسخة لا يطابق هوية الحزمة المشفرة');
-        }
-        if (stored.isNotEmpty) return;
-      }
-      final columns = await candidate.rawQuery('PRAGMA table_info("settings")');
-      final values = <String, Object?>{
-        'key': StationBackupIdentity.settingKey,
-        'value': authenticatedStationUuid,
-      };
-      if (columns.any((column) => column['name'] == 'updated_at')) {
-        values['updated_at'] = DateTime.now().toUtc().toIso8601String();
-      }
-      await candidate.insert('settings', values, conflictAlgorithm: ConflictAlgorithm.replace);
-    } finally {
-      await candidate.close();
-    }
-  }
-
   Future<String?> saveBackupToLocation() async {
     final file = await createDatabaseBackup();
     try {
@@ -416,91 +379,14 @@ class BackupService {
     }
   }
 
-  /// A database without a station UUID may only adopt a server-owned
-  /// identity when it is genuinely empty of station/business records.
-  Future<bool> hasStationBusinessData(DatabaseExecutor db) async {
-    const businessTables = [
-      'beneficiaries',
-      'partners',
-      'workers',
-      'queue_entries',
-      'booking_requests',
-      'irrigation_sessions',
-      'irrigations',
-      'diesel_movements',
-      'payments',
-      'expenses',
-      'worker_transactions',
-      'partner_transactions',
-      'cashbox_transfers',
-      'general_accounts',
-      'general_account_transactions',
-      'journal_entries',
-      'journal_lines',
-      'downtime_records',
-      'period_closures',
-      'cash_reconciliations',
-      'beneficiary_manual_debts',
-      'accountant_reconciliation_months',
-      'beneficiary_auth_codes',
-      'beneficiary_sessions',
-    ];
-    for (final table in businessTables) {
-      final exists = await db.rawQuery(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name=?",
-        [table],
-      );
-      if (exists.isEmpty) continue;
-      final rows = await db.rawQuery(
-        'SELECT COUNT(*) AS count FROM "$table"',
-      );
-      if (((rows.first['count'] as num?)?.toInt() ?? 0) > 0) return true;
-    }
-    return false;
-  }
-
-  /// Applies the Firebase account's server-owned station binding only to a
-  /// clean local installation. Existing station data is never reassigned.
-  /// Call inside the caller's SQLite transaction before creating a snapshot.
-  Future<void> adoptCentralStationBinding(
-    DatabaseExecutor db, {
-    required String stationUuid,
-    required String systemType,
-  }) async {
-    if (!RegExp(r'^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$')
-        .hasMatch(stationUuid) ||
-        !const {'diesel', 'solar', 'equivalent_hybrid'}.contains(systemType)) {
-      throw StateError('ربط المحطة المركزي غير صالح');
-    }
-    final localUuid = await StationBackupIdentity.read(db);
-    final typeRows = await db.query(
-      'settings', columns: ['value'], where: 'key=?',
-      whereArgs: ['system_type'], limit: 1,
-    );
-    final localType = typeRows.isEmpty ? 'diesel' : '${typeRows.first['value'] ?? ''}'.trim();
-    final hasBusinessData = await this.hasStationBusinessData(db);
-    if (hasBusinessData && (localUuid != stationUuid || localType != systemType)) {
-      throw StateError('بيانات الجهاز تخص محطة أو نوع منظومة مختلفًا؛ لن يتم تغيير هويتها');
-    }
-    final now = DateTime.now().toUtc().toIso8601String();
-    await db.insert('settings', {
-      'key': StationBackupIdentity.settingKey,
-      'value': stationUuid,
-      'updated_at': now,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-    await db.insert('settings', {
-      'key': 'system_type', 'value': systemType, 'updated_at': now,
-    }, conflictAlgorithm: ConflictAlgorithm.replace);
-  }
-
   Future<Map<String, dynamic>> restoreDatabaseFromFile(
     String source, {
     Directory? rollbackDirectory,
     /// Retained for compatibility with older callers. Station UUID is
     /// descriptive metadata and is never an authorization or restore gate.
     String? trustedStationUuid,
-    /// The authenticated central binding is authoritative on a clean device.
-    /// When omitted, the current local database type remains authoritative.
+    /// Optional expected type selected from the account's central type folder.
+    /// Local file restores omit it and adopt the backup's own system type.
     String? trustedSystemType,
     /// Test seam for deterministically exercising a failed rollback install.
     Future<void> Function()? beforeRollbackRestore,
