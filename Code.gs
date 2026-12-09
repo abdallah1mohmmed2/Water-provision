@@ -177,6 +177,13 @@ function doPost(e) {
       code: code,
       message: publicErrorMessage_(code),
     };
+    // Safe upstream diagnostics only: never return or log the ID token or API key.
+    if (error && error.firebaseHttpStatus !== undefined) {
+      response.firebaseHttpStatus = error.firebaseHttpStatus;
+    }
+    if (error && error.firebaseErrorCode) {
+      response.firebaseErrorCode = error.firebaseErrorCode;
+    }
     if (code === 'STORED_FILE_CORRUPTED' && error && error.fileName) {
       response.fileName = error.fileName;
     }
@@ -196,10 +203,64 @@ function verifyFirebaseIdToken_(idToken, apiKey) {
     payload: JSON.stringify({ idToken: idToken }),
     muteHttpExceptions: true,
   });
-  if (response.getResponseCode() !== 200) {
-    throw new Error('FIREBASE_TOKEN_REJECTED');
+
+  const httpStatus = response.getResponseCode();
+  let payload = {};
+  try {
+    payload = JSON.parse(response.getContentText() || '{}');
+  } catch (_) {
+    const malformed = new Error('FIREBASE_AUTH_LOOKUP_FAILED');
+    malformed.firebaseHttpStatus = httpStatus;
+    malformed.firebaseErrorCode = 'MALFORMED_FIREBASE_RESPONSE';
+    throw malformed;
   }
-  const payload = JSON.parse(response.getContentText());
+
+  if (httpStatus !== 200) {
+    const upstreamCode = String(
+      payload && payload.error && payload.error.message
+        ? payload.error.message
+        : 'UNKNOWN'
+    ).split(':')[0].trim().toUpperCase();
+
+    // Separate API-key/project configuration failures from rejected user tokens.
+    const apiKeyErrors = [
+      'API_KEY_INVALID',
+      'API_KEY_SERVICE_BLOCKED',
+      'PROJECT_NOT_FOUND',
+      'API_KEY_EXPIRED',
+    ];
+    const tokenErrors = [
+      'INVALID_ID_TOKEN',
+      'TOKEN_EXPIRED',
+      'USER_NOT_FOUND',
+      'INVALID_ARGUMENT',
+    ];
+    const rateLimitErrors = [
+      'TOO_MANY_ATTEMPTS_TRY_LATER',
+      'QUOTA_EXCEEDED',
+    ];
+
+    let code = 'FIREBASE_AUTH_LOOKUP_FAILED';
+    if (apiKeyErrors.indexOf(upstreamCode) >= 0) {
+      code = 'FIREBASE_API_KEY_REJECTED';
+    } else if (tokenErrors.indexOf(upstreamCode) >= 0) {
+      // Keep this stable: the Flutter client refreshes the ID token once for this code.
+      code = 'FIREBASE_TOKEN_REJECTED';
+    } else if (rateLimitErrors.indexOf(upstreamCode) >= 0) {
+      code = 'FIREBASE_AUTH_RATE_LIMITED';
+    } else if (upstreamCode === 'USER_DISABLED') {
+      code = 'FIREBASE_USER_INVALID';
+    }
+
+    const authError = new Error(code);
+    authError.firebaseHttpStatus = httpStatus;
+    // Firebase's symbolic error code is safe to expose; never include its raw body.
+    authError.firebaseErrorCode = /^[A-Z0-9_]{1,80}$/.test(upstreamCode)
+      ? upstreamCode
+      : 'UNKNOWN';
+    throw authError;
+  }
+
   if (!payload.users || payload.users.length !== 1 ||
       !payload.users[0].localId || payload.users[0].disabled === true) {
     throw new Error('FIREBASE_USER_INVALID');
@@ -801,7 +862,9 @@ function safeErrorCode_(error) {
     'BACKUP_TOO_LARGE', 'BACKUP_BUSY', 'DRIVE_SIZE_MISMATCH',
     'MISSING_CHECKSUM', 'INVALID_CHECKSUM', 'CHECKSUM_MISMATCH', 'STORED_FILE_CORRUPTED',
     'RATE_LIMIT_EXCEEDED', 'ROOT_FOLDER_UNAVAILABLE',
-    'FIREBASE_TOKEN_REJECTED', 'FIREBASE_USER_INVALID',
+    'FIREBASE_TOKEN_REJECTED', 'FIREBASE_API_KEY_REJECTED',
+    'FIREBASE_AUTH_RATE_LIMITED', 'FIREBASE_AUTH_LOOKUP_FAILED',
+    'FIREBASE_USER_INVALID',
     'STATION_NOT_AUTHORIZED', 'STATION_REGISTRY_UNAVAILABLE',
     'STATION_REGISTRY_INVALID_HEADERS',
     'STATION_BINDING_NOT_FOUND',
@@ -834,7 +897,10 @@ function publicErrorMessage_(code) {
     STORED_FILE_CORRUPTED: 'Stored backup checksum verification failed',
     RATE_LIMIT_EXCEEDED: 'Too many requests; retry shortly',
     ROOT_FOLDER_UNAVAILABLE: 'Central backup Drive root folder is unavailable',
-    FIREBASE_TOKEN_REJECTED: 'Unauthorized: Firebase token is invalid, expired, or from another project',
+    FIREBASE_TOKEN_REJECTED: 'Firebase ID token was rejected; the app may refresh and retry once',
+    FIREBASE_API_KEY_REJECTED: 'Firebase API key or its project/API restrictions were rejected by Identity Toolkit',
+    FIREBASE_AUTH_RATE_LIMITED: 'Firebase Authentication temporarily rate-limited the verification request',
+    FIREBASE_AUTH_LOOKUP_FAILED: 'Firebase token verification failed for another upstream reason; inspect the diagnostic code',
     FIREBASE_USER_INVALID: 'Firebase user is unavailable or disabled',
     STATION_NOT_AUTHORIZED: 'Firebase user is not authorized for this station and system type',
     STATION_BINDING_NOT_FOUND: 'No station is registered for this Firebase account yet',
