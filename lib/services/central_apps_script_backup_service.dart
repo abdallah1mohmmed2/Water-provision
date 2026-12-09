@@ -104,8 +104,7 @@ class CentralAppsScriptBackupApi {
     return decoded;
   }
 
-  /// Adds safe Firebase upstream diagnostics returned by Apps Script.
-  /// Never includes the ID token, API key, or raw upstream response body.
+  /// Adds safe Firebase upstream diagnostics without exposing credentials.
   String _diagnosticMessage(
     Map<String, dynamic> response,
     String fallback,
@@ -337,6 +336,7 @@ class CentralAppsScriptBackupException extends StateError {
     ];
     return '$message (${details.join('; ')})';
   }
+
   /// Resolves the account's immutable server-owned station identity.
   /// Call this before generating any local station UUID on a clean device.
   Future<Map<String, String>> getStationBinding({String? idToken}) async {
