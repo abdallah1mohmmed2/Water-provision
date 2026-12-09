@@ -4650,7 +4650,7 @@ class AccountingService {
   }
 
   /// إضافة مديونية سابقة من مركز المدفوعات دون أي حركة صندوق.
-  /// يدعم العامل والشريك الاتجاهين؛ المستفيد تبقى مديونيته لصالح المحطة.
+  /// يدعم العامل والشريك والمستفيد اتجاهَي الرصيد وفق اختيار النموذج.
   Future<int> addPreviousPartyDebt({
     required String partyType,
     required int partyId,
