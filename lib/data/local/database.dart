@@ -775,6 +775,9 @@ class AppDatabase {
       await d.execute('ALTER TABLE accountant_reconciliation_months ADD COLUMN opening_details TEXT');
     }
     final manualDebtCols = await d.rawQuery('PRAGMA table_info(beneficiary_manual_debts)');
+    if (!manualDebtCols.any((x) => x['name'] == 'party_owes_station')) {
+      await d.execute('ALTER TABLE beneficiary_manual_debts ADD COLUMN party_owes_station INTEGER NOT NULL DEFAULT 1 CHECK(party_owes_station IN (0,1))');
+    }
     if (!manualDebtCols.any((x) => x['name'] == 'cancelled_at')) {
       await d.execute('ALTER TABLE beneficiary_manual_debts ADD COLUMN cancelled_at TEXT');
     }
