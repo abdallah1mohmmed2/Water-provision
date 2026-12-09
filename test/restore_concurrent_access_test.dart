@@ -217,7 +217,7 @@ void main() {
     expect(await database.query('PRAGMA foreign_key_check'), isEmpty);
     expect(await File(await service.databasePath()).exists(), isTrue);
   });
-  test('trusted encrypted station identity can be adopted on a replacement device', () async {
+  test('restore on a replacement device does not require station identity adoption', () async {
     final replacementSource = File('${root.path}/replacement-device.db');
     await snapshot.copy(replacementSource.path);
     final candidate = await databaseFactory.openDatabase(replacementSource.path);
@@ -231,33 +231,28 @@ void main() {
       await candidate.close();
     }
 
-    // Simulate a genuinely clean second device: no UUID and no station
-    // business records. The restore must not mint a competing local UUID.
+    // The receiving device may have a different local UUID, or no UUID.
+    // Neither value is compared with the backup during restore.
     await database.db.then((db) async {
       await db.delete(
         'settings',
         where: 'key=?',
         whereArgs: [StationBackupIdentity.settingKey],
       );
-      // Simulate a previous local setup/backup attempt that minted a throwaway
-      // UUID while the device still has no station business records.
       await db.insert('settings', {
         'key': StationBackupIdentity.settingKey,
-        'value': 'temporary-empty-device-uuid',
+        'value': 'temporary-device-uuid',
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       });
     });
 
-    const authenticatedUuid = 'authenticated-station-from-envelope';
     final service = BackupService(AccountingService(database));
     final result = await service.restoreDatabaseFromFile(
       replacementSource.path,
       rollbackDirectory: rollback,
-      trustedStationUuid: authenticatedUuid,
     );
     expect(result['restored'], isTrue, reason: '${result['error']}');
-    final restoredUuid = await StationBackupIdentity.read(await database.db);
-    expect(restoredUuid, authenticatedUuid);
+    expect(await StationBackupIdentity.read(await database.db), isNull);
   });
 
   test('restore preserves recovery file when rollback installation itself fails', () async {
