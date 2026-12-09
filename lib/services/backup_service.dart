@@ -521,11 +521,10 @@ class BackupService {
       if (!allowedSystemTypes.contains(expectedSystemType)) {
         throw StateError('نوع المنظومة الموثوق للاستعادة غير صالح');
       }
-      // A clean replacement device must not mint a random UUID before the
-      // authenticated account binding is applied to the restored database.
-      final originalStationUuid = trustedStationUuid == null
-          ? await StationBackupIdentity.ensure(liveDb)
-          : await StationBackupIdentity.read(liveDb);
+      // Local file restores do not require the current device to have the
+      // same station UUID as the backup. Only encrypted central restores may
+      // supply trustedStationUuid and apply that explicit binding.
+      final originalStationUuid = await StationBackupIdentity.read(liveDb);
       if (trustedStationUuid != null) {
         final hasBusinessData = await hasStationBusinessData(liveDb);
         // An empty installation may already have generated a throwaway local
@@ -540,10 +539,6 @@ class BackupService {
           throw StateError('نوع المنظومة المحلية لا يطابق نوع المحطة المرتبطة بحساب Firebase');
         }
       }
-      final restoreStationUuid = trustedStationUuid ?? originalStationUuid;
-      if (restoreStationUuid == null || restoreStationUuid.isEmpty) {
-        throw StateError('تعذر تحديد هوية المحطة المستهدفة للاستعادة');
-      }
       if (trustedStationUuid != null) {
         // This only modifies the temporary candidate; the caller must have
         // authenticated the envelope before supplying this identity.
@@ -551,20 +546,17 @@ class BackupService {
       }
       final candidateCheck = await validateDatabaseFile(
         source,
-        expectedSystemType: expectedSystemType,
-        expectedStationUuid: restoreStationUuid,
+        // A local restore adopts the backup's own system type and station
+        // identity. SQLite structure/integrity checks still run; there is no
+        // comparison against the currently installed station identity.
+        expectedSystemType: trustedSystemType,
+        expectedStationUuid: trustedStationUuid,
+        allowMissingStationIdentity: trustedStationUuid == null,
       );
       if (candidateCheck['valid'] != true) {
         return {'restored': false, ...candidateCheck};
       }
-      if (candidateCheck['system_type'] != expectedSystemType) {
-        return {
-          'restored': false,
-          'valid': false,
-          'error': 'النسخة تخص منظومة ${candidateCheck['system_type']} بينما هذه المحطة تعمل على $expectedSystemType',
-        };
-      }
-
+      final restoredSystemType = '${candidateCheck['system_type']}';
       final dbPath = await databasePath();
       final current = File(dbPath);
       final wal = File('$dbPath-wal');
@@ -599,8 +591,12 @@ class BackupService {
         final staged = File('$dbPath.restore_tmp');
         if (await staged.exists()) await staged.delete();
         await File(source).copy(staged.path);
-        final stagedCheck = await validateDatabaseFile(staged.path,
-          expectedSystemType: expectedSystemType, expectedStationUuid: restoreStationUuid);
+        final stagedCheck = await validateDatabaseFile(
+          staged.path,
+          expectedSystemType: restoredSystemType,
+          expectedStationUuid: trustedStationUuid,
+          allowMissingStationIdentity: trustedStationUuid == null,
+        );
         if (stagedCheck['valid'] != true) {
           throw StateError('${stagedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}');
         }
@@ -608,8 +604,12 @@ class BackupService {
         if (await shm.exists()) await shm.delete();
         await staged.rename(dbPath);
         // Validate raw installed bytes before AccountingService runs migrations.
-        final installedCheck = await validateDatabaseFile(dbPath,
-          expectedSystemType: expectedSystemType, expectedStationUuid: restoreStationUuid);
+        final installedCheck = await validateDatabaseFile(
+          dbPath,
+          expectedSystemType: restoredSystemType,
+          expectedStationUuid: trustedStationUuid,
+          allowMissingStationIdentity: trustedStationUuid == null,
+        );
         if (installedCheck['valid'] != true) {
           throw StateError('${installedCheck['error'] ?? 'النسخة المستعادة غير صالحة'}');
         }
@@ -622,12 +622,12 @@ class BackupService {
           'path': source,
           'created_at': DateTime.now().toIso8601String(),
           'status': 'restored',
-          'notes': 'تم استعادة قاعدة SQLite والتحقق منها؛ نوع المنظومة: $expectedSystemType',
+          'notes': 'تم استعادة قاعدة SQLite والتحقق من سلامتها؛ نوع المنظومة: $restoredSystemType',
         });
         return {
           'restored': true,
           'path': source,
-          'system_type': expectedSystemType,
+          'system_type': restoredSystemType,
         };
       } catch (e) {
         var rollbackSucceeded = false;
@@ -775,7 +775,6 @@ class BackupService {
   }
   Future<void> restorePortableJson(Uint8List bytes) async {
     final decoded = await compute(_decodePortableJsonBytes, bytes);
-    await StationBackupIdentity.ensure(await accounting.database.db);
     const tables = AccountingService.portableTables;
     const optional = AccountingService.optionalPortableTables;
     // الجداول الأساسية إلزامية. الجداول المضافة لاحقًا اختيارية في الملفات القديمة،
@@ -828,19 +827,12 @@ class BackupService {
       return null;
     }
     final incomingType = incomingValue('system_type');
-    final incomingUuid = incomingValue(StationBackupIdentity.settingKey);
-    final liveDb = executor ?? await accounting.database.db;
-    final liveTypeRows = await liveDb.query('settings', columns: ['value'], where: 'key=?', whereArgs: ['system_type'], limit: 1);
-    final liveType = liveTypeRows.isEmpty ? null : '${liveTypeRows.single['value'] ?? ''}'.trim();
-    final liveUuid = executor == null
-        ? await StationBackupIdentity.ensure(liveDb)
-        : await StationBackupIdentity.read(liveDb);
-    if (incomingType == null || incomingType != liveType) {
-      throw StateError('نوع المنظومة داخل ملف JSON لا يطابق نوع هذه المحطة');
+    const allowedSystemTypes = {'diesel', 'solar', 'equivalent_hybrid'};
+    if (incomingType == null || !allowedSystemTypes.contains(incomingType)) {
+      throw StateError('نوع المنظومة داخل ملف JSON غير صالح');
     }
-    if (incomingUuid == null || incomingUuid.isEmpty || incomingUuid != liveUuid) {
-      throw StateError('هوية المحطة داخل ملف JSON غير موجودة أو لا تطابق هذه المحطة');
-    }
+    // Portable JSON is a local restore/import: it adopts the backup's
+    // station settings and does not require a pre-existing local UUID.
   }
 
   Future<Map<String, dynamic>> validatePortableJson(Uint8List bytes) async {
