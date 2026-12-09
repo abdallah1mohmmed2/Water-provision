@@ -193,6 +193,41 @@ function doPost(e) {
 
 /* -------------------- Authentication & Rate Limiting ------------------ */
 
+function firebaseUpstreamErrorCode_(payload) {
+  const error = payload && payload.error ? payload.error : {};
+  const candidates = [];
+  if (error.message) candidates.push(error.message);
+  if (error.status) candidates.push(error.status);
+  if (Array.isArray(error.errors)) {
+    error.errors.forEach(function(item) {
+      if (item && item.reason) candidates.push(item.reason);
+      if (item && item.message) candidates.push(item.message);
+    });
+  }
+  if (Array.isArray(error.details)) {
+    error.details.forEach(function(item) {
+      if (item && item.reason) candidates.push(item.reason);
+      if (item && item.message) candidates.push(item.message);
+      if (item && item['@type']) candidates.push(item['@type']);
+    });
+  }
+  for (let i = 0; i < candidates.length; i++) {
+    const value = String(candidates[i] || '').trim();
+    const symbolic = value.split(':')[0].trim().toUpperCase();
+    if (/^[A-Z][A-Z0-9_]{1,79}$/.test(symbolic)) return symbolic;
+  }
+  // Convert common human-readable Google API errors into safe stable labels.
+  const text = candidates.join(' ').toLowerCase();
+  if (/api.?key|key.{0,30}(invalid|blocked|restrict)/.test(text)) {
+    return 'API_KEY_REJECTED_OR_RESTRICTED';
+  }
+  if (/quota|too many requests|rate.?limit/.test(text)) return 'QUOTA_EXCEEDED';
+  if (/id.?token|token.{0,30}(invalid|expired|reject)/.test(text)) {
+    return 'INVALID_ID_TOKEN';
+  }
+  return 'UNRECOGNIZED_FIREBASE_ERROR';
+}
+
 function verifyFirebaseIdToken_(idToken, apiKey) {
   const url =
     'https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=' +
@@ -216,11 +251,7 @@ function verifyFirebaseIdToken_(idToken, apiKey) {
   }
 
   if (httpStatus !== 200) {
-    const upstreamCode = String(
-      payload && payload.error && payload.error.message
-        ? payload.error.message
-        : 'UNKNOWN'
-    ).split(':')[0].trim().toUpperCase();
+    const upstreamCode = firebaseUpstreamErrorCode_(payload);
 
     // Separate API-key/project configuration failures from rejected user tokens.
     const apiKeyErrors = [
@@ -228,6 +259,7 @@ function verifyFirebaseIdToken_(idToken, apiKey) {
       'API_KEY_SERVICE_BLOCKED',
       'PROJECT_NOT_FOUND',
       'API_KEY_EXPIRED',
+      'API_KEY_REJECTED_OR_RESTRICTED',
     ];
     const tokenErrors = [
       'INVALID_ID_TOKEN',
