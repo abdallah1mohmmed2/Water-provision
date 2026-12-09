@@ -521,10 +521,10 @@ class BackupService {
       final originalSystemType = currentSettings.isEmpty
           ? 'diesel'
           : '${currentSettings.first['value']}';
-      final expectedSystemType = trustedSystemType ?? originalSystemType;
       const allowedSystemTypes = {'diesel', 'solar', 'equivalent_hybrid'};
-      if (!allowedSystemTypes.contains(expectedSystemType)) {
-        throw StateError('نوع المنظومة الموثوق للاستعادة غير صالح');
+      if (trustedSystemType != null &&
+          !allowedSystemTypes.contains(trustedSystemType)) {
+        throw StateError('نوع المنظومة الموثوق للاستعادة المركزية غير صالح');
       }
       // Local file restores do not require the current device to have the
       // same station UUID as the backup. Only encrypted central restores may
@@ -540,8 +540,8 @@ class BackupService {
                 originalStationUuid != trustedStationUuid)) {
           throw StateError('قاعدة هذا الجهاز تحتوي بيانات محطة بهوية مختلفة أو بلا هوية موثوقة؛ أُوقفت الاستعادة لمنع استبدال بيانات محطة أخرى');
         }
-        if (hasBusinessData && originalSystemType != expectedSystemType) {
-          throw StateError('نوع المنظومة المحلية لا يطابق نوع المحطة المرتبطة بحساب Firebase');
+        if (hasBusinessData && originalSystemType != trustedSystemType) {
+          throw StateError('نوع المنظومة المحلية لا يطابق نوع المحطة المرتبطة بالحساب');
         }
       }
       if (trustedStationUuid != null) {
