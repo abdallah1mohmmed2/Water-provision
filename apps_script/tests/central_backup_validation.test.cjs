@@ -94,50 +94,19 @@ test('oversized Base64 is rejected before decoding', () => {
   );
 });
 
-test('an authenticated Firebase UID can claim one station without a separate allowlist', () => {
-  const first = makeContext();
-  const created = run(first.context,
-    "findOrCreateStationBindingLocked_(" +
-    "'sheet-id'," +
-    "'12345678-1234-4234-8234-123456789abc'," +
-    "'solar'," +
-    "'firebase-authenticated-uid')");
-  assert.equal(created.stationUuid, '12345678-1234-4234-8234-123456789abc');
-  assert.equal(first.writes.length, 1);
-
-  assert.throws(
-    () => run(first.context,
-      "findOrCreateStationBindingLocked_(" +
-      "'sheet-id'," +
-      "'87654321-4321-4321-8321-cba987654321'," +
-      "'solar'," +
-      "'firebase-authenticated-uid')"),
-    /STATION_NOT_AUTHORIZED/,
-  );
-  assert.equal(first.writes.length, 1);
+test('central bridge uses the supplied account UID without Firebase token or sheet verification', () => {
+  const { context } = makeContext();
+  assert.equal(run(context, "validateUid_('firebase-user-uid_123')"), 'firebase-user-uid_123');
+  assert.throws(() => run(context, "validateUid_('')"), /INVALID_UID/);
+  assert.throws(() => run(context, "validateUid_('../other-account')"), /INVALID_UID/);
+  assert.equal(source.includes('verifyFirebaseIdToken_'), false);
+  assert.equal(source.includes('FIREBASE_WEB_API_KEY'), false);
+  assert.equal(source.includes('CENTRAL_BINDINGS_SPREADSHEET_ID'), false);
+  assert.match(source, /validateUid_\(request\.uid\)/);
+  assert.match(source, /uid_['"]? \+ uid/);
 });
 
-test('existing binding remains usable and cannot be claimed by another UID', () => {
-  const existing = makeContext({
-    rows: [['12345678-1234-4234-8234-123456789abc', 'already-bound-uid', 'solar']],
-  });
-  const unchanged = run(existing.context,
-    "findOrCreateStationBindingLocked_(" +
-    "'sheet-id'," +
-    "'12345678-1234-4234-8234-123456789abc'," +
-    "'solar'," +
-    "'already-bound-uid')");
-  assert.equal(unchanged.stationUuid, '12345678-1234-4234-8234-123456789abc');
-  assert.equal(existing.writes.length, 0);
-
-  assert.throws(
-    () => run(existing.context,
-      "findOrCreateStationBindingLocked_(" +
-      "'sheet-id'," +
-      "'12345678-1234-4234-8234-123456789abc'," +
-      "'solar'," +
-      "'different-firebase-uid')"),
-    /STATION_NOT_AUTHORIZED/,
-  );
-  assert.equal(existing.writes.length, 0);
+test('new account folder layout is UID and system type, with legacy folder fallback', () => {
+  assert.match(source, /getOrCreateFolder_\(userFolder, systemType\)/);
+  assert.match(source, /Backward compatibility for existing uid/);
 });
