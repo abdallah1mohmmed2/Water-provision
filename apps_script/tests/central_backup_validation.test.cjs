@@ -108,5 +108,5 @@ test('central bridge uses the supplied account UID without Firebase token or she
 
 test('new account folder layout is UID and system type, with legacy folder fallback', () => {
   assert.match(source, /getOrCreateFolder_\(userFolder, systemType\)/);
-  assert.match(source, /Backward compatibility for existing uid/);
+  assert.match(source, /Read existing uid/);
 });
