@@ -94,7 +94,7 @@ void main() {
     expect(result['error'], contains('بيانات هوية النسخة'));
   });
 
-  test('restore rejects a backup belonging to another station', () async {
+  test('local restore adopts another backup station UUID without matching the current device', () async {
     final otherStationCopy = File('${root.path}/other-station.db');
     await snapshot.copy(otherStationCopy.path);
     final otherDb = await databaseFactory.openDatabase(otherStationCopy.path);
@@ -114,9 +114,35 @@ void main() {
       otherStationCopy.path,
       rollbackDirectory: rollback,
     );
-    expect(result['restored'], isFalse);
-    expect(result['error'], contains('هوية المحطة'));
+    expect(result['restored'], isTrue, reason: '${result['error']}');
+    expect(
+      await StationBackupIdentity.read(await database.db),
+      'different-station-uuid',
+    );
     expect(await File(await service.databasePath()).exists(), isTrue);
+  });
+
+  test('local restore accepts a backup without a station UUID', () async {
+    final legacyCopy = File('${root.path}/legacy-without-station-uuid.db');
+    await snapshot.copy(legacyCopy.path);
+    final legacyDb = await databaseFactory.openDatabase(legacyCopy.path);
+    try {
+      await legacyDb.delete(
+        'settings',
+        where: 'key=?',
+        whereArgs: [StationBackupIdentity.settingKey],
+      );
+    } finally {
+      await legacyDb.close();
+    }
+
+    final service = BackupService(AccountingService(database));
+    final result = await service.restoreDatabaseFromFile(
+      legacyCopy.path,
+      rollbackDirectory: rollback,
+    );
+    expect(result['restored'], isTrue, reason: '${result['error']}');
+    expect(await StationBackupIdentity.read(await database.db), isNull);
   });
 
   test('restore reports rollback only after the original database is verified and reopened', () async {
