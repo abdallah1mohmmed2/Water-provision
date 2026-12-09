@@ -13,6 +13,23 @@ String _firebaseDiagnosticMessage(
   final status = response['firebaseHttpStatus'];
   final rawCode = response['firebaseErrorCode']?.toString() ?? '';
   final safeCode = RegExp(r'^[A-Z0-9_]{1,80}
+String _firebaseDiagnosticMessage(
+  Map<String, dynamic> response,
+  String fallback,
+) {
+  final message = response['message']?.toString() ?? fallback;
+  final status = response['firebaseHttpStatus'];
+  final rawCode = response['firebaseErrorCode']?.toString() ?? '';
+  final safeCode = RegExp(r'^[A-Z0-9_]{1,80}$').hasMatch(rawCode)
+      ? rawCode
+      : '';
+  final details = <String>[
+    if (status is num) 'Firebase HTTP: \${status.toInt()}',
+    if (safeCode.isNotEmpty) 'Firebase: $safeCode',
+  ];
+  return details.isEmpty ? message : '\$message (\${details.join(', ')})';
+}
+
 /// Authenticated client for the deployed Apps Script central backup bridge.
 /// The bridge stores encrypted .saqia packages as opaque bytes.
 class CentralAppsScriptBackupApi {
