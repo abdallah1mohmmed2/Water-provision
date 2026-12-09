@@ -1545,6 +1545,37 @@ void main() {
     );
   });
 
+  test('اتجاه المديونية السابقة للمستفيد: له على المحطة ينعكس في الرصيد والأستاذ والكشف', () async {
+    final repo = StationRepository(db);
+    final b = await repo.createBeneficiary(name: 'مستفيد له رصيد سابق');
+    final cashBefore = await cashboxBalance(1);
+    final revenueBefore = await accountNet('4000');
+    final receivableBefore = await accountNet('1200');
+    final carriedBefore = await accountNet('3100');
+    final debtId = await svc.addPreviousPartyDebt(
+      partyType: 'beneficiary',
+      partyId: b,
+      amount: 18000,
+      date: DateTime.now(),
+      notes: 'مستحق سابق للمستفيد',
+      partyOwesStation: false,
+      userId: 1,
+    );
+    expect((await svc.beneficiaryBalance(b))['balance'], -18000);
+    expect(await accountNet('1200'), receivableBefore - 18000);
+    expect(await accountNet('3100'), carriedBefore + 18000);
+    expect(await accountNet('4000'), revenueBefore);
+    expect(await cashboxBalance(1), cashBefore);
+    final statement = await repo.beneficiaryStatement(b);
+    final row = statement.singleWhere((x) => x['type'] == 'manual_debt');
+    expect(row['id'], debtId);
+    expect(row['debit'], 0);
+    expect(row['credit'], 18000);
+    expect(row['lah'], 18000);
+    expect(row['alayh'], 0);
+    expect(statement.last['balance'], -18000);
+  });
+
   test('تثبيت جديد: عمود snoozed_until موجود ويعمل تأجيل الإشعار', () async {
     final repo = StationRepository(db);
     final id = await db.insert('notifications', {
