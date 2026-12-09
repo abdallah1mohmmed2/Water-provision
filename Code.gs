@@ -29,7 +29,7 @@ const CONFIG = Object.freeze({
 });
 
 function doGet() {
-  // Health check only. Never accept Firebase ID tokens in URL query strings.
+  // Health check only; no backup data is read or written through GET.
   return jsonOutput_({
     status: 'success',
     service: 'saqia-central-backup',
@@ -95,8 +95,6 @@ function validateUid_(value) {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(uid)) throw new Error('INVALID_UID');
   return uid;
 }
-
-/* -------------------- Account Namespace & Rate Limiting --------------- */
 
 function enforceRateLimit_(uid) {
   const cache = CacheService.getScriptCache();
