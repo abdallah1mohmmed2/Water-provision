@@ -182,9 +182,8 @@ class BackupEncryptionService {
       final systemType = utf8.decode(typeBytes);
       const allowedTypes = {'diesel', 'solar', 'equivalent_hybrid'};
       if (!allowedTypes.contains(systemType)) throw StateError('نوع المنظومة في النسخة غير معروف');
-      if (expectedStationUuid != null && stationUuid != expectedStationUuid) {
-        throw StateError('هذه النسخة تخص هوية محطة مختلفة');
-      }
+      // stationUuid is descriptive backup metadata only; it is not an
+      // authorization gate and does not prevent restore on another device.
       if (expectedSystemType != null && systemType != expectedSystemType) {
         throw StateError('هذه النسخة تخص منظومة $systemType ولا تطابق $expectedSystemType');
       }
