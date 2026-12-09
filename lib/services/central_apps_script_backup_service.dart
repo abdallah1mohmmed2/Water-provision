@@ -5,6 +5,14 @@ import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:http/http.dart' as http;
 
+String _firebaseDiagnosticMessage(
+  Map<String, dynamic> response,
+  String fallback,
+) {
+  final message = response['message']?.toString() ?? fallback;
+  final status = response['firebaseHttpStatus'];
+  final rawCode = response['firebaseErrorCode']?.toString() ?? '';
+  final safeCode = RegExp(r'^[A-Z0-9_]{1,80}
 /// Authenticated client for the deployed Apps Script central backup bridge.
 /// The bridge stores encrypted .saqia packages as opaque bytes.
 class CentralAppsScriptBackupApi {
@@ -104,15 +112,7 @@ class CentralAppsScriptBackupApi {
     return decoded;
   }
 
-  /// Adds safe Firebase upstream diagnostics without exposing credentials.
-  String _diagnosticMessage(
-    Map<String, dynamic> response,
-    String fallback,
-  ) {
-    final message = '${response['message'] ?? fallback}';
-    final status = response['firebaseHttpStatus'];
-    final rawCode = '${response['firebaseErrorCode'] ?? ''}';
-    final safeCode = RegExp(r'^[A-Z0-9_]{1,80}
+  /// Resolves the account's immutable server-owned station identity.
   /// Call this before generating any local station UUID on a clean device.
   Future<Map<String, String>> getStationBinding({String? idToken}) async {
     final token = await _token(
@@ -126,7 +126,7 @@ class CentralAppsScriptBackupApi {
     if (decoded['status'] != 'success') {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'BINDING_LOOKUP_FAILED'}',
-        '_diagnosticMessage(decoded, 'تعذر العثور على محطة مرتبطة بهذا الحساب')',
+        _firebaseDiagnosticMessage(decoded, 'تعذر العثور على محطة مرتبطة بهذا الحساب'),
       );
     }
 
@@ -187,7 +187,7 @@ class CentralAppsScriptBackupApi {
     if (decoded['status'] != 'success') {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'UPLOAD_FAILED'}',
-        'رفض جسر النسخ المركزي الطلب: ${_diagnosticMessage(decoded, 'استجابة غير صالحة')}',
+        'رفض جسر النسخ المركزي الطلب: ${_firebaseDiagnosticMessage(decoded, 'استجابة غير صالحة')}',
       );
     }
     final fileId = decoded['fileId'];
@@ -242,7 +242,7 @@ class CentralAppsScriptBackupApi {
         decoded['systemType'] != systemType || decoded['archives'] is! List) {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'ARCHIVE_LIST_FAILED'}',
-        '_diagnosticMessage(decoded, 'تعذر قراءة أرشيف النسخ المركزي')',
+        _firebaseDiagnosticMessage(decoded, 'تعذر قراءة أرشيف النسخ المركزي'),
       );
     }
     return (decoded['archives'] as List)
@@ -273,7 +273,7 @@ class CentralAppsScriptBackupApi {
     if (decoded['status'] == 'error') {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'DOWNLOAD_FAILED'}',
-        '_diagnosticMessage(decoded, 'رفض الخادم تنزيل النسخة')',
+        _firebaseDiagnosticMessage(decoded, 'رفض الخادم تنزيل النسخة'),
       );
     }
     if (decoded['status'] == 'not_found') {
@@ -324,17 +324,116 @@ class CentralAppsScriptBackupException extends StateError {
   final String code;
 }
 ).hasMatch(rawCode)
-        ? rawCode
-        : '';
-    final safeStatus = status is num && status >= 100 && status <= 599
-        ? status.toInt().toString()
-        : '';
-    if (safeCode.isEmpty && safeStatus.isEmpty) return message;
-    final details = <String>[
-      if (safeStatus.isNotEmpty) 'Firebase HTTP $safeStatus',
-      if (safeCode.isNotEmpty) 'Firebase: $safeCode',
-    ];
-    return '$message (${details.join('; ')})';
+      ? rawCode
+      : '';
+  final safeStatus = status is num && status >= 100 && status <= 599
+      ? status.toInt().toString()
+      : '';
+  if (safeCode.isEmpty && safeStatus.isEmpty) return message;
+  final details = <String>[
+    if (safeStatus.isNotEmpty) 'Firebase HTTP $safeStatus',
+    if (safeCode.isNotEmpty) 'Firebase: $safeCode',
+  ];
+  return '$message (${details.join('; ')})';
+}
+
+/// Authenticated client for the deployed Apps Script central backup bridge.
+/// The bridge stores encrypted .saqia packages as opaque bytes.
+class CentralAppsScriptBackupApi {
+  CentralAppsScriptBackupApi({http.Client? client})
+      : _client = client ?? http.Client();
+
+  static const endpoint =
+      'https://script.google.com/macros/s/AKfycbzyZ8JfkwG4yzCglOJaEOK0CzTG47hDf9X-bEHXUu2iHqZShVWjvCq7hEneT1lhReBf/exec';
+  static const baseSnapshotName = 'base_snapshot.saqia';
+  static const maxUploadBytes = 15 * 1024 * 1024;
+  static const maxDownloadBytes = 20 * 1024 * 1024;
+
+  final http.Client _client;
+
+  static const _allowedSystemTypes = {
+    'diesel',
+    'solar',
+    'equivalent_hybrid',
+  };
+
+  String? _activeToken;
+
+  Future<String> _token(String? supplied, String message) async {
+    final token = _activeToken ??
+        supplied ??
+        await FirebaseAuth.instance.currentUser?.getIdToken();
+    if (token == null || token.isEmpty) throw StateError(message);
+    return token;
+  }
+
+  /// Retries once with a forced refresh only after the bridge explicitly
+  /// rejects the ID token. Network failures never trigger forced refresh.
+  Future<Map<String, dynamic>> _postAuthenticatedJson(
+    Map<String, Object?> payload, {
+    required String operation,
+  }) async {
+    final decoded = await _postJson(payload, operation: operation);
+    if (decoded['status'] != 'error' ||
+        decoded['code'] != 'FIREBASE_TOKEN_REJECTED') {
+      return decoded;
+    }
+    final user = FirebaseAuth.instance.currentUser;
+    if (user == null) {
+      throw CentralAppsScriptBackupException(
+        'FIREBASE_TOKEN_REJECTED',
+        'رفض Firebase رمز الجلسة ولا توجد جلسة مستخدم لتحديثها',
+      );
+    }
+    final refreshedToken = await user.getIdToken(true);
+    if (refreshedToken == null || refreshedToken.isEmpty) {
+      throw StateError('تعذر تحديث رمز جلسة Firebase بعد رفض الرمز السابق');
+    }
+    _activeToken = refreshedToken;
+    return _postJson({...payload, 'idToken': refreshedToken}, operation: operation);
+  }
+
+  /// Posts JSON without automatically following Google's POST redirect.
+  /// Apps Script ContentService redirects the response body to a
+  /// script.googleusercontent.com URL; only that host family is trusted.
+  Future<Map<String, dynamic>> _postJson(
+    Map<String, Object?> payload, {
+    required String operation,
+  }) async {
+    final request = http.Request('POST', Uri.parse(endpoint))
+      ..followRedirects = false
+      ..headers['Content-Type'] = 'application/json; charset=utf-8'
+      ..headers['Accept'] = 'application/json'
+      ..body = jsonEncode(payload);
+
+    var response = await http.Response.fromStream(await _client.send(request));
+    if (response.statusCode == 301 ||
+        response.statusCode == 302 ||
+        response.statusCode == 303) {
+      final location = response.headers['location'];
+      if (location == null || location.isEmpty) {
+        throw StateError('أعاد جسر Apps Script تحويلاً دون عنوان الاستجابة');
+      }
+      final redirectUri = Uri.parse(location).hasScheme
+          ? Uri.parse(location)
+          : Uri.parse(endpoint).resolveUri(Uri.parse(location));
+      if (redirectUri.host != 'script.googleusercontent.com' &&
+          !redirectUri.host.endsWith('.googleusercontent.com')) {
+        throw StateError('عنوان تحويل غير موثوق من جسر النسخ المركزي');
+      }
+      response = await _client.get(redirectUri);
+    }
+
+    if (response.statusCode < 200 || response.statusCode >= 300) {
+      throw StateError(
+        '$operation فشل الاتصال بجسر النسخ المركزي (HTTP ${response.statusCode})',
+      );
+    }
+    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    if (decoded is! Map<String, dynamic>) {
+      throw StateError('استجابة $operation من جسر النسخ المركزي غير صالحة');
+    }
+    return decoded;
   }
 
   /// Resolves the account's immutable server-owned station identity.
