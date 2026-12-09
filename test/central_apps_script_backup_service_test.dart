@@ -68,7 +68,7 @@ void main() {
       expect(request['action'], 'download');
       expect(request['stationUuid'], '01234567-89ab-cdef-0123-456789abcdef');
       expect(request['systemType'], 'solar');
-      expect(await downloaded.readAsBytes(), bytes);
+      expect(await downloaded!.readAsBytes(), bytes);
     } finally {
       api.close();
       if (downloaded != null && await downloaded.exists()) {
@@ -192,7 +192,7 @@ void main() {
         idToken: 'token',
       );
       expect(requestedActions, ['download', 'downloadLatestArchive']);
-      expect(await recovered.readAsBytes(), [4, 3, 2, 1]);
+      expect(await recovered!.readAsBytes(), [4, 3, 2, 1]);
     } finally {
       api.close();
       if (recovered != null && await recovered.exists()) await recovered.delete();
