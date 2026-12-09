@@ -126,7 +126,7 @@ class CentralAppsScriptBackupApi {
     if (decoded['status'] != 'success') {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'BINDING_LOOKUP_FAILED'}',
-        _diagnosticMessage(decoded, 'تعذر العثور على محطة مرتبطة بهذا الحساب'),
+        '_diagnosticMessage(decoded, 'تعذر العثور على محطة مرتبطة بهذا الحساب')',
       );
     }
 
@@ -242,7 +242,7 @@ class CentralAppsScriptBackupApi {
         decoded['systemType'] != systemType || decoded['archives'] is! List) {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'ARCHIVE_LIST_FAILED'}',
-        _diagnosticMessage(decoded, 'تعذر قراءة أرشيف النسخ المركزي'),
+        '_diagnosticMessage(decoded, 'تعذر قراءة أرشيف النسخ المركزي')',
       );
     }
     return (decoded['archives'] as List)
@@ -273,7 +273,7 @@ class CentralAppsScriptBackupApi {
     if (decoded['status'] == 'error') {
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'DOWNLOAD_FAILED'}',
-        _diagnosticMessage(decoded, 'رفض الخادم تنزيل النسخة'),
+        '_diagnosticMessage(decoded, 'رفض الخادم تنزيل النسخة')',
       );
     }
     if (decoded['status'] == 'not_found') {
