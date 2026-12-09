@@ -342,7 +342,6 @@ function handleDownload_(rootId, uid, systemType, fileName) {
   if (!stationFolder) {
     return jsonOutput_({
       status: 'not_found',
-      stationUuid: stationUuid,
       systemType: systemType,
       fileName: fileName,
     });
@@ -352,7 +351,6 @@ function handleDownload_(rootId, uid, systemType, fileName) {
   if (!folder) {
     return jsonOutput_({
       status: 'not_found',
-      stationUuid: stationUuid,
       systemType: systemType,
       fileName: fileName,
     });
@@ -365,7 +363,6 @@ function handleDownload_(rootId, uid, systemType, fileName) {
   if (!file) {
     return jsonOutput_({
       status: 'not_found',
-      stationUuid: stationUuid,
       systemType: systemType,
       fileName: fileName,
     });
@@ -382,7 +379,6 @@ function handleDownloadLatestArchive_(rootId, uid, systemType) {
   if (!archiveFolder) {
     return jsonOutput_({
       status: 'not_found',
-      stationUuid: stationUuid,
       systemType: systemType,
       fileName: null,
     });
@@ -398,7 +394,6 @@ function handleDownloadLatestArchive_(rootId, uid, systemType) {
   if (!file) {
     return jsonOutput_({
       status: 'not_found',
-      stationUuid: stationUuid,
       systemType: systemType,
       fileName: null,
     });
@@ -415,7 +410,6 @@ function handleListArchives_(rootId, uid, systemType) {
   if (!archiveFolder) {
     return jsonOutput_({
       status: 'success',
-      stationUuid: stationUuid,
       systemType: systemType,
       archives: [],
     });
