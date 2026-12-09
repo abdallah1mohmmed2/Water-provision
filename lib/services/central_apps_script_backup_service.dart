@@ -16,10 +16,10 @@ String _firebaseDiagnosticMessage(
       ? rawCode
       : '';
   final details = <String>[
-    if (status is num) 'Firebase HTTP: \${status.toInt()}',
+    if (status is num) 'Firebase HTTP: ${status.toInt()}',
     if (safeCode.isNotEmpty) 'Firebase: $safeCode',
   ];
-  return details.isEmpty ? message : '\$message (\${details.join(', ')})';
+  return details.isEmpty ? message : '$message (${details.join(', ')})';
 }
 
 /// Authenticated client for the deployed Apps Script central backup bridge.
