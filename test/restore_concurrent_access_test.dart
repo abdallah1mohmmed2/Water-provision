@@ -348,51 +348,27 @@ void main() {
     );
   });
 
-  test('central restore refuses a populated database without a trusted local UUID', () async {
+  test('restore does not require station UUID even when local database has business data', () async {
     final db = await database.db;
-    final originalUuid = await StationBackupIdentity.read(db);
-    expect(originalUuid, isNotNull);
-
-    await db.delete(
-      'settings',
-      where: 'key=?',
-      whereArgs: [StationBackupIdentity.settingKey],
-    );
     final now = DateTime.now().toIso8601String();
     final beneficiaryId = await db.insert('beneficiaries', {
       'station_id': 1,
-      'name': 'بيانات محلية يجب حمايتها',
+      'name': 'بيانات محلية سيتم استبدالها بالنسخة المختارة',
       'created_at': now,
       'updated_at': now,
     });
 
     final service = BackupService(AccountingService(database));
-    try {
-      await expectLater(
-        service.restoreDatabaseFromFile(
-          snapshot.path,
-          rollbackDirectory: rollback,
-          trustedStationUuid: 'trusted-server-station',
-          trustedSystemType: 'diesel',
-        ),
-        throwsA(isA<StateError>().having(
-          (error) => error.message,
-          'message',
-          contains('تحتوي بيانات محطة'),
-        )),
-      );
-      expect(
-        await db.query('beneficiaries', where: 'id=?', whereArgs: [beneficiaryId]),
-        hasLength(1),
-      );
-    } finally {
-      await db.delete('beneficiaries', where: 'id=?', whereArgs: [beneficiaryId]);
-      await db.insert('settings', {
-        'key': StationBackupIdentity.settingKey,
-        'value': originalUuid!,
-        'updated_at': DateTime.now().toUtc().toIso8601String(),
-      });
-    }
+    final result = await service.restoreDatabaseFromFile(
+      snapshot.path,
+      rollbackDirectory: rollback,
+      trustedSystemType: 'diesel',
+    );
+    expect(result['restored'], isTrue, reason: '${result['error']}');
+    expect(
+      await database.query('beneficiaries', where: 'id=?', whereArgs: [beneficiaryId]),
+      isEmpty,
+    );
   });
 
   test('portable JSON restore validates the real foreign-key order', () async {
