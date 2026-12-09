@@ -49,7 +49,7 @@ void main() {
     expect(await restored.readAsBytes(), original);
   });
 
-  test('wrong password and identity mismatch reject without retaining plaintext', () async {
+  test('wrong password rejects, but station UUID does not block restore on another device', () async {
     final source = File('${temp.path}/station.db');
     final encrypted = File('${temp.path}/station.saqia');
     final output = File('${temp.path}/plaintext.db');
@@ -73,16 +73,14 @@ void main() {
     );
     expect(await output.exists(), isFalse);
 
-    await expectLater(
-      service.decryptDatabase(
-        source: encrypted,
-        destination: output,
-        password: 'correct secure password',
-        expectedStationUuid: 'station-uuid-b',
-      ),
-      throwsA(isA<StateError>()),
+    final restored = await service.decryptDatabase(
+      source: encrypted,
+      destination: output,
+      password: 'correct secure password',
+      expectedStationUuid: 'station-uuid-b',
     );
-    expect(await output.exists(), isFalse);
+    expect(restored['station_uuid'], 'station-uuid-a');
+    expect(await output.exists(), isTrue);
   });
 
   test('tampered ciphertext is rejected by GCM authentication', () async {
