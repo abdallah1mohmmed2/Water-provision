@@ -18478,17 +18478,19 @@ class _BackupState extends State<BackupPage> {
       if (password == null) return;
 
       if (mounted) setState(() => driveProgressMessage = 'تنزيل النسخة المركزية…');
-      encryptedFile = await centralBackupApi.downloadEncryptedBackup(
+      final downloadedEncryptedFile =
+          await centralBackupApi.downloadEncryptedBackup(
         stationUuid: stationUuid,
         systemType: systemType,
       );
+      encryptedFile = downloadedEncryptedFile;
       final tempDir = await getTemporaryDirectory();
       decryptedFile = File(
         '${tempDir.path}/saqia-central-restore-${DateTime.now().microsecondsSinceEpoch}.db',
       );
       if (mounted) setState(() => driveProgressMessage = 'فك التشفير وفحص هوية النسخة…');
       final envelope = await encryption.decryptDatabase(
-        source: encryptedFile,
+        source: downloadedEncryptedFile,
         destination: decryptedFile,
         password: password,
         expectedStationUuid: stationUuid,
