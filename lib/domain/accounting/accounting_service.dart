@@ -4577,6 +4577,7 @@ class AccountingService {
     required int amount,
     required DateTime date,
     required String notes,
+    bool partyOwesStation = true,
     int? userId,
   }) async {
     if (amount <= 0) throw ArgumentError('قيمة المديونية يجب أن تكون أكبر من صفر');
@@ -4597,6 +4598,7 @@ class AccountingService {
         'beneficiary_id': beneficiaryId,
         'date': date.toIso8601String(),
         'amount': amount,
+        'party_owes_station': partyOwesStation ? 1 : 0,
         'notes': notes.trim(),
         'status': 'posted',
         'created_by': userId,
@@ -4606,15 +4608,17 @@ class AccountingService {
       final carried = await _accountIdTx(tx, '3100');
       final entryId = await _entry(
         tx,
-        description: 'إضافة مديونية سابقة للمستفيد: ${rows.first['name']}',
+        description: partyOwesStation
+            ? 'مديونية سابقة على المستفيد: ${rows.first['name']}'
+            : 'مستحقات سابقة للمستفيد: ${rows.first['name']}',
         referenceType: 'beneficiary_manual_debt',
         referenceId: debtId,
         date: date,
         stationId: stationId,
         userId: userId,
         lines: [
-          {'account_id': receivable, 'beneficiary_id': beneficiaryId, 'debit': amount, 'credit': 0, 'memo': notes.trim()},
-          {'account_id': carried, 'debit': 0, 'credit': amount, 'memo': 'مديونية سابقة غير مسجلة بالتطبيق'},
+          {'account_id': receivable, 'beneficiary_id': beneficiaryId, 'debit': partyOwesStation ? amount : 0, 'credit': partyOwesStation ? 0 : amount, 'memo': notes.trim()},
+          {'account_id': carried, 'debit': partyOwesStation ? 0 : amount, 'credit': partyOwesStation ? amount : 0, 'memo': 'مقابل رصيد سابق للمستفيد'},
         ],
       );
       await tx.update(
@@ -4635,8 +4639,11 @@ class AccountingService {
           'date': date.toIso8601String(),
           'notes': notes.trim(),
           'journal_entry_id': entryId,
+          'party_owes_station': partyOwesStation,
         },
-        reason: 'مديونية سابقة مستحقة للمحطة، دون قبض نقدي أو إثبات إيراد جديد',
+        reason: partyOwesStation
+            ? 'مديونية سابقة مستحقة للمحطة، دون قبض نقدي أو إثبات إيراد جديد'
+            : 'مستحقات سابقة للمستفيد على المحطة دون حركة نقدية',
       );
       return debtId;
     }, captureSyncTables: {'beneficiary_manual_debts'});
@@ -4661,6 +4668,7 @@ class AccountingService {
         amount: amount,
         date: date,
         notes: notes,
+        partyOwesStation: partyOwesStation,
         userId: userId,
       );
     }
@@ -4799,6 +4807,7 @@ class AccountingService {
       final original = rows.single;
       final oldAmount = (original['amount'] as num).toInt();
       final oldNotes = '${original['notes'] ?? ''}';
+      final partyOwesStation = (original['party_owes_station'] as num?)?.toInt() != 0;
       if (oldAmount == amount && oldNotes == notes.trim()) {
         throw StateError('لم تتغير بيانات المديونية');
       }
@@ -4844,9 +4853,9 @@ class AccountingService {
         stationId: station,userId: userId,date: now,
         lines: [
           {'account_id': receivable, 'beneficiary_id': original['beneficiary_id'],
-            'debit': amount, 'credit': 0, 'memo': notes.trim()},
-          {'account_id': carried, 'debit': 0, 'credit': amount,
-            'memo': 'مقابل تصحيح مديونية سابقة'},
+            'debit': partyOwesStation ? amount : 0, 'credit': partyOwesStation ? 0 : amount, 'memo': notes.trim()},
+          {'account_id': carried, 'debit': partyOwesStation ? 0 : amount, 'credit': partyOwesStation ? amount : 0,
+            'memo': 'مقابل تصحيح رصيد سابق'},
         ]);
       final changed = await tx.update('beneficiary_manual_debts',
         {'amount': amount,'notes': notes.trim(),'journal_entry_id': correctedJournal},
