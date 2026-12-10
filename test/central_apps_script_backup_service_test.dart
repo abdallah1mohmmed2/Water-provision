@@ -57,7 +57,7 @@ void main() {
         return http.Response(jsonEncode({
           'status': 'success',
           'systemType': 'solar',
-          'fileName': 'base_snapshot.saqia',
+          'fileName': 'base_محطة_النور.saqia',
           'fileBase64': base64Encode(bytes),
           'sizeBytes': bytes.length,
           'sha256': '63d987d1c6d69751c17297f410f5b3547a65d096a8993b35bcb4f9cad054f176',
@@ -68,7 +68,7 @@ void main() {
     File? downloaded;
     try {
       downloaded = await api.downloadBackup(uid: uid, systemType: 'solar');
-      expect(request['action'], 'download');
+      expect(request['action'], 'downloadLatestBase');
       expect(request['uid'], uid);
       expect(request['systemType'], 'solar');
       expect(request.containsKey('stationUuid'), isFalse);
