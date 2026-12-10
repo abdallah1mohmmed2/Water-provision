@@ -45,6 +45,19 @@ void main() {
       ]), throwsArgumentError);
     });
 
+    test('beneficiary closing balance is presented as due or credit, not a signed number', () {
+      String money(Object? value) => (value as num).round().toString();
+      expect(GlobalFinancialReportService.beneficiaryBalanceLabel(250, money), 'عليه 250 ريال');
+      expect(GlobalFinancialReportService.beneficiaryBalanceLabel(-250, money), 'له 250 ريال');
+      expect(GlobalFinancialReportService.beneficiaryBalanceLabel(0, money), 'متوازن');
+    });
+
+    test('consumed irrigation minutes are displayed as decimal hours', () {
+      expect(GlobalFinancialReportService.hoursFromMinutes(60), '1.00');
+      expect(GlobalFinancialReportService.hoursFromMinutes(125), '2.08');
+      expect(GlobalFinancialReportService.hoursFromMinutes(0), '0.00');
+    });
+
     test('previous-debt estimate never allocates collections to parties with no prior debt', () {
       expect(GlobalFinancialReportService.estimatePreviousDebtCollected([
         {'prior_debt': 0, 'period_collections': 100000},
