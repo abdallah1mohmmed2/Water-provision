@@ -3646,7 +3646,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
           await ManualMessageService.offerChoices(context,
             title: 'إعادة إرسال رسالة السقاية', recipientName: message.name,
             phone: message.phone, message: message.text,
-            notice: 'البيانات من السقاية المحفوظة، والرصيد الحالي وقت التجهيز. الرصيد السابق الأصلي غير محفوظ.',
+            notice: 'البيانات من السقاية المحفوظة، والرصيد الحالي وقت التجهيز. الرصيد السابق مستعاد حسابيًا من أثر السقاية.',
           );
         },
       );
@@ -14628,6 +14628,7 @@ class InvoicesReportPage extends StatefulWidget {
 class _InvoicesReportPageState extends State<InvoicesReportPage> {
   List<Map<String, Object?>> rows = [];
   List<Map<String, Object?>> downtimeRows = [];
+  int standaloneReceiptTotal = 0;
   DateTime? from, to;
   String search = '';
   String hybridSourceFilter = 'all';
@@ -14688,6 +14689,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     try {
       final settings = await widget.r.settings();
       final result = await widget.r.report('invoices', from: from, to: to, systemType: 'all');
+      final receipts = await widget.r.invoiceStandaloneReceiptsTotal(from: from, to: to);
       List<Map<String,Object?>> downtimeResult = [];
       try {
         final stationId = await widget.r.accounting.currentStationId();
@@ -14704,6 +14706,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
         setState(() {
           rows = result;
           downtimeRows = downtimeResult;
+          standaloneReceiptTotal = receipts;
           _reportSystemType = settings['system_type'] ?? 'diesel';
           partialHour = settings['partial_hour'] != 'false';
           useSpecialMinuteRateReports =
@@ -14840,7 +14843,8 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
   int get totalAmount =>
       visible.fold<int>(0, (sum, row) => sum + _amountAfterCloud(row));
   int get totalPaid =>
-      visible.fold<int>(0, (sum, row) => sum + _n(row['paid_amount']));
+      visible.fold<int>(0, (sum, row) => sum + _n(row['paid_amount'])) +
+      (hybridSourceFilter == 'all' ? standaloneReceiptTotal : 0);
   int get totalWorkBasis =>
       visible.fold<int>(0, (sum, row) => sum + _hourlyAmount(row, beforeCloud: false));
   // The operational surplus is an immutable historical invoice snapshot.
