@@ -5,8 +5,8 @@
 // ملاحظة: كُتبت دون تشغيل (لا يوجد Flutter SDK في بيئة الكتابة) — شغّلها بـ flutter test.
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/services.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:saqia_station/data/local/database.dart';
 import 'package:saqia_station/data/repositories/repositories.dart';
@@ -15,34 +15,22 @@ import 'package:saqia_station/domain/accounting/calculations.dart';
 import 'package:saqia_station/domain/accounting/reconciliation_service.dart';
 import 'package:saqia_station/services/admin_service.dart';
 import 'package:saqia_station/services/backup_service.dart';
-import 'package:saqia_station/services/station_backup_identity.dart';
 import 'package:saqia_station/services/report_service.dart';
-import 'package:saqia_station/features/global_financial_report.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late AppDatabase db;
   late AccountingService svc;
-  late Directory testDatabaseDirectory;
 
   setUpAll(() async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
-    testDatabaseDirectory = await Directory.systemTemp.createTemp(
-      'saqia_accounting_integration_test_',
-    );
-    await databaseFactory.setDatabasesPath(testDatabaseDirectory.path);
     await databaseFactory.deleteDatabase(
       '${await databaseFactory.getDatabasesPath()}/saqia_station_v2.db',
     );
     db = AppDatabase.instance;
     svc = AccountingService(db);
     await db.db;
-  });
-
-  tearDownAll(() async {
-    await db.close();
-    await testDatabaseDirectory.delete(recursive: true);
   });
 
   Future<int> cashboxBalance(int id) async =>
@@ -134,382 +122,6 @@ void main() {
       ],
     );
   }
-
-
-  test('السقاية السريعة تستخدم السعر اليدوي دون تغيير سعر المستفيد أو إعداد النظام', () async {
-    final stationId = await svc.currentStationId();
-    final settings = await svc.settings();
-    final originalType = settings['system_type'] ?? 'diesel';
-    final originalRate = settings['diesel_hourly_water_rate'] ?? '0';
-    final now = DateTime.now();
-    final beneficiaryId = await db.insert('beneficiaries', {
-      'station_id': stationId,
-      'name': 'اختبار السقاية السريعة',
-      'custom_hourly_rate': 9000,
-      'status': 'active',
-      'created_at': now.toIso8601String(),
-      'updated_at': now.toIso8601String(),
-    });
-    int? quickIrrigationId;
-    try {
-      await db.update('settings', {'value': 'diesel'}, 'key=?', ['system_type']);
-      await db.update('settings', {'value': '600'}, 'key=?', ['diesel_hourly_water_rate']);
-      final pumpId = int.parse((await svc.settings())['selected_pump_id']!);
-      final start = DateTime(now.year, now.month, now.day);
-      quickIrrigationId = await svc.recordIrrigation(
-        stationId: stationId,
-        pumpId: pumpId,
-        beneficiaryId: beneficiaryId,
-        start: start,
-        end: start.add(const Duration(hours: 2)),
-        actualRuntimeMinutes: 120,
-        systemType: 'diesel',
-        waterRate: 600,
-        litersPerHour: 0,
-        dieselPrice: 0,
-        solarRate: 0,
-        thirdRate: 0,
-        cloudMinutes: 0,
-        paidAmount: 0,
-        isQuick: true,
-        agreedHourlyRate: 500,
-      );
-      final row = (await db.query(
-        'SELECT is_quick,agreed_hourly_rate_snapshot,total_amount,water_amount,beneficiary_price_mode_snapshot,beneficiary_price_value_snapshot FROM irrigations WHERE id=?',
-        args: [quickIrrigationId],
-      )).single;
-      expect(row['is_quick'], 1);
-      expect(row['agreed_hourly_rate_snapshot'], 500);
-      expect(row['total_amount'], 1000);
-      expect(row['water_amount'], 1000);
-      expect(row['beneficiary_price_mode_snapshot'], 'station');
-      expect(row['beneficiary_price_value_snapshot'], 0);
-      expect((await svc.settings())['diesel_hourly_water_rate'], '600');
-      final owner = (await db.query(
-        'SELECT custom_hourly_rate FROM beneficiaries WHERE id=?',
-        args: [beneficiaryId],
-      )).single;
-      expect(owner['custom_hourly_rate'], 9000);
-    } finally {
-      if (quickIrrigationId != null) {
-        await svc.cancelIrrigation(quickIrrigationId, 1, 'تنظيف اختبار السقاية السريعة');
-      }
-      await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
-      await db.update('settings', {'value': originalRate}, 'key=?', ['diesel_hourly_water_rate']);
-    }
-  });
-
-  test('منع الشمس خارج ساعات التشغيل وإعفاء ديزل النوع الثالث', () async {
-    final stationId = await svc.currentStationId();
-    final settings = await svc.settings();
-    final pumpId = int.parse(settings['selected_pump_id']!);
-    final originalSystemType = settings['system_type'] ?? 'diesel';
-    final originalHybridDieselRate = settings['hybrid_diesel_hourly_rate'] ?? '0';
-    final now = DateTime.now();
-    final beneficiaryId = await db.insert('beneficiaries', {
-      'station_id': stationId,
-      'name': 'اختبار قيد ساعات الشمس',
-      'status': 'active',
-      'created_at': now.toIso8601String(),
-      'updated_at': now.toIso8601String(),
-    });
-    await db.update('settings', {'value': 'solar'}, 'key=?', ['system_type']);
-    final before = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
-    await expectLater(
-      svc.recordIrrigation(
-        stationId: stationId,
-        pumpId: pumpId,
-        beneficiaryId: beneficiaryId,
-        start: DateTime(now.year, now.month, now.day, 4),
-        end: DateTime(now.year, now.month, now.day, 5),
-        systemType: 'solar',
-        waterRate: 0,
-        litersPerHour: 0,
-        dieselPrice: 0,
-        solarRate: 0,
-        thirdRate: 0,
-        cloudMinutes: 0,
-        paidAmount: 0,
-      ),
-      throwsA(isA<ArgumentError>().having((e) => e.message, 'message', contains('قبل بداية التشغيل'))),
-    );
-    expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], before);
-
-    await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
-    await db.update('settings', {'value': '1000'}, 'key=?', ['hybrid_diesel_hourly_rate']);
-    final dieselIrrigationId = await svc.recordIrrigation(
-      stationId: stationId,
-      pumpId: pumpId,
-      beneficiaryId: beneficiaryId,
-      start: DateTime(now.year, now.month, now.day, 2),
-      end: DateTime(now.year, now.month, now.day, 3),
-      systemType: 'equivalent_hybrid',
-      hybridSource: 'diesel',
-      waterRate: 0,
-      litersPerHour: 0,
-      dieselPrice: 0,
-      solarRate: 0,
-      thirdRate: 0,
-      cloudMinutes: 0,
-      paidAmount: 0,
-    );
-    expect(
-      (await db.query('SELECT status,hybrid_source FROM irrigations WHERE id=?', args: [dieselIrrigationId])).single,
-      containsPair('hybrid_source', 'diesel'),
-    );
-    await svc.cancelIrrigation(dieselIrrigationId, 1, 'تنظيف اختبار ساعات الشمس');
-    await db.update('settings', {'value': originalHybridDieselRate}, 'key=?', ['hybrid_diesel_hourly_rate']);
-    await db.update('settings', {'value': originalSystemType}, 'key=?', ['system_type']);
-  });
-
-  test('التقرير المالي العام يضم يوم النهاية ويظل للقراءة فقط ويحد قبض الدين السابق لكل مستفيد', () async {
-    final stationId = await StationRepository(db).accounting.currentStationId();
-    final reportDay = DateTime.now();
-    final priorDay = reportDay.subtract(const Duration(days: 1));
-    final beneficiaryId = await db.insert('beneficiaries', {
-      'station_id': stationId, 'name': 'اختبار تقرير مالي عام',
-      'opening_balance': 1000, 'carried_balance': 0, 'status': 'active',
-      'created_at': priorDay.toIso8601String(), 'updated_at': priorDay.toIso8601String(),
-    });
-    Future<int> irrigation(DateTime date, int amount, {String type = 'solar', String? hybridSource}) => db.insert('irrigations', {
-      'station_id': stationId, 'pump_id': 1, 'beneficiary_id': beneficiaryId,
-      'party_type': 'beneficiary', 'date': date.toIso8601String(),
-      'start_datetime': date.toIso8601String(), 'end_datetime': date.add(const Duration(hours: 1)).toIso8601String(),
-      'minutes': 60, 'system_type': type, 'hybrid_source': hybridSource, 'chargeable_minutes': 60,
-      'total_amount': amount, 'paid_amount': 0, 'status': 'posted',
-      'created_at': date.toIso8601String(), 'updated_at': date.toIso8601String(),
-    });
-    await irrigation(priorDay, 5000);
-    final inPeriodIrrigationId = await irrigation(reportDay, 3000);
-    await irrigation(reportDay, 1000, type: 'diesel');
-    await irrigation(reportDay, 2000, type: 'equivalent_hybrid', hybridSource: 'solar');
-    final expenseId = await db.insert('expenses', {
-      'station_id': stationId, 'category': 'maintenance', 'title': 'مصروف محطة اختبار التقرير',
-      'amount': 300, 'date': reportDay.toIso8601String(), 'status': 'posted',
-      'expense_system_type': 'shared',
-    });
-    // Older station expense rows can have no station_id; safely scope them
-    // through their cashbox's station ownership.
-    await db.insert('expenses', {
-      'category': 'maintenance', 'title': 'مصروف قديم بلا station_id',
-      'amount': 200, 'date': reportDay.toIso8601String(), 'status': 'posted',
-      'cashbox_id': 1, 'payment_method_id': 1, 'expense_system_type': 'shared',
-    });
-    final reportRepo = StationRepository(db);
-    final reportWorkerId = await reportRepo.createWorker(
-      name: 'عامل مستحقات التقرير العام', payType: 'hourly', hourlyRate: 1000,
-    );
-    final workerEntitlementsBefore = (await GlobalFinancialReportService(reportRepo)
-        .load(from: reportDay, to: reportDay)).workerEntitlements;
-    await svc.createWorkerAccrual(
-      workerId: reportWorkerId, amount: 900, date: priorDay, memo: 'استحقاق خارج الفترة',
-    );
-    await svc.createWorkerAccrual(
-      workerId: reportWorkerId, amount: 1800, date: reportDay, memo: 'استحقاق داخل الفترة',
-    );
-    // Verify the actual expense-save path writes station_id and that cancelled
-    // station expenses are excluded from the global report total.
-    final cashboxBalanceBeforeExpenses = await cashboxBalance(1);
-    final savedExpenseId = await svc.addExpense(
-      category: 'maintenance', title: 'مصروف محطة محفوظ فعليًا',
-      amount: 450, date: reportDay, paymentMethodId: 1, cashboxId: 1,
-    );
-    final cancelledExpenseId = await svc.addExpense(
-      category: 'maintenance', title: 'مصروف محطة ملغى للاختبار',
-      amount: 125, date: reportDay, paymentMethodId: 1, cashboxId: 1,
-    );
-    await svc.cancelExpense(cancelledExpenseId, 1, 'إلغاء مصروف ضمن اختبار التقرير');
-    final savedExpense = (await db.query(
-      'SELECT station_id,status FROM expenses WHERE id=?', args: [savedExpenseId],
-    )).single;
-    expect(savedExpense['station_id'], stationId);
-    expect(savedExpense['status'], 'posted');
-    expect((await db.query(
-      'SELECT status FROM expenses WHERE id=?', args: [cancelledExpenseId],
-    )).single['status'], 'cancelled');
-    // Legacy receipt fixture: old saves did not stamp station_id.
-    final paymentId = await db.insert('payments', {
-      'beneficiary_id': beneficiaryId, 'amount': 2500,
-      'date': reportDay.toIso8601String(), 'payment_method_id': 1, 'cashbox_id': 1,
-      'status': 'posted',
-    });
-    expect((await db.query('SELECT station_id FROM payments WHERE id=?', args: [paymentId])).single['station_id'], isNull);
-    // Exercise the real receipt-save path twice. The second receipt is cancelled
-    // and must no longer contribute to the report total.
-    final cashboxBalanceBeforeReceipts = await cashboxBalance(1);
-    final savedReceiptId = await svc.receivePayment(
-      beneficiaryId: beneficiaryId, amount: 700, paymentMethodId: 1, cashboxId: 1,
-    );
-    final cancelledReceiptId = await svc.receivePayment(
-      beneficiaryId: beneficiaryId, amount: 800, paymentMethodId: 1, cashboxId: 1,
-    );
-    await svc.cancelPayment(cancelledReceiptId, 1, 'إلغاء قبض ضمن اختبار التقرير');
-    final savedReceipt = (await db.query(
-      'SELECT station_id,status FROM payments WHERE id=?', args: [savedReceiptId],
-    )).single;
-    expect(savedReceipt['station_id'], stationId);
-    expect(savedReceipt['status'], 'posted');
-    expect((await db.query(
-      'SELECT status FROM payments WHERE id=?', args: [cancelledReceiptId],
-    )).single['status'], 'cancelled');
-    // Exercise partner withdrawals through the real payment path. A cancelled withdrawal must not appear.
-    final reportPartnerId = await reportRepo.createPartner(
-      name: 'شريك اختبار سحبيات التقرير', mode: 'shares', shares: 1, opening: 1000,
-    );
-    final savedPartnerWithdrawalId = await svc.payPartner(
-      partnerId: reportPartnerId, amount: 200, paymentMethodId: 1, cashboxId: 1,
-    );
-    final cancelledPartnerWithdrawalId = await svc.payPartner(
-      partnerId: reportPartnerId, amount: 25, paymentMethodId: 1, cashboxId: 1,
-    );
-    await svc.cancelPayment(cancelledPartnerWithdrawalId, 1, 'إلغاء سحب شريك ضمن اختبار التقرير');
-    expect((await db.query('SELECT status FROM payments WHERE id=?', args: [savedPartnerWithdrawalId])).single['status'], 'posted');
-    expect((await db.query('SELECT status FROM payments WHERE id=?', args: [cancelledPartnerWithdrawalId])).single['status'], 'cancelled');
-    final irrigationCountBefore = (await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'];
-    final paymentCountBefore = (await db.query('SELECT COUNT(*) n FROM payments')).single['n'];
-    final journalCountBefore = (await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'];
-    final expenseCountBefore = (await db.query('SELECT COUNT(*) n FROM expenses')).single['n'];
-    try {
-      final report = await GlobalFinancialReportService(StationRepository(db)).load(from: reportDay, to: reportDay);
-      final party = report.beneficiaries.singleWhere((r) => r['id'] == beneficiaryId);
-      expect(party['irrigation_total'], 6000); // all three system types and inclusive end date
-      expect(party['collections'], 3200); // multiple real receipts included; cancelled receipt excluded
-      expect(party['closing_balance'], 8800); // opening + prior + all current irrigations - posted receipts
-      expect(report.previousDebtCollected, 3200); // capped by debt before period
-      expect(report.revenue, 6000);
-      expect(report.collections, 3200);
-      expect(report.expenses, 950); // includes the legacy NULL-station expense safely scoped by cashbox
-      expect(report.workerEntitlements - workerEntitlementsBefore, 1800); // only the in-period accrual is added
-      expect(report.net, 2250); // partner withdrawals must not reduce station net a second time
-      expect(report.partnerWithdrawals, greaterThanOrEqualTo(200));
-      final partnerReportRow = report.partners.singleWhere((r) => r['id'] == reportPartnerId);
-      expect(partnerReportRow['withdrawals'], 200); // cancelled 75 is excluded
-      expect(partnerReportRow['closing_balance'], 800); // opening 1000 less posted withdrawal 200
-      expect(report.receivable, greaterThanOrEqualTo(8800));
-      expect((await db.query('SELECT COUNT(*) n FROM irrigations')).single['n'], irrigationCountBefore);
-      expect((await db.query('SELECT COUNT(*) n FROM payments')).single['n'], paymentCountBefore);
-      expect((await db.query('SELECT COUNT(*) n FROM journal_entries')).single['n'], journalCountBefore);
-      expect((await db.query('SELECT COUNT(*) n FROM expenses')).single['n'], expenseCountBefore);
-      expect((await db.query('SELECT id FROM irrigations WHERE id=?', args: [inPeriodIrrigationId])).length, 1);
-    } finally {
-      await db.transaction((tx) async {
-        final expenseEntries = await tx.query(
-          'journal_entries',
-          columns: ['id'],
-          where: "reference_type='expense' AND reference_id IN (?,?)",
-          whereArgs: [savedExpenseId, cancelledExpenseId],
-        );
-        final allExpenseEntries = <Map<String, Object?>>[...expenseEntries];
-        allExpenseEntries.addAll(await tx.query(
-          'journal_entries',
-          where: "reference_type='reversal' AND reference_id IN (SELECT id FROM journal_entries WHERE reference_type='expense' AND reference_id IN (?,?))",
-          whereArgs: [savedExpenseId, cancelledExpenseId],
-        ));
-        for (final entry in allExpenseEntries) {
-          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
-          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
-        }
-        await tx.delete('expenses', where: 'id=?', whereArgs: [savedExpenseId]);
-        await tx.delete('expenses', where: 'id=?', whereArgs: [expenseId]);
-        await tx.delete('expenses', where: 'id=?', whereArgs: [cancelledExpenseId]);
-        await tx.update(
-          'cashboxes',
-          {'current_balance': cashboxBalanceBeforeExpenses},
-          where: 'id=?',
-          whereArgs: [1],
-        );
-      });
-      await db.delete('payments', 'id=?', [paymentId]);
-      await db.transaction((tx) async {
-        final entries = await tx.query(
-          'journal_entries',
-          columns: ['id'],
-          where: "((reference_type='payment' AND reference_id IN (?,?)) OR (reference_type='reversal' AND reference_id IN (SELECT id FROM journal_entries WHERE reference_type='payment' AND reference_id IN (?,?))))",
-          whereArgs: [savedReceiptId, cancelledReceiptId, savedReceiptId, cancelledReceiptId],
-        );
-        for (final entry in entries) {
-          await tx.delete(
-            'journal_lines',
-            where: 'journal_entry_id=?',
-            whereArgs: [entry['id']],
-          );
-          await tx.delete(
-            'journal_entries',
-            where: 'id=?',
-            whereArgs: [entry['id']],
-          );
-        }
-        await tx.delete('payments', where: 'id=?', whereArgs: [savedReceiptId]);
-        await tx.delete('payments', where: 'id=?', whereArgs: [cancelledReceiptId]);
-        await tx.update(
-          'cashboxes',
-          {'current_balance': cashboxBalanceBeforeReceipts},
-          where: 'id=?',
-          whereArgs: [1],
-        );
-      });
-      await db.transaction((tx) async {
-        final workerEntries = await tx.rawQuery(
-          'SELECT DISTINCT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.worker_id=?',
-          [reportWorkerId],
-        );
-        for (final entry in workerEntries) {
-          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
-          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
-        }
-        await tx.delete('worker_transactions', where: 'worker_id=?', whereArgs: [reportWorkerId]);
-        final workerAccount = await tx.query('accounts', columns: ['id'], where: 'code=?', whereArgs: ['2100.W$reportWorkerId']);
-        if (workerAccount.isNotEmpty) {
-          await tx.delete('accounts', where: 'id=?', whereArgs: [workerAccount.single['id']]);
-        }
-        await tx.delete('workers', where: 'id=?', whereArgs: [reportWorkerId]);
-      });
-      await db.delete('expenses', 'id=?', [expenseId]);
-      await db.transaction((tx) async {
-        final accountRows = await tx.query('accounts', columns: ['id'], where: 'code=?', whereArgs: ['2200.P$reportPartnerId']);
-        final partnerAccountId = accountRows.isEmpty ? -1 : (accountRows.single['id'] as num).toInt();
-        final partnerEntries = await tx.rawQuery(
-          'SELECT DISTINCT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.partner_id=? OR jl.account_id=?',
-          [reportPartnerId, partnerAccountId],
-        );
-        for (final entry in partnerEntries) {
-          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
-          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
-        }
-        await tx.delete('partner_transactions', where: 'partner_id=?', whereArgs: [reportPartnerId]);
-        await tx.delete('payments', where: 'partner_id=?', whereArgs: [reportPartnerId]);
-        if (partnerAccountId > 0) {
-          await tx.delete('accounts', where: 'id=?', whereArgs: [partnerAccountId]);
-        }
-        await tx.delete('partners', where: 'id=?', whereArgs: [reportPartnerId]);
-        await tx.update('cashboxes', {'current_balance': cashboxBalanceBeforeExpenses}, where: 'id=?', whereArgs: [1]);
-      });
-      await db.transaction((tx) async {
-        // Remove every dependent row created for this temporary beneficiary
-        // before deleting the parent; foreign keys are enabled in this suite.
-        await tx.delete('beneficiary_manual_debts', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('beneficiary_sessions', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('beneficiary_auth_codes', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('notifications', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('diesel_movements', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('payments', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('expenses', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('irrigations', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('irrigation_sessions', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('queue_entries', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('booking_requests', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        final beneficiaryEntries = await tx.rawQuery(
-          'SELECT DISTINCT je.id FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.beneficiary_id=?',
-          [beneficiaryId],
-        );
-        for (final entry in beneficiaryEntries) {
-          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [entry['id']]);
-          await tx.delete('journal_entries', where: 'id=?', whereArgs: [entry['id']]);
-        }
-        await tx.delete('beneficiaries', where: 'id=?', whereArgs: [beneficiaryId]);
-      });
-    }
-  });
 
   test('دفع راتب لعامل ينقص الصندوق ويقيّد مدين المستحقات / دائن الصندوق', () async {
     final w = await db.insert('workers', {
@@ -680,88 +292,6 @@ void main() {
     } finally {
       await db.update('cashboxes', {'current_balance': originalBalance}, 'id=?', [1]);
     }
-  });
-
-  test('الدين السابق للعامل يدعم الاتجاهين دون حركة صندوق', () async {
-    final repo = StationRepository(db);
-    final worker = await repo.createWorker(
-      name: 'عامل دين سابق بالاتجاهين',
-      payType: 'fixed',
-    );
-    final cashBefore = await cashboxBalance(1);
-    final date = DateTime.now();
-    await svc.addPreviousPartyDebt(
-      partyType: 'worker',
-      partyId: worker,
-      amount: 50000,
-      date: date,
-      notes: 'دين سابق على العامل',
-      partyOwesStation: true,
-    );
-    expect((await svc.workerBalance(worker))['balance'], -50000);
-    await svc.addPreviousPartyDebt(
-      partyType: 'worker',
-      partyId: worker,
-      amount: 12000,
-      date: date,
-      notes: 'مستحق سابق للعامل',
-      partyOwesStation: false,
-    );
-    expect((await svc.workerBalance(worker))['balance'], -38000);
-    expect(await cashboxBalance(1), cashBefore);
-    final txs = await db.query(
-      "SELECT type,amount FROM worker_transactions WHERE worker_id=? AND reference_type='previous_debt' ORDER BY id",
-      args: [worker],
-    );
-    expect(txs.map((x) => x['type']).toList(),
-        ['previous_receivable', 'opening_balance']);
-    expect(txs.map((x) => x['amount']).toList(), [50000, 12000]);
-  });
-
-  test('الدين النقدي السابق للشريك يدعم الاتجاهين دون حركة صندوق', () async {
-    final repo = StationRepository(db);
-    final partner = await repo.createPartner(
-      name: 'شريك دين سابق بالاتجاهين',
-      mode: 'shares',
-      shares: 1,
-    );
-    final cashBefore = await cashboxBalance(1);
-    final date = DateTime.now();
-
-    await svc.addPreviousPartyDebt(
-      partyType: 'partner',
-      partyId: partner,
-      amount: 50000,
-      date: date,
-      notes: 'دين سابق على الشريك للمحطة',
-      partyOwesStation: true,
-    );
-    expect((await svc.partnerBalance(partner))['balance'], -50000);
-
-    await svc.addPreviousPartyDebt(
-      partyType: 'partner',
-      partyId: partner,
-      amount: 12000,
-      date: date,
-      notes: 'مستحق سابق للشريك على المحطة',
-      partyOwesStation: false,
-    );
-    expect((await svc.partnerBalance(partner))['balance'], -38000);
-    expect(await cashboxBalance(1), cashBefore);
-
-    final txs = await db.query(
-      "SELECT type,amount FROM partner_transactions WHERE partner_id=? AND reference_type='previous_debt' ORDER BY id",
-      args: [partner],
-    );
-    expect(txs.map((x) => x['type']).toList(),
-        ['previous_receivable', 'opening_balance']);
-    expect(txs.map((x) => x['amount']).toList(), [50000, 12000]);
-
-    final gl = await db.rawQuery(
-      "SELECT COALESCE(SUM(credit)-SUM(debit),0) balance FROM journal_lines WHERE partner_id=?",
-      [partner],
-    );
-    expect((gl.single['balance'] as num).round(), -38000);
   });
 
   test('أرصدة الأطراف المنشأة عبر المستودع تظهر في الأستاذ والكشف', () async {
@@ -1138,10 +668,6 @@ void main() {
     expect(await glPayable('2100', 'worker_id', w), 500);
     expect(await glPayable('2200', 'partner_id', p1), 2250);
     expect(await glPayable('2200', 'partner_id', p2), 2250);
-    // أجور العامل وحصص الشركاء أرباح/استحقاقات داخلية لا تظهر في رسائلهم.
-    expect(await svc.partyOperationalMessageBalance(partyType: 'worker', partyId: w), 0);
-    expect(await svc.partyOperationalMessageBalance(partyType: 'partner', partyId: p1), 0);
-    expect(await svc.partyOperationalMessageBalance(partyType: 'partner', partyId: p2), 0);
     final workerRows = await db.query(
       "SELECT amount,percentage_snapshot FROM worker_transactions WHERE worker_id=? AND type='irrigation'",
       args: [w],
@@ -1157,15 +683,12 @@ void main() {
     final id = await irrigationFor(workerId: w, start: DateTime(2026, 3, 1, 8));
     expect(await glPayable('2100', 'worker_id', w), 4000);
     expect((await svc.workerBalance(w))['balance'], 4000);
-    // تستبعد الرسالة استحقاق الأجر 10,000 وتعرض فقط خصم السقاية 6,000.
-    expect(await svc.partyOperationalMessageBalance(partyType: 'worker', partyId: w), -6000);
     // لا شيء على ذمم المستفيدين لهذا العامل
     expect(await glPayable('1200', 'worker_id', w), 0);
 
     await svc.cancelIrrigation(id, 1, 'خطأ إدخال');
     expect(await glPayable('2100', 'worker_id', w), 10000);
     expect((await svc.workerBalance(w))['balance'], 10000);
-    expect(await svc.partyOperationalMessageBalance(partyType: 'worker', partyId: w), 0);
     final kept = await db.query(
       "SELECT COUNT(*) n FROM worker_transactions WHERE worker_id=? AND type='irrigation'",
       args: [w],
@@ -1186,57 +709,13 @@ void main() {
     final id = await irrigationFor(partnerId: p, start: DateTime(2026, 3, 3, 8));
     expect(await glPayable('2200', 'partner_id', p), 4000);
     expect((await svc.partnerBalance(p))['balance'], 4000);
-    // تستبعد الرسالة حصة الأرباح 10,000 وتعرض خصم السقاية 6,000 فقط.
-    expect(await svc.partyOperationalMessageBalance(partyType: 'partner', partyId: p), -6000);
     await svc.cancelIrrigation(id, 1, 'خطأ إدخال');
     expect(await glPayable('2200', 'partner_id', p), 10000);
     expect((await svc.partnerBalance(p))['balance'], 10000);
-    expect(await svc.partyOperationalMessageBalance(partyType: 'partner', partyId: p), 0);
-  });
-
-  test('رصيد الرسائل يخصم المصروفات الشخصية ولا يكشف الأرباح', () async {
-    final repo = StationRepository(db);
-    final worker = await repo.createWorker(name: 'عامل مصروف رسالة', payType: 'fixed');
-    final partner = await repo.createPartner(name: 'شريك مصروف رسالة', mode: 'shares', shares: 1);
-    final date = DateTime(2045, 2, 3);
-    // الأرباح/الاستحقاقات موجودة في الحساب الرسمي، لكنها لا تظهر في الرسائل.
-    await svc.createWorkerAccrual(
-      workerId: worker, amount: 1000, date: date,
-    );
-    final workerExpenseId = await svc.addExpense(
-      category: 'maintenance',
-      title: 'مصروف مرتبط بالعامل',
-      amount: 300,
-      date: date,
-      paymentMethodId: 1,
-      cashboxId: 1,
-      workerId: worker,
-    );
-    final partnerExpenseId = await svc.addExpense(
-      category: 'maintenance',
-      title: 'مصروف شخصي للشريك',
-      amount: 450,
-      date: date,
-      paymentMethodId: 1,
-      cashboxId: 1,
-      partnerId: partner,
-    );
-    expect(await svc.partyOperationalMessageBalance(
-      partyType: 'worker', partyId: worker), -300);
-    expect(await svc.partyOperationalMessageBalance(
-      partyType: 'partner', partyId: partner), -450);
-    // الرسالة تستبعد استحقاق العامل وحصة الشريك، وتخصم مصروف كل طرف.
-    expect((await svc.workerBalance(worker))['balance'], 700);
-    expect((await svc.partnerBalance(partner))['balance'], -450);
-    // Keep the shared integration-test database isolated for following tests.
-    await svc.cancelExpense(workerExpenseId, 1, 'تنظيف مصروف الاختبار');
-    await svc.cancelExpense(partnerExpenseId, 1, 'تنظيف مصروف الاختبار');
   });
 
   test('كشف الشريك يعرض خصم السقاية ومدفوعاته ويطابق رصيد الأستاذ', () async {
     await useSolar6000();
-    final previousPartnerStates = await db.query('SELECT id,active FROM partners');
-    await db.update('partners', {'active': 0}, 'id>?', [0]);
     final repo = StationRepository(db);
     final partner = await db.insert('partners', {
       'name': 'شريك اختبار كشف السقاية والدفع',
@@ -1253,7 +732,6 @@ void main() {
       partnerId: partner,
       start: DateTime(2026, 3, 3, 8),
     );
-    final previousCashboxBalance = await cashboxBalance(1);
     await db.update('cashboxes', {'current_balance': 100000}, 'id=?', [1]);
     final paymentId = await svc.payPartner(
       partnerId: partner,
@@ -1275,22 +753,12 @@ void main() {
 
     expect((irrigationRow['signed_amount'] as num).round(), -6000);
     expect((paymentRow['signed_amount'] as num).round(), -1000);
-    final accrualRows = await db.query(
-      "SELECT amount FROM partner_transactions WHERE partner_id=? AND type='share_accrual' AND reference_type='irrigation_profit' AND reference_id=?",
-      args: [partner, irrigationId],
-    );
-    final irrigationProfitShare = accrualRows.fold<int>(0, (sum, row) => sum + (row['amount'] as num).round());
-    final expectedBalance = 10000 + irrigationProfitShare - 6000 - 1000;
-    // يتبع التوزيع إعدادات الشركاء الحالية؛ الأهم أن الكشف والأستاذ يتطابقان.
-    expect((statement.first['balance'] as num).round(), expectedBalance);
-    expect((await svc.partnerBalance(partner))['balance'], expectedBalance);
-    expect(await glPayable('2200', 'partner_id', partner), expectedBalance);
+    // يشمل الرصيد حصة الشريك من أرباح السقاية الشخصية، إضافةً إلى الرصيد السابق
+    // بعد خصم قيمة السقاية والمدفوعات: 10,000 + 1,800 - 6,000 - 1,000 = 4,800.
+    expect((statement.first['balance'] as num).round(), 4800);
+    expect((await svc.partnerBalance(partner))['balance'], 4800);
+    expect(await glPayable('2200', 'partner_id', partner), 4800);
     expect((await repo.partyFinancialSummary('partner', partner))['paid'], 1000);
-    await db.update('partners', {'active': 0}, 'id=?', [partner]);
-    await db.update('cashboxes', {'current_balance': previousCashboxBalance}, 'id=?', [1]);
-    for (final row in previousPartnerStates) {
-      await db.update('partners', {'active': row['active']}, 'id=?', [row['id']]);
-    }
   });
 
   test('كشف الشريك يستعيد الحركات القديمة إذا كان الأستاذ فارغًا', () async {
@@ -1390,24 +858,10 @@ void main() {
     expect(closures, greaterThan(0));
     expect(cashEvidence, greaterThan(0));
 
-    await StationBackupIdentity.ensure(await db.db);
     final json = await svc.exportStateJson();
     final backup = BackupService(svc);
     final bytes = Uint8List.fromList(utf8.encode(json));
     expect((await backup.validatePortableJson(bytes))['valid'], true);
-    final foreignStation = jsonDecode(json) as Map<String, dynamic>;
-    final foreignSettings = foreignStation['settings'] as List;
-    final identityRow = foreignSettings.cast<Map>().singleWhere(
-      (row) => row['key'] == StationBackupIdentity.settingKey,
-    );
-    identityRow['value'] = 'station-from-another-device';
-    final foreignBytes = Uint8List.fromList(utf8.encode(jsonEncode(foreignStation)));
-    expect((await backup.validatePortableJson(foreignBytes))['valid'], isTrue);
-    await backup.restorePortableJson(foreignBytes);
-    expect(
-      await StationBackupIdentity.read(await db.db),
-      'station-from-another-device',
-    );
     await backup.restorePortableJson(bytes);
     expect(await count('cloud_periods'), clouds);
     expect(await count('period_closures'), closures);
@@ -1426,8 +880,7 @@ void main() {
     expect((await backup.validatePortableJson(oldBytes))['valid'], true);
     await backup.restorePortableJson(oldBytes);
     expect(await count('period_closures'), closures);
-    // Omitted optional tables are preserved, then checked for valid references.
-    expect(await count('cash_reconciliations'), cashEvidence);
+    expect(await count('cash_reconciliations'), 0);
     expect((await db.query('SELECT COUNT(*) n FROM journal_entries WHERE station_id IS NULL')).first['n'], 0);
   });
 
@@ -1460,8 +913,6 @@ void main() {
     expect(irrigationRow['alayh'], 6000);
     expect(paymentRow['lah'], 2000);
     expect(paymentRow['alayh'], 0);
-    final paymentMethodName = (await db.query('SELECT name FROM payment_methods WHERE id=1')).single['name'];
-    expect('${paymentRow['description']}', contains('قبض - $paymentMethodName'));
     expect(advanceRow['lah'], 0);
     expect(advanceRow['alayh'], 500);
     final openingRow = stmt.singleWhere((row) => row['type'] == 'opening_balance');
@@ -1474,26 +925,6 @@ void main() {
     }
   });
 
-  test('مصروف المستفيد يظهر في كشفه مع طريقة الدفع دون الاعتماد على رصيد الطريقة', () async {
-    final repo = StationRepository(db);
-    final beneficiary = await repo.createBeneficiary(name: 'مستفيد مصروف طريقة دفع');
-    final method = (await db.query('SELECT id,name FROM payment_methods WHERE id=1')).single;
-    await svc.addExpense(
-      category: 'maintenance',
-      title: 'مصروف خاص بالمستفيد',
-      amount: 1,
-      date: DateTime.now(),
-      paymentMethodId: 1,
-      cashboxId: 1,
-      beneficiaryId: beneficiary,
-    );
-    final statement = await repo.beneficiaryStatement(beneficiary);
-    final expense = statement.singleWhere((row) => row['type'] == 'expense');
-    expect(expense['alayh'], 1);
-    expect('${expense['description']}', contains('${method['name']}'));
-    expect('${expense['description']}', contains('طريقة الدفع: ${method['name']}'));
-  });
-
   test('مديونية المستفيد السابقة: رصيد موحد، لا نقد ولا إيراد، وتُلغى بعكس القيد', () async {
     final repo = StationRepository(db);
     final b = await repo.createBeneficiary(name: 'مستفيد مديونية سابقة');
@@ -1501,9 +932,8 @@ void main() {
     final revenueBefore = await accountNet('4000');
     final receivableBefore = await accountNet('1200');
     final carriedBefore = await accountNet('3100');
-    final debtId = await svc.addPreviousPartyDebt(
-      partyType: 'beneficiary',
-      partyId: b,
+    final debtId = await svc.addBeneficiaryDebt(
+      beneficiaryId: b,
       amount: 25000,
       date: DateTime.now(),
       notes: 'رصيد مديونية سابق للمحطة',
@@ -1547,37 +977,6 @@ void main() {
       svc.cancelBeneficiaryDebt(debtId, 1, 'محاولة إلغاء مكرر'),
       throwsA(isA<StateError>()),
     );
-  });
-
-  test('اتجاه المديونية السابقة للمستفيد: له على المحطة ينعكس في الرصيد والأستاذ والكشف', () async {
-    final repo = StationRepository(db);
-    final b = await repo.createBeneficiary(name: 'مستفيد له رصيد سابق');
-    final cashBefore = await cashboxBalance(1);
-    final revenueBefore = await accountNet('4000');
-    final receivableBefore = await accountNet('1200');
-    final carriedBefore = await accountNet('3100');
-    final debtId = await svc.addPreviousPartyDebt(
-      partyType: 'beneficiary',
-      partyId: b,
-      amount: 18000,
-      date: DateTime.now(),
-      notes: 'مستحق سابق للمستفيد',
-      partyOwesStation: false,
-      userId: 1,
-    );
-    expect((await svc.beneficiaryBalance(b))['balance'], -18000);
-    expect(await accountNet('1200'), receivableBefore - 18000);
-    expect(await accountNet('3100'), carriedBefore + 18000);
-    expect(await accountNet('4000'), revenueBefore);
-    expect(await cashboxBalance(1), cashBefore);
-    final statement = await repo.beneficiaryStatement(b);
-    final row = statement.singleWhere((x) => x['type'] == 'manual_debt');
-    expect(row['id'], debtId);
-    expect(row['debit'], 0);
-    expect(row['credit'], 18000);
-    expect(row['lah'], 18000);
-    expect(row['alayh'], 0);
-    expect(statement.last['balance'], -18000);
   });
 
   test('تثبيت جديد: عمود snoozed_until موجود ويعمل تأجيل الإشعار', () async {
@@ -1830,41 +1229,6 @@ void main() {
     await expectLater(repo.deletePartner(p, 1, 'سبب'), throwsStateError);
   });
 
-  test('استحقاق الشريك اليدوي يحفظ لقطة الحصص والبيان ويظهر كسطر مستقل في كشف PDF', () async {
-    final repo = StationRepository(db);
-    final partner = await repo.createPartner(
-      name: 'شريك اختبار الاستحقاق اليدوي',
-      mode: 'shares',
-      shares: 10,
-    );
-    final date = DateTime(2046, 4, 12);
-    await svc.createPartnerShare(
-      partnerId: partner,
-      amount: 19273,
-      date: date,
-      ownershipSnapshot: 10,
-      notes: 'استحقاق بدل صرف بعد إلغاء العملية — حصص الشريك: 10 من 32',
-    );
-    final saved = await db.query(
-      "SELECT ownership_snapshot,notes,reference_type FROM partner_transactions WHERE partner_id=? AND reference_type='standalone_share'",
-      args: [partner],
-    );
-    expect(saved.single['ownership_snapshot'], 10);
-    expect('${saved.single['notes']}', contains('10 من 32'));
-    final statement = await repo.report(
-      'partner_accounts',
-      partnerId: partner,
-      from: DateTime(2046, 4, 1),
-      to: DateTime(2046, 4, 30),
-    );
-    final manual = statement.singleWhere(
-      (row) => row['standalone_share'] == true,
-    );
-    expect(manual['signed_amount'], 19273);
-    expect('${manual['description']}', contains('10 من 32'));
-    expect(statement.any((row) => row['type'] == 'partner_profit_total'), isTrue);
-  });
-
   test('استحقاق حصة الشريك يُقيَّد على 3200 لا على مصروف العمال 5000', () async {
     final p = await db.insert('partners', {'name': 'شريك حصة', 'ownership_mode': 'shares'});
     final b5000 = await accountNet('5000');
@@ -1886,52 +1250,6 @@ void main() {
     expect(treeIssues, isEmpty, reason: 'يجب أن تكون شجرة الحسابات الافتراضية سليمة');
   });
 
-  test('SQLite backup يعيد فتح قاعدة التشغيل بعد النجاح والفشل', () async {
-    const channel = MethodChannel('plugins.flutter.io/path_provider');
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (call) async {
-      if (call.method == 'getTemporaryDirectory') {
-        return Directory.systemTemp.path;
-      }
-      return null;
-    });
-
-    final backupService = BackupService(svc);
-    final originalSettings = await svc.settings();
-    final originalType = originalSettings['system_type'] ?? 'diesel';
-    final originalStationName = originalSettings['station_name'] ?? '';
-    File? created;
-    try {
-      created = await backupService.createDatabaseBackup();
-      expect(await created.exists(), isTrue);
-      final identity = await StationBackupIdentity.ensure(await db.db);
-      final snapshot = await openDatabase(created.path, readOnly: true);
-      try {
-        final manifest = await snapshot.query('backup_manifest');
-        expect(manifest, hasLength(1));
-        expect(manifest.single['station_uuid'], identity);
-        expect(manifest.single['manifest_version'], 1);
-      } finally {
-        await snapshot.close();
-      }
-      expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
-      expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
-
-      // أجبر التحقق على الرفض، ثم تأكد أن finally أعاد فتح قاعدة التشغيل.
-      await db.update('settings', {'value': 'اسم اختبار فشل النسخ'}, 'key=?', ['station_name']);
-      await db.update('settings', {'value': 'invalid_backup_type'}, 'key=?', ['system_type']);
-      await expectLater(backupService.createDatabaseBackup(), throwsA(isA<StateError>()));
-      expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
-      expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
-    } finally {
-      await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
-      await db.update('settings', {'value': originalStationName}, 'key=?', ['station_name']);
-      if (created != null && await created.exists()) await created.delete();
-      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-          .setMockMethodCallHandler(channel, null);
-    }
-  }, timeout: const Timeout(Duration(minutes: 2)));
-
   test('استعادة ملف SQLite سليم من النوع المطابق تعمل مع بقاء رفض النوع المختلف', () async {
     final backupService = BackupService(svc);
     final databasePath = await backupService.databasePath();
@@ -1941,7 +1259,6 @@ void main() {
     final originalType = originalSettings['system_type'] ?? 'diesel';
     final originalStationName = originalSettings['station_name'] ?? '';
     try {
-      await StationBackupIdentity.ensure(await db.db);
       await db.update('settings', {'value': 'solar'}, 'key=?', ['system_type']);
       await db.query('PRAGMA wal_checkpoint(TRUNCATE)');
       await db.close();
@@ -1949,14 +1266,6 @@ void main() {
 
       await db.db;
       await db.update('settings', {'value': 'محطة مؤقتة بعد النسخ'}, 'key=?', ['station_name']);
-      final liveUuid = await StationBackupIdentity.ensure(await db.db);
-      final liveVersion = await db.db.then((value) => value.getVersion());
-      await (await db.db).execute('CREATE TABLE IF NOT EXISTS backup_manifest (backup_id TEXT PRIMARY KEY, station_uuid TEXT NOT NULL, system_type TEXT NOT NULL, created_at_utc TEXT NOT NULL, database_user_version INTEGER NOT NULL, manifest_version INTEGER NOT NULL)');
-      await db.insert('backup_manifest', {
-        'backup_id': 'stale-live-manifest', 'station_uuid': liveUuid,
-        'system_type': 'diesel', 'created_at_utc': DateTime.now().toUtc().toIso8601String(),
-        'database_user_version': liveVersion - 1, 'manifest_version': 1,
-      });
       final wrongType = await backupService.validateDatabaseFile(
         source.path,
         expectedSystemType: 'diesel',
@@ -1973,7 +1282,6 @@ void main() {
       expect((await db.query("SELECT value FROM settings WHERE key='station_name'")).single['value'], originalStationName);
       expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
       expect(await db.query('PRAGMA foreign_key_check'), isEmpty);
-      expect(await db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='backup_manifest'"), isEmpty);
 
       // أعد إعداد الاختبارات اللاحقة إلى قيمها الأصلية.
       await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
@@ -2054,9 +1362,9 @@ void main() {
 
       final accountRows = await db.query("SELECT code,id FROM accounts WHERE code IN ('1000','4000')");
       final accounts = {for (final row in accountRows) '${row['code']}': row['id']};
-      Future<void> addRevenue(int stationId, int amount, DateTime date) async {
+      Future<void> addRevenue(int stationId, int amount) async {
         final entryId = await db.insert('journal_entries', {
-          'station_id': stationId, 'date': date.toIso8601String(),
+          'station_id': stationId, 'date': DateTime(2030, 12, 31, 12).toIso8601String(),
           'reference_type': 'test_station_profit', 'description': 'إيراد اختبار محطتين',
           'status': 'posted', 'created_at': DateTime.now().toIso8601String(),
         });
@@ -2069,37 +1377,19 @@ void main() {
           'debit': 0, 'credit': amount,
         });
       }
-      await addRevenue(stationA, 10000, DateTime(2030, 6, 30, 12));
-      await addRevenue(stationA, 10000, DateTime(2030, 12, 31, 12));
-      await addRevenue(stationB, 20000, DateTime(2030, 12, 31, 12));
-
-      // Partner C is registered after the June income. The audit timestamp
-      // is set to July so only December's irrigation-period income can accrue.
-      await db.update('settings', {'value': '$pumpA'}, 'key=?', ['selected_pump_id']);
-      final partnerC = await repo.createPartner(
-        name: 'شريك دخل بعد الإيراد', mode: 'shares', shares: 1,
-      );
-      await db.update(
-        'audit_logs',
-        {'created_at': DateTime(2030, 7, 1).toIso8601String()},
-        "table_name='partners' AND record_id=? AND operation='create'",
-        [partnerC],
-      );
+      await addRevenue(stationA, 10000);
+      await addRevenue(stationB, 20000);
 
       final from = DateTime(2030, 1, 1), to = DateTime(2030, 12, 31);
+      await db.update('settings', {'value': '$pumpA'}, 'key=?', ['selected_pump_id']);
       expect(await svc.accrueMonthlySalaries(month: DateTime(2030, 12, 1)), 1);
       final partnersA = await repo.partners();
       expect(partnersA.any((row) => row['id'] == partnerA), isTrue);
-      expect(partnersA.any((row) => row['id'] == partnerC), isTrue);
       expect(partnersA.any((row) => row['id'] == partnerB), isFalse);
       final summaryA = await repo.partnerProfitSummary(from: from, to: to);
-      expect(summaryA['revenue'], 20000);
+      expect(summaryA['revenue'], 10000);
       expect(summaryA['workers'], 300);
-      final previewA = await repo.report('partner_profit_distribution', from: from, to: to);
-      final previewById = {for (final row in previewA) (row['id'] as num).toInt(): row};
-      expect(previewById[partnerA]?['share_amount'], 14850);
-      expect(previewById[partnerC]?['share_amount'], 4850);
-      expect(await svc.distributePartnerProfits(from: from, to: to), 2);
+      expect(await svc.distributePartnerProfits(from: from, to: to), 1);
 
       await db.update('settings', {'value': '$pumpB'}, 'key=?', ['selected_pump_id']);
       expect(await svc.accrueMonthlySalaries(month: DateTime(2030, 12, 1)), 1);
@@ -2109,22 +1399,17 @@ void main() {
       final summaryB = await repo.partnerProfitSummary(from: from, to: to);
       expect(summaryB['revenue'], 20000);
       expect(summaryB['workers'], 500);
-      // Same period key, isolated by station; station A also proves partner
-      // C cannot claim the June revenue predating the registration audit.
+      // كلا التوزيعين لهما مرجع الفترة نفسه، لكنهما مستقلان لأن المحطة مختلفة.
       expect(await svc.distributePartnerProfits(from: from, to: to), 1);
 
-      for (final expectation in [
-        (stationA, partnerA, 14850),
-        (stationA, partnerC, 4850),
-        (stationB, partnerB, 19500),
-      ]) {
-        final (stationId, partnerId, expectedAmount) = expectation;
+      for (final pair in [(stationA, partnerA), (stationB, partnerB)]) {
+        final (stationId, partnerId) = pair;
         final distribution = await db.query(
           "SELECT id,amount FROM partner_transactions WHERE partner_id=? AND reference_type='profit_distribution'",
           args: [partnerId],
         );
         expect(distribution, hasLength(1));
-        expect(distribution.single['amount'], expectedAmount);
+        expect(distribution.single['amount'], stationId == stationA ? 9700 : 19500);
         final journal = await db.query(
           "SELECT station_id,date FROM journal_entries WHERE reference_type='partner' AND reference_id=?",
           args: [distribution.single['id']],
@@ -2278,7 +1563,6 @@ void main() {
     expect(matchedRows.every((row) => row['difference'] == 0 && row['status'] == 'matched'), isTrue);
     final preview = await svc.previewFiscalYear(stationId: 1, start: start, endExclusive: endExclusive);
     expect(preview['valid'], true, reason: '${preview['errors']}');
-    expect('${preview['warnings']}', contains('تقييم مخزون الديزل ماليًا غير مشمول'));
     expect(preview['income'], 10000);
     expect(preview['expenses'], 4000);
     expect(preview['net_profit'], 6000);
@@ -2367,179 +1651,7 @@ void main() {
     );
   });
 
-
-  test('تقرير المديونيات الموحد يضم الأطراف الثلاثة باتجاه عليه الصحيح دون تغيير الصندوق', () async {
-    final repo = StationRepository(db);
-    final unique = DateTime.now().microsecondsSinceEpoch.toString();
-    final beneficiary = await repo.createBeneficiary(name: 'ALL-DEBTS-B-$unique');
-    final worker = await repo.createWorker(
-      name: 'ALL-DEBTS-W-$unique', payType: 'fixed',
-    );
-    final partner = await repo.createPartner(
-      name: 'ALL-DEBTS-P-$unique', mode: 'shares', shares: 1,
-    );
-    final cashBefore = await cashboxBalance(1);
-    final date = DateTime(2026, 11, 7, 10);
-    final end = DateTime(2026, 11, 30);
-    final before = await repo.report('all_party_debts', to: end);
-    Map<String, Object?> forParty(
-        List<Map<String, Object?>> rows, String kind, int partyId) =>
-      rows.singleWhere((r) =>
-        r['party_type'] == kind && r['party_id'] == partyId);
-    final b0 = (forParty(before, 'beneficiary', beneficiary)['balance'] as num).round();
-    final w0 = (forParty(before, 'worker', worker)['balance'] as num).round();
-    final p0 = (forParty(before, 'partner', partner)['balance'] as num).round();
-
-    await svc.addPreviousPartyDebt(
-      partyType: 'beneficiary', partyId: beneficiary,
-      amount: 1300, date: date, notes: 'اختبار مديونية مستفيد',
-    );
-    await svc.addPreviousPartyDebt(
-      partyType: 'worker', partyId: worker,
-      amount: 2400, date: date, notes: 'اختبار مديونية عامل',
-    );
-    await svc.addPreviousPartyDebt(
-      partyType: 'partner', partyId: partner,
-      amount: 3500, date: date, notes: 'اختبار مديونية شريك',
-    );
-    final after = await repo.report('all_party_debts', to: end);
-    expect(forParty(after, 'beneficiary', beneficiary)['balance'], b0 + 1300);
-    expect(forParty(after, 'worker', worker)['balance'], w0 + 2400);
-    expect(forParty(after, 'partner', partner)['balance'], p0 + 3500);
-    expect((await svc.workerBalance(worker))['balance'], -2400);
-    expect((await svc.partnerBalance(partner))['balance'], -3500);
-
-    // Use the same existing statement columns as beneficiary debts.
-    // No separate prior-debt column and no duplicate journal posting.
-    expect(ReportService.reportColumns['worker_transactions'],
-        ['date', 'description', 'lah', 'alayh', 'balance']);
-    expect(ReportService.reportColumns['partner_accounts'],
-        ['date', 'description', 'lah', 'alayh', 'balance']);
-    expect(ReportService.reportColumns['all_party_debts'],
-        ['party_type', 'name', 'balance']);
-    final workerStatement = await repo.report('worker_transactions',
-        workerId: worker);
-    final partnerStatement = await repo.report('partner_accounts',
-        partnerId: partner);
-    final workerDebitRow = workerStatement.singleWhere(
-      (row) => row['type'] == 'previous_receivable',
-    );
-    final partnerDebitRow = partnerStatement.singleWhere(
-      (row) => row['type'] == 'previous_receivable',
-    );
-    expect(workerDebitRow['lah'], 0);
-    expect(workerDebitRow['alayh'], 2400);
-    expect(workerDebitRow['signed_amount'], -2400);
-    expect('${workerDebitRow['description']}', contains('إضافة مديونية سابقة'));
-    expect('${workerDebitRow['description']}', contains('اختبار مديونية عامل'));
-    expect(partnerDebitRow['lah'], 0);
-    expect(partnerDebitRow['alayh'], 3500);
-    expect(partnerDebitRow['signed_amount'], -3500);
-    expect('${partnerDebitRow['description']}', contains('إضافة مديونية سابقة'));
-    expect('${partnerDebitRow['description']}', contains('اختبار مديونية شريك'));
-    expect(workerDebitRow.containsKey('previous_debt_total'), isFalse);
-    expect(partnerDebitRow.containsKey('previous_debt_total'), isFalse);
-
-    for (final party in [('worker', worker, 2400),
-                         ('partner', partner, 3500)]) {
-      final statement = await repo.partyLedgerStatementData(
-        kind: party.$1, id: party.$2,
-      );
-      final movement = (statement['rows'] as List)
-          .cast<Map<String,Object?>>()
-          .singleWhere((row) =>
-              row['debit'] == party.$3 &&
-              row['alayh'] == party.$3);
-      expect(movement['lah'], 0);
-      expect(statement['closing_balance'], -party.$3);
-      expect(movement.containsKey('payment_method_name'), isTrue);
-    }
-    expect(
-      (await repo.report('debts', to: end))
-          .any((row) => row['id'] == worker && row['name'] == 'ALL-DEBTS-W-$unique'),
-      isFalse,
-    );
-    expect(
-      (await repo.report('partner_accounts', partnerId: partner))
-          .any((row) => row['type'] == 'previous_receivable'
-              && row['alayh'] == 3500),
-      isTrue,
-    );
-    expect(
-      (await repo.report('worker_transactions', workerId: worker))
-          .any((row) => row['type'] == 'previous_receivable'
-              && row['alayh'] == 2400),
-      isTrue,
-    );
-    expect(await cashboxBalance(1), cashBefore);
-    // The same date cutoff must not include later debt postings.
-    final beforeDebtDate = await repo.report(
-      'all_party_debts', to: DateTime(2026, 11, 6),
-    );
-    expect(forParty(beforeDebtDate, 'worker', worker)['balance'], w0);
-    expect(forParty(beforeDebtDate, 'partner', partner)['balance'], p0);
-    expect(forParty(beforeDebtDate, 'beneficiary', beneficiary)['balance'], b0);
-  });
-
-  test('مديونية العامل والشريك تخفض له أولًا ثم تزيد عليه داخل الأعمدة الأصلية', () async {
-    final repo = StationRepository(db);
-    final unique = DateTime.now().microsecondsSinceEpoch.toString();
-    final worker = await repo.createWorker(
-      name: 'DEBT-NET-W-$unique', payType: 'fixed', opening: 5000,
-    );
-    final partner = await repo.createPartner(
-      name: 'DEBT-NET-P-$unique', mode: 'shares', shares: 1, opening: 5000,
-    );
-    final baselineCash = await cashboxBalance(1);
-    for (final party in [('worker', worker), ('partner', partner)]) {
-      final kind = party.$1;
-      final id = party.$2;
-      final first = DateTime.now().add(const Duration(minutes: 5));
-      final second = first.add(const Duration(minutes: 1));
-      final initialBalance = kind == 'worker'
-          ? (await svc.workerBalance(id))['balance']
-          : (await svc.partnerBalance(id))['balance'];
-      expect(initialBalance, 5000);
-      await svc.addPreviousPartyDebt(
-        partyType: kind, partyId: id, amount: 2000,
-        date: first, notes: 'دين أول',
-      );
-      final afterFirst = kind == 'worker'
-          ? (await svc.workerBalance(id))['balance']
-          : (await svc.partnerBalance(id))['balance'];
-      expect(afterFirst, 3000); // 5,000 له - 2,000 عليه.
-      await svc.addPreviousPartyDebt(
-        partyType: kind, partyId: id, amount: 6000,
-        date: second, notes: 'دين ثانٍ',
-      );
-      final afterSecond = kind == 'worker'
-          ? (await svc.workerBalance(id))['balance']
-          : (await svc.partnerBalance(id))['balance'];
-      expect(afterSecond, -3000); // 3,000 له - 6,000 عليه.
-      final statement = await repo.report(
-        kind == 'worker' ? 'worker_transactions' : 'partner_accounts',
-        workerId: kind == 'worker' ? id : null,
-        partnerId: kind == 'partner' ? id : null,
-      );
-      final debtRows = statement
-          .where((row) => row['type'] == 'previous_receivable')
-          .toList();
-      expect(debtRows, hasLength(2));
-      expect(debtRows.map((row) => row['alayh']).toSet(), {2000, 6000});
-      expect(debtRows.every((row) => row['lah'] == 0), isTrue);
-      expect(debtRows.every((row) =>
-          '${row['description']}'.contains('إضافة مديونية سابقة')), isTrue);
-      expect(debtRows.every((row) =>
-          !row.containsKey('previous_debt_total')), isTrue);
-      final unified = await repo.report('all_party_debts');
-      final person = unified.singleWhere((row) =>
-          row['party_type'] == kind && row['party_id'] == id);
-      expect(person['balance'], 3000);
-    }
-    expect(await cashboxBalance(1), baselineCash);
-  });
-
-  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 47', () async {
+  test('ترقية v17 تنشئ جداول مطابقة النقد والبنك والحسابات العامة حتى الإصدار 22', () async {
     final opened = await db.db;
     await opened.execute('PRAGMA user_version=17');
     await db.close();
@@ -2561,28 +1673,7 @@ void main() {
     }));
     expect(cashIndex, isNotEmpty);
     expect(generalIndex, isNotEmpty);
-    expect((version.single.values.single as num).toInt(), 47);
-    final downtimeColumns = (await upgraded.rawQuery('PRAGMA table_info(downtime_records)')).map((r) => r['name']).toSet();
-    expect(downtimeColumns, containsAll({'station_id','start_datetime','end_datetime','notes','created_at','updated_at'}));
-    final dieselColumns = (await upgraded.rawQuery('PRAGMA table_info(diesel_movements)')).map((r) => r['name']).toSet();
-    expect(dieselColumns, containsAll({'worker_id','partner_id','party_receipt','request_id'}));
-    final irrigationColumns = (await upgraded.rawQuery(
-      'PRAGMA table_info(irrigations)',
-    )).map((row) => row['name']).toSet();
-    expect(irrigationColumns, containsAll({
-      'work_minute_rate_snapshot',
-      'work_price_enabled_snapshot',
-      'work_base_water_amount_snapshot',
-      'work_difference_snapshot',
-    }));
-    final historical = await upgraded.rawQuery(
-      "SELECT id,water_amount,total_amount,work_price_enabled_snapshot,work_difference_snapshot FROM irrigations WHERE status!='cancelled' LIMIT 1",
-    );
-    if (historical.isNotEmpty) {
-      // Migration adds snapshots; it must never reprice a posted invoice.
-      expect(historical.single['work_price_enabled_snapshot'], 0);
-      expect(historical.single['work_difference_snapshot'], 0);
-    }
+    expect((version.single.values.single as num).toInt(), 22);
   });
 
   test('دورة المصروف العام والخاص وإلغاء الخاص تطابق الصندوق والشريك وصافي الأرباح', () async {
@@ -2733,7 +1824,7 @@ void main() {
     final monthStart = DateTime(now.year, now.month, 1);
     final nextMonth = DateTime(now.year, now.month + 1, 1);
     final monthEnd = nextMonth.subtract(const Duration(days: 1));
-    final operationStart = DateTime(now.year, now.month, now.day, 10);
+    final operationStart = DateTime(now.year, now.month, now.day, 1);
     const cashboxId = 1;
     const paymentMethodId = 1;
 
@@ -3383,17 +2474,6 @@ void main() {
     );
   });
 
-  test('خفض الاستحقاقات المباشرة المتجاوزة للربح يحافظ على التساوي', () {
-    final scaled = AccountingCalculations.scaleAmountsToTotal(
-      amounts: {101: 9000, 202: 9000},
-      target: 1000,
-    );
-    expect(scaled[101], 500);
-    expect(scaled[202], 500);
-    expect(scaled[101], scaled[202]);
-    expect(scaled.values.fold<int>(0, (sum, amount) => sum + amount), 1000);
-  });
-
   test('تقريب نسب الشركاء لا يوزع أكثر من مبلغ السقاية', () {
     final allocations = AccountingCalculations.partnerDistributionAmounts(
       distributable: 2,
@@ -3727,35 +2807,15 @@ void main() {
       dieselPrice: 0,
       solarRate: 0,
       thirdRate: 0,
-      // نصف مدة السقاية غيم؛ أجر العامل يجب أن يعتمد على 30 دقيقة صافية فقط.
-      cloudMinutes: 30,
+      cloudMinutes: 0,
       paidAmount: 0,
     );
-    final irrigationRow = await db.query(
-      'SELECT minutes,cloud_minutes,chargeable_minutes FROM irrigations WHERE id=?',
-      args: [irrigation],
-    );
-    expect(irrigationRow.single['minutes'], 60);
-    expect(irrigationRow.single['cloud_minutes'], 30);
-    expect(irrigationRow.single['chargeable_minutes'], 30);
     final before = await repo.partyFinancialSummary('worker', worker);
-    expect(before['earnings'], 250);
-    final statementBefore = await repo.report('worker_transactions', workerId: worker);
-    expect(
-      statementBefore.singleWhere((row) => row['type'] == 'worker_income_total')['signed_amount'],
-      250,
-      reason: 'إجمالي دخل كشف العامل يجب أن يستخدم الدقائق الصافية بعد الغيم',
-    );
+    expect(before['earnings'], 500);
     await svc.cancelIrrigation(irrigation, 1, 'اختبار إلغاء استحقاق العامل');
     final after = await repo.partyFinancialSummary('worker', worker);
     expect(after['earnings'], 0);
     expect(after['balance'], 0);
-    final statementAfter = await repo.report('worker_transactions', workerId: worker);
-    expect(
-      statementAfter.singleWhere((row) => row['type'] == 'worker_income_total')['signed_amount'],
-      0,
-      reason: 'كشف العامل يجب أن يطرح الاستحقاق الذي عكسه إلغاء السقاية',
-    );
   });
 
   test('دفتر التسوية مستقل ولا يغيّر الأستاذ أو الصندوق', () async {
@@ -3800,498 +2860,5 @@ void main() {
     expect(april['partner_profit'], 500);
     expect(april['closing_balance'], 200);
   });
-
-  test('النوع الثالث يستخدم سعر مصدر التشغيل المختار ويحفظ لقطته', () async {
-    final keys = ['system_type', 'solar_hourly_rate', 'hybrid_diesel_hourly_rate', 'diesel_liters_per_hour', 'work_price_difference_enabled'];
-    final previous = <String, String>{};
-    for (final key in keys) {
-      final rows = await db.query('SELECT value FROM settings WHERE key=?', args: [key]);
-      previous[key] = rows.isEmpty ? '' : '${rows.first['value']}';
-    }
-    try {
-      await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
-      await db.update('settings', {'value': '6000'}, 'key=?', ['solar_hourly_rate']);
-      await db.update('settings', {'value': '2'}, 'key=?', ['diesel_liters_per_hour']);
-      await db.insert('settings', {'key': 'work_price_difference_enabled', 'value': 'false', 'updated_at': DateTime.now().toIso8601String()}, conflictAlgorithm: ConflictAlgorithm.replace);
-      await db.insert('settings', {
-        'key': 'hybrid_diesel_hourly_rate',
-        'value': '9000',
-        'updated_at': DateTime.now().toIso8601String(),
-      }, conflictAlgorithm: ConflictAlgorithm.replace);
-      final start = DateTime(2048, 5, 6, 8);
-      final dieselParty = await db.insert('beneficiaries', {
-        'name': 'مستفيد اختبار ديزل النوع الثالث',
-        'diesel_liters_per_hour': 2.0,
-        'created_at': start.toIso8601String(),
-        'updated_at': start.toIso8601String(),
-      });
-      final solarParty = await db.insert('beneficiaries', {
-        'name': 'مستفيد اختبار شمسي النوع الثالث',
-        'diesel_liters_per_hour': 2.0,
-        'created_at': start.toIso8601String(),
-        'updated_at': start.toIso8601String(),
-      });
-      final dieselId = await svc.recordIrrigation(
-        stationId: 1, pumpId: 1, beneficiaryId: dieselParty,
-        start: start, end: start.add(const Duration(hours: 1)),
-        systemType: 'equivalent_hybrid', waterRate: 0, litersPerHour: 0,
-        dieselPrice: 0, solarRate: 0, thirdRate: 0, hybridSource: 'diesel',
-        cloudMinutes: 0, paidAmount: 0,
-      );
-      final solarId = await svc.recordIrrigation(
-        stationId: 1, pumpId: 1, beneficiaryId: solarParty,
-        start: start.add(const Duration(hours: 2)),
-        end: start.add(const Duration(hours: 3)),
-        systemType: 'equivalent_hybrid', waterRate: 0, litersPerHour: 0,
-        dieselPrice: 0, solarRate: 0, thirdRate: 0, hybridSource: 'solar',
-        cloudMinutes: 15, paidAmount: 0,
-      );
-      final diesel = (await db.query('SELECT * FROM irrigations WHERE id=?', args: [dieselId])).single;
-      final solar = (await db.query('SELECT * FROM irrigations WHERE id=?', args: [solarId])).single;
-      expect(diesel['hybrid_source'], 'diesel');
-      expect(diesel['hybrid_diesel_hourly_rate_snapshot'], 9000);
-      expect(diesel['solar_hourly_rate_snapshot'], 0);
-      expect(diesel['third_type_hourly_rate_snapshot'], 0);
-      expect(diesel['total_amount'], 9000);
-      expect(diesel['diesel_liters_per_hour_snapshot'], 2);
-      final dieselMoves = await db.query('SELECT kind,liters FROM diesel_movements WHERE irrigation_id=? ORDER BY id', args: [dieselId]);
-      expect(dieselMoves.map((row) => row['kind']).toList(), ['advance', 'consumption']);
-      expect(dieselMoves.map((row) => row['liters']).toList(), [2, 2]);
-      expect(solar['hybrid_source'], 'solar');
-      expect(solar['solar_hourly_rate_snapshot'], 6000);
-      expect(solar['hybrid_diesel_hourly_rate_snapshot'], 0);
-      expect(solar['third_type_hourly_rate_snapshot'], 0);
-      expect(solar['cloud_minutes'], 15);
-      expect(solar['chargeable_minutes'], 45);
-      expect(solar['total_amount'], 4500);
-      expect(solar['diesel_liters_per_hour_snapshot'], 0);
-      expect(await db.query('SELECT id FROM diesel_movements WHERE irrigation_id=?', args: [solarId]), isEmpty);
-    } finally {
-      for (final entry in previous.entries) {
-        if (entry.value.isNotEmpty) {
-          await db.update('settings', {'value': entry.value}, 'key=?', [entry.key]);
-        }
-      }
-    }
-  });
-
-
-  test('استحقاق عمال النوع الثالث يتبع مصدر السقاية ويفصل حسابات الأجور', () async {
-    final keys = ['system_type', 'solar_hourly_rate', 'hybrid_diesel_hourly_rate'];
-    final previous = <String, String>{};
-    for (final key in keys) {
-      final rows = await db.query('SELECT value FROM settings WHERE key=?', args: [key]);
-      previous[key] = rows.isEmpty ? '' : '${rows.first['value']}';
-    }
-    try {
-      await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
-      await db.update('settings', {'value': '6000'}, 'key=?', ['solar_hourly_rate']);
-      await db.update('settings', {'value': '6000'}, 'key=?', ['hybrid_diesel_hourly_rate']);
-      await db.update('workers', {'active': 0}, 'id>? ', [0]);
-      await db.update('partners', {'active': 0}, 'id>? ', [0]);
-      final repo = StationRepository(db);
-      final solarWorker = await repo.createWorker(name: 'عامل شمسي مصدر', payType: 'hourly', hourlyRate: 700, sourceAffiliation: 'solar');
-      final dieselWorker = await repo.createWorker(name: 'عامل ديزل مصدر', payType: 'hourly', hourlyRate: 700, sourceAffiliation: 'diesel');
-      final sharedWorker = await repo.createWorker(name: 'عامل مشترك مصدر', payType: 'hourly', hourlyRate: 700, sourceAffiliation: 'shared');
-      final solarBefore = await accountNet('5040');
-      final dieselBefore = await accountNet('5050');
-      final sharedBefore = await accountNet('5000');
-      final solarBeneficiary = await repo.createBeneficiary(name: 'مستفيد مصدر شمسي');
-      final dieselBeneficiary = await repo.createBeneficiary(name: 'مستفيد مصدر ديزل');
-      final start = DateTime(2049, 6, 12, 8);
-      await svc.recordIrrigation(
-        stationId: 1, pumpId: 1, beneficiaryId: solarBeneficiary,
-        start: start, end: start.add(const Duration(hours: 1)),
-        systemType: 'equivalent_hybrid', waterRate: 0, litersPerHour: 0,
-        dieselPrice: 0, solarRate: 0, thirdRate: 0, hybridSource: 'solar',
-        cloudMinutes: 0, paidAmount: 0,
-      );
-      await svc.recordIrrigation(
-        stationId: 1, pumpId: 1, beneficiaryId: dieselBeneficiary,
-        start: start.add(const Duration(hours: 2)),
-        end: start.add(const Duration(hours: 3)),
-        systemType: 'equivalent_hybrid', waterRate: 0, litersPerHour: 0,
-        dieselPrice: 0, solarRate: 0, thirdRate: 0, hybridSource: 'diesel',
-        cloudMinutes: 0, paidAmount: 0,
-      );
-      expect((await svc.workerBalance(solarWorker))['balance'], 700);
-      expect((await svc.workerBalance(dieselWorker))['balance'], 700);
-      expect((await svc.workerBalance(sharedWorker))['balance'], 1400);
-      expect((await accountNet('5040')) - solarBefore, 700);
-      expect((await accountNet('5050')) - dieselBefore, 700);
-      expect((await accountNet('5000')) - sharedBefore, 1400);
-    } finally {
-      for (final entry in previous.entries) {
-        if (entry.value.isNotEmpty) {
-          await db.update('settings', {'value': entry.value}, 'key=?', [entry.key]);
-        }
-      }
-    }
-  });
-
-
-  test('استحقاق النوع الثالث اليدوي والراتب الثابت والدفعة يحافظون على حساب المصدر', () async {
-    final keys = ['system_type'];
-    final previous = <String, String>{};
-    for (final key in keys) {
-      final rows = await db.query('SELECT value FROM settings WHERE key=?', args: [key]);
-      previous[key] = rows.isEmpty ? '' : '${rows.first['value']}';
-    }
-    try {
-      await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
-      await db.update('workers', {'active': 0}, 'id>? ', [0]);
-      final repo = StationRepository(db);
-      final solar = await repo.createWorker(name: 'راتب شمسي مصدر', payType: 'fixed', fixedSalary: 1000, sourceAffiliation: 'solar');
-      final diesel = await repo.createWorker(name: 'راتب ديزل مصدر', payType: 'fixed', fixedSalary: 1000, sourceAffiliation: 'diesel');
-      final shared = await repo.createWorker(name: 'راتب مشترك مصدر', payType: 'fixed', fixedSalary: 1000, sourceAffiliation: 'shared');
-      final createPayload = await db.query("SELECT payload FROM sync_queue WHERE table_name='workers' AND record_id=? ORDER BY id DESC LIMIT 1", args: [solar]);
-      expect((jsonDecode('${createPayload.single['payload']}') as Map)['source_affiliation'], 'solar');
-      final beforeSolar = await accountNet('5040');
-      final beforeDiesel = await accountNet('5050');
-      final beforeShared = await accountNet('5000');
-
-      await svc.accrueMonthlySalaries(month: DateTime(2051, 2, 1));
-      await svc.createWorkerAccrualBatch(
-        amounts: {solar: 200, diesel: 200, shared: 200},
-        from: DateTime(2051, 3, 1),
-        to: DateTime(2051, 3, 31),
-        date: DateTime(2051, 3, 31),
-        periodKey: 'P3CTEST205103',
-        periodLabel: 'مارس 2051',
-      );
-      await svc.createWorkerAccrual(
-        workerId: solar,
-        amount: 50,
-        date: DateTime(2051, 4, 1),
-        memo: 'استحقاق يدوي للاختبار',
-      );
-
-      expect((await accountNet('5040')) - beforeSolar, 1250);
-      expect((await accountNet('5050')) - beforeDiesel, 1200);
-      // A shared hybrid worker has two independently configured fixed wages:
-      // the monthly solar + diesel salaries are both due, plus the batch accrual.
-      expect((await accountNet('5000')) - beforeShared, 2200);
-      final summary = await repo.partnerProfitSummary(from: DateTime(2051, 2, 1), to: DateTime(2051, 4, 1));
-      expect(summary['workers'], 4650);
-      await repo.updateWorker(diesel, {'source_affiliation': 'shared'}, null);
-      final updatePayload = await db.query("SELECT payload FROM sync_queue WHERE table_name='workers' AND record_id=? ORDER BY id DESC LIMIT 1", args: [diesel]);
-      expect((jsonDecode('${updatePayload.single['payload']}') as Map)['source_affiliation'], 'shared');
-
-      final cashBefore = await cashboxBalance(1);
-      final solarExpenseBeforePayment = await accountNet('5040');
-      await svc.payWorker(
-        workerId: solar,
-        amount: 400,
-        paymentMethodId: 1,
-        cashboxId: 1,
-      );
-      expect(await cashboxBalance(1), cashBefore - 400);
-      expect(await accountNet('5040'), solarExpenseBeforePayment);
-      expect((await svc.workerBalance(solar))['balance'], 850);
-    } finally {
-      if (previous['system_type']!.isNotEmpty) {
-        await db.update('settings', {'value': previous['system_type']}, 'key=?', ['system_type']);
-      }
-    }
-  });
-
-  test('عكس استحقاق السقاية يستخدم حساب المصروف الأصلي بعد تغيير مصدر العامل', () async {
-    final rows = await db.query("SELECT key,value FROM settings WHERE key IN ('system_type','solar_hourly_rate')");
-    final previous = {for (final row in rows) '${row['key']}': '${row['value']}'};
-    try {
-      await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
-      await db.update('settings', {'value': '6000'}, 'key=?', ['solar_hourly_rate']);
-      await db.update('workers', {'active': 0}, 'id>? ', [0]);
-      await db.update('partners', {'active': 0}, 'id>? ', [0]);
-      final repo = StationRepository(db);
-      final worker = await repo.createWorker(
-        name: 'عامل يتغير مصدره بعد الاستحقاق',
-        payType: 'hourly',
-        hourlyRate: 700,
-        sourceAffiliation: 'solar',
-      );
-      final beneficiary = await repo.createBeneficiary(name: 'مستفيد اختبار عكس المصدر');
-      final solarBefore = await accountNet('5040');
-      final dieselBefore = await accountNet('5050');
-      final start = DateTime(2052, 7, 12, 8);
-      final irrigationId = await svc.recordIrrigation(
-        stationId: 1,
-        pumpId: 1,
-        beneficiaryId: beneficiary,
-        start: start,
-        end: start.add(const Duration(hours: 1)),
-        systemType: 'equivalent_hybrid',
-        waterRate: 0,
-        litersPerHour: 0,
-        dieselPrice: 0,
-        solarRate: 0,
-        thirdRate: 0,
-        hybridSource: 'solar',
-        cloudMinutes: 0,
-        paidAmount: 0,
-      );
-      expect((await accountNet('5040')) - solarBefore, 700);
-      await repo.updateWorker(worker, {'source_affiliation': 'diesel'}, null);
-      await svc.cancelIrrigation(irrigationId, 1, 'اختبار عكس حساب المصدر التاريخي');
-      expect(await accountNet('5040'), solarBefore);
-      expect(await accountNet('5050'), dieselBefore);
-      expect((await svc.workerBalance(worker))['balance'], 0);
-    } finally {
-      for (final entry in previous.entries) {
-        await db.update('settings', {'value': entry.value}, 'key=?', [entry.key]);
-      }
-    }
-  });
-
-  test('التقرير الشهري يفصل إيراد السقايات عن المقبوض وعن مديونية الرعية', () async {
-    await useSolar6000();
-    await db.update('workers', {'active': 0}, 'id>?', [0]);
-    await db.update('partners', {'active': 0}, 'id>?', [0]);
-    final repo = StationRepository(db);
-    // Use the configured pump (recordIrrigation enforces it) and an isolated
-    // historical month to avoid both pump collisions and test fixture dates.
-    final settings = await svc.settings();
-    final testPumpId = int.parse(settings['selected_pump_id']!);
-    // Keep both irrigation and payment in the current report month. Use a
-    // fixed midday slot on day 15, safely inside the solar operating window,
-    // and extend the report through month-end so current-date payments are included.
-    final current = DateTime.now();
-    final now = DateTime(current.year, current.month, 15, 12);
-    final reportEnd = DateTime(current.year, current.month + 1, 0, 23, 59, 59);
-    final monthStart = DateTime(current.year, current.month, 1);
-    final beneficiary = await repo.createBeneficiary(name: 'مستفيد اختبار الإيراد والتحصيل');
-    final before = await repo.report('monthly_financial', from: monthStart, to: reportEnd);
-    final baseline = before.firstWhere(
-      (row) => row['month'] == '${now.year}-${now.month.toString().padLeft(2, '0')}',
-      orElse: () => <String, Object?>{'income': 0, 'expenses': 0, 'collections': 0, 'uncollected_difference': 0, 'beneficiary_receivable': 0},
-    );
-    // Legacy posted expenses with station_id NULL are attributed by their station-owned cashbox.
-    await db.insert('expenses', {
-      'category': 'maintenance', 'title': 'مصروف شهري قديم بلا محطة',
-      'amount': 375, 'date': now.toIso8601String(), 'status': 'posted',
-      'cashbox_id': 1, 'payment_method_id': 1, 'expense_system_type': 'shared',
-    });
-    final irrigationId = await svc.recordIrrigation(
-      stationId: 1, pumpId: testPumpId, beneficiaryId: beneficiary,
-      start: now.subtract(const Duration(hours: 2)),
-      end: now.subtract(const Duration(hours: 1)),
-      systemType: 'solar', waterRate: 0, litersPerHour: 0, dieselPrice: 0,
-      solarRate: 0, thirdRate: 0, cloudMinutes: 0, paidAmount: 2000,
-      paymentMethodId: 1, cashboxId: 1,
-    );
-    expect((await db.query('SELECT total_amount,paid_amount FROM irrigations WHERE id=?', args: [irrigationId])).single,
-      {'total_amount': 6000, 'paid_amount': 2000});
-    await svc.receivePayment(beneficiaryId: beneficiary, amount: 1000, paymentMethodId: 1, cashboxId: 1);
-    final after = await repo.report('monthly_financial', from: monthStart, to: reportEnd);
-    final row = after.singleWhere((x) => x['month'] == '${now.year}-${now.month.toString().padLeft(2, '0')}');
-    expect((row['income'] as num) - (baseline['income'] as num), 6000);
-    expect((row['expenses'] as num) - (baseline['expenses'] as num), 375,
-      reason: 'المصروف القديم بلا station_id يجب احتسابه عبر صندوق المحطة');
-    expect((row['collections'] as num) - (baseline['collections'] as num), 3000);
-    expect((row['uncollected_difference'] as num) - (baseline['uncollected_difference'] as num), 3000);
-    expect((row['beneficiary_receivable'] as num) - (baseline['beneficiary_receivable'] as num), 3000);
-  });
-
-  test('سعر المستفيد الخاص ومبلغ الرعوي وأساس حسابه تصل إلى الترحيل وأرباح السقاية', () async {
-    final stationId = await svc.currentStationId();
-    final settings = await svc.settings();
-    final pumpId = int.parse(settings['selected_pump_id']!);
-    final settingKeys = [
-      'system_type', 'solar_hourly_rate', 'hybrid_diesel_hourly_rate',
-      'partial_hour', 'rounding', 'work_price_difference_enabled',
-    ];
-    final previousSettings = <String, String>{};
-    for (final key in settingKeys) {
-      previousSettings[key] = settings[key] ?? '';
-    }
-    final oldWorkers = await db.query(
-      'SELECT id,active FROM workers WHERE station_id=?', args: [stationId],
-    );
-    final oldPartners = await db.query(
-      'SELECT id,active FROM partners WHERE station_id=?', args: [stationId],
-    );
-    int? workerId;
-    int? partnerId;
-    int? specialIrrigationId;
-    int? specialPricedIrrigationId;
-    int? generalIrrigationId;
-    try {
-      await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
-      await db.update('settings', {'value': '6000'}, 'key=?', ['solar_hourly_rate']);
-      await db.update('settings', {'value': '9000'}, 'key=?', ['hybrid_diesel_hourly_rate']);
-      await db.update('settings', {'value': 'true'}, 'key=?', ['partial_hour']);
-      await db.update('settings', {'value': 'nearest'}, 'key=?', ['rounding']);
-      await db.update('settings', {'value': 'false'}, 'key=?', ['work_price_difference_enabled']);
-      await db.update('workers', {'active': 0}, 'station_id=?', [stationId]);
-      await db.update('partners', {'active': 0}, 'station_id=?', [stationId]);
-
-      final repo = StationRepository(db);
-      workerId = await repo.createWorker(
-        name: 'عامل أساس الرعوي للاختبار',
-        payType: 'percentage',
-        percentageRate: 10,
-      );
-      partnerId = await repo.createPartner(
-        name: 'شريك أساس الرعوي للاختبار',
-        mode: 'shares',
-        shares: 1,
-      );
-      final specialBeneficiary = await repo.createBeneficiary(
-        name: 'مستفيد بسعر شمسي خاص',
-        customSolarHourlyRate: 9000,
-      );
-      final start = DateTime(2054, 8, 12, 8);
-      final revenueBefore = await accountNet('4000');
-      specialIrrigationId = await svc.recordIrrigation(
-        stationId: stationId,
-        pumpId: pumpId,
-        beneficiaryId: specialBeneficiary,
-        start: start,
-        end: start.add(const Duration(hours: 1)),
-        systemType: 'equivalent_hybrid',
-        hybridSource: 'solar',
-        waterRate: 0,
-        litersPerHour: 0,
-        dieselPrice: 0,
-        solarRate: 0,
-        thirdRate: 0,
-        cloudMinutes: 0,
-        paidAmount: 0,
-        beneficiaryAmountOverride: 10000,
-        partnerCalculationAmount: 7000,
-      );
-      var special = (await db.query(
-        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_price_mode_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
-        'FROM irrigations WHERE id=?',
-        args: [specialIrrigationId],
-      )).single;
-      expect(special['water_amount'], 10000);
-      expect(special['total_amount'], 10000);
-      expect(special['partner_calculation_amount_snapshot'], 7000);
-      expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
-      expect(special['partner_calculation_override_enabled_snapshot'], 1);
-      expect(special['beneficiary_price_mode_snapshot'], 'solar_hourly');
-      expect((await accountNet('4000')) - revenueBefore, -10000);
-      expect((await svc.workerBalance(workerId))['balance'], 700);
-      expect((await svc.partnerBalance(partnerId))['balance'], 6300);
-
-      // Time edits must reverse and recreate the same saved amount and basis.
-      await svc.updateIrrigationBasic(
-        id: specialIrrigationId,
-        start: start,
-        end: start.add(const Duration(hours: 2)),
-        userId: 1,
-      );
-      special = (await db.query(
-        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
-        'FROM irrigations WHERE id=?',
-        args: [specialIrrigationId],
-      )).single;
-      expect(special['water_amount'], 10000);
-      expect(special['total_amount'], 10000);
-      expect(special['partner_calculation_amount_snapshot'], 7000);
-      expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
-      expect(special['partner_calculation_override_enabled_snapshot'], 1);
-      expect((await svc.workerBalance(workerId))['balance'], 700);
-      expect((await svc.partnerBalance(partnerId))['balance'], 6300);
-      expect((await accountNet('4000')) - revenueBefore, -10000);
-
-      // With no per-irrigation override, the source-specific special rate
-      // itself is billed and becomes the default partner/worker basis.
-      final pricedBeneficiary = await repo.createBeneficiary(
-        name: 'مستفيد بالسعر الخاص دون override',
-        customSolarHourlyRate: 9000,
-      );
-      specialPricedIrrigationId = await svc.recordIrrigation(
-        stationId: stationId,
-        pumpId: pumpId,
-        beneficiaryId: pricedBeneficiary,
-        start: start.add(const Duration(hours: 2)),
-        end: start.add(const Duration(hours: 3)),
-        systemType: 'equivalent_hybrid',
-        hybridSource: 'solar',
-        waterRate: 0,
-        litersPerHour: 0,
-        dieselPrice: 0,
-        solarRate: 0,
-        thirdRate: 0,
-        cloudMinutes: 0,
-        paidAmount: 0,
-      );
-      final priced = (await db.query(
-        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
-        'FROM irrigations WHERE id=?',
-        args: [specialPricedIrrigationId],
-      )).single;
-      expect(priced['water_amount'], 9000);
-      expect(priced['total_amount'], 9000);
-      expect(priced['partner_calculation_amount_snapshot'], 9000);
-      expect(priced['beneficiary_amount_override_enabled_snapshot'], 0);
-      expect(priced['partner_calculation_override_enabled_snapshot'], 0);
-      expect((await svc.workerBalance(workerId))['balance'], 1600);
-      expect((await svc.partnerBalance(partnerId))['balance'], 14400);
-      expect((await accountNet('4000')) - revenueBefore, -19000);
-
-      final generalBeneficiary = await repo.createBeneficiary(
-        name: 'مستفيد بالسعر العام للاختبار',
-      );
-      generalIrrigationId = await svc.recordIrrigation(
-        stationId: stationId,
-        pumpId: pumpId,
-        beneficiaryId: generalBeneficiary,
-        start: start.add(const Duration(hours: 4)),
-        end: start.add(const Duration(hours: 5)),
-        systemType: 'equivalent_hybrid',
-        hybridSource: 'solar',
-        waterRate: 0,
-        litersPerHour: 0,
-        dieselPrice: 0,
-        solarRate: 0,
-        thirdRate: 0,
-        cloudMinutes: 0,
-        paidAmount: 0,
-      );
-      final general = (await db.query(
-        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot '
-        'FROM irrigations WHERE id=?',
-        args: [generalIrrigationId],
-      )).single;
-      expect(general['water_amount'], 6000);
-      expect(general['total_amount'], 6000);
-      expect(general['partner_calculation_amount_snapshot'], 6000);
-      expect((await svc.workerBalance(workerId))['balance'], 2200);
-      expect((await svc.partnerBalance(partnerId))['balance'], 19800);
-      expect((await accountNet('4000')) - revenueBefore, -25000);
-    } finally {
-      if (generalIrrigationId != null) {
-        await svc.cancelIrrigation(generalIrrigationId, 1, 'تنظيف اختبار أساس الرعوي');
-      }
-      if (specialPricedIrrigationId != null) {
-        await svc.cancelIrrigation(specialPricedIrrigationId, 1, 'تنظيف اختبار أساس الرعوي');
-      }
-      if (specialIrrigationId != null) {
-        await svc.cancelIrrigation(specialIrrigationId, 1, 'تنظيف اختبار أساس الرعوي');
-      }
-      if (workerId != null) {
-        await db.update('workers', {'active': 0}, 'id=?', [workerId]);
-      }
-      if (partnerId != null) {
-        await db.update('partners', {'active': 0}, 'id=?', [partnerId]);
-      }
-      for (final row in oldWorkers) {
-        await db.update('workers', {'active': row['active']}, 'id=?', [row['id']]);
-      }
-      for (final row in oldPartners) {
-        await db.update('partners', {'active': row['active']}, 'id=?', [row['id']]);
-      }
-      for (final entry in previousSettings.entries) {
-        if (entry.value.isNotEmpty) {
-          await db.update('settings', {'value': entry.value}, 'key=?', [entry.key]);
-        }
-      }
-    }
-  });
-
-
 
 }

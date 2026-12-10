@@ -62,6 +62,9 @@ jobs:
       - name: Run accounting calculation and balance unit tests (اختبارات الحسابات والأرصدة)
         run: flutter test test/calculations_test.dart test/general_account_balance_test.dart test/global_financial_report_math_test.dart
 
+      - name: Test party entitlement start dates
+        run: flutter test test/party_entitlement_date_test.dart
+
       - name: Run saved message template tests (اختبارات قوالب الرسائل المحفوظة)
         run: flutter test test/message_template_service_test.dart
 

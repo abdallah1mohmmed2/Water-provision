@@ -1,10 +1,8 @@
 import 'dart:convert';
-import 'dart:io';
 import 'package:flutter/services.dart';
-import '../data/repositories/repositories.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
-import 'report_pdf_preview_service.dart';
+import 'package:printing/printing.dart';
 
 /// نموذج بيانات البطاقة الإحصائية العلوية.
 class StatBoxData {
@@ -21,13 +19,6 @@ class StatBoxData {
     this.isBlueTint = false,
     this.isLarge = false,
   });
-}
-
-class OfficialReportTableSection {
-  final String title;
-  final List<String> columns;
-  final List<List<String>> rows;
-  const OfficialReportTableSection({required this.title, required this.columns, required this.rows});
 }
 
 /// قالب التقرير المالي والإحصائي الرسمي، مستقل عن قالب الطباعة الحالي.
@@ -61,10 +52,9 @@ class OfficialReportTemplate {
     required List<String> columns,
     required List<List<String>> rows,
     List<String>? footerTotalRow,
-    List<OfficialReportTableSection> additionalSections = const [],
     Uint8List? emblemImageBytes,
     String thirdSignatureLabel = 'الاعتماد والختم: ....................',
-    String? fileName,
+    String fileName = 'official_report.pdf',
     int minTableRows = 7,
     PdfPageFormat pageFormat = PdfPageFormat.a4,
     int preferredRowsPerPage = 30,
@@ -84,8 +74,11 @@ class OfficialReportTemplate {
     while (normalizedRows.length < minTableRows) {
       normalizedRows.add(List<String>.filled(columns.length, ''));
     }
+    final normalizedFooter = footerTotalRow == null
+        ? null
+        : _fitRow(footerTotalRow, columns.length);
     final density = preferredRowsPerPage.clamp(1, 40).toInt();
-    final cellFontSize = density >= 26 ? 8.5 : density >= 16 ? 9.2 : 10.0;
+    final cellFontSize = density >= 26 ? 7.5 : density >= 16 ? 8.2 : 9.0;
     final cellVerticalPadding = density >= 26 ? 2.5 : density >= 16 ? 3.5 : 5.0;
 
     final arabicFont = await _loadFont(
@@ -94,59 +87,8 @@ class OfficialReportTemplate {
     final arabicBold = await _loadFont(
       'assets/fonts/NotoNaskhArabic-Bold.ttf',
     );
-    // Central station identity: all PDF reports consume the same settings,
-    // instead of each report hard-coding its own header/logo.
-    Map<String, String> stationSettings = {};
-    try {
-      stationSettings = await StationRepository().settings();
-    } catch (_) {
-      // Preserve the template's authored fallback headers if settings are unavailable.
-    }
-    final stationName = (stationSettings['station_name'] ?? '').trim();
-    final organizationName = (stationSettings['organization_name'] ?? '').trim();
-    final stationAddress = (stationSettings['address'] ?? '').trim();
-    final stationPhone = (stationSettings['phone'] ?? '').trim();
-    final stationCurrency = (stationSettings['currency'] ?? '').trim();
-    final identityLine = [
-      if (stationAddress.isNotEmpty) stationAddress,
-      if (stationPhone.isNotEmpty) 'هاتف: $stationPhone',
-      if (stationCurrency.isNotEmpty) 'العملة: $stationCurrency',
-    ].join(' • ');
-    Uint8List? customLogoBytes;
-    final logoPath = (stationSettings['station_logo_path'] ?? '').trim();
-    if (logoPath.isNotEmpty) {
-      try {
-        final logoFile = File(logoPath);
-        if (await logoFile.exists()) customLogoBytes = await logoFile.readAsBytes();
-      } catch (_) {
-        // Missing/permission-limited custom logos fall back to the default emblem.
-      }
-    }
-    final defaultEmblemBytes = emblemImageBytes ?? customLogoBytes ??
+    final defaultEmblemBytes = emblemImageBytes ??
         base64Decode((await rootBundle.loadString('assets/images/report_logo.png.b64')).trim());
-    final header1 = stationName.isNotEmpty ? stationName : rightHeader1;
-    final header2 = organizationName.isNotEmpty ? organizationName : rightHeader2;
-    final header3 = identityLine.isNotEmpty ? identityLine : rightHeader3;
-    // Replace the legacy hard-coded currency label in PDF content with the
-    // station's configured currency. Apply this to all report families centrally.
-    final currencyLabel = stationCurrency.isNotEmpty ? stationCurrency : 'ريال';
-    String localizeCurrency(String value) =>
-        stationCurrency.isEmpty ? value : value.replaceAll('ريال', currencyLabel);
-    final localizedBoxes = summaryBoxes.map((box) => StatBoxData(
-      number: box.number,
-      title: localizeCurrency(box.title),
-      value: localizeCurrency(box.value),
-      isBlueTint: box.isBlueTint,
-      isLarge: box.isLarge,
-    )).toList();
-    final localizedColumns = columns.map(localizeCurrency).toList();
-    final localizedRows = normalizedRows.map((row) => row.map(localizeCurrency).toList()).toList();
-    final localizedFooter = footerTotalRow?.map(localizeCurrency).toList();
-    final localizedSections = additionalSections.map((section) => OfficialReportTableSection(
-      title: localizeCurrency(section.title),
-      columns: section.columns.map(localizeCurrency).toList(),
-      rows: section.rows.map((row) => row.map(localizeCurrency).toList()).toList(),
-    )).toList();
     final document = pw.Document();
 
     document.addPage(
@@ -161,7 +103,7 @@ class OfficialReportTemplate {
             'صفحة ${context.pageNumber} / ${context.pagesCount}',
             style: pw.TextStyle(
               font: arabicFont,
-              fontSize: 9,
+              fontSize: 8,
               color: PdfColors.grey700,
             ),
           ),
@@ -174,61 +116,54 @@ class OfficialReportTemplate {
         ),
         build: (context) => [
           _buildOfficialHeader(
-            right1: header1,
-            right2: header2,
-            right3: header3,
+            right1: rightHeader1,
+            right2: rightHeader2,
+            right3: rightHeader3,
             date: date,
             refNumber: refNumber,
-            attachments: localizeCurrency(attachments),
+            attachments: attachments,
             emblemBytes: defaultEmblemBytes,
             boldFont: arabicBold,
           ),
           pw.SizedBox(height: 14),
           pw.Center(
             child: pw.Text(
-              localizeCurrency(reportTitle),
+              reportTitle,
               textAlign: pw.TextAlign.center,
               style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                 font: arabicBold,
-                fontSize: 19,
+                fontSize: 18,
                 color: PdfColors.black,
               ),
             ),
           ),
           pw.SizedBox(height: 14),
-          if (localizedBoxes.isNotEmpty) ...[
-            _buildStatsGrid(localizedBoxes, arabicFont, arabicBold),
+          if (summaryBoxes.isNotEmpty) ...[
+            _buildStatsGrid(summaryBoxes, arabicFont, arabicBold),
             pw.SizedBox(height: 18),
-          ],          if (!cardsOnly) _buildOfficialTable(
-              columns: localizedColumns,
-              rows: localizedRows.map((row) => _fitRow(row, localizedColumns.length)).toList(),
-              footerRow: localizedFooter,
+          ],
+          if (!cardsOnly)
+            _buildOfficialTable(
+              columns: columns,
+              rows: normalizedRows,
+              footerRow: normalizedFooter,
               font: arabicFont,
               boldFont: arabicBold,
               cellFontSize: cellFontSize,
               cellVerticalPadding: cellVerticalPadding,
             ),
-if (!cardsOnly) ...localizedSections.expand((section) => [
-            pw.SizedBox(height: 12),
-            pw.Text(section.title, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicBold, fontSize: 15)),
-            pw.SizedBox(height: 6),
-            _buildOfficialTable(columns: section.columns, rows: section.rows.map((row) => _fitRow(row, section.columns.length)).toList(), footerRow: null, font: arabicFont, boldFont: arabicBold, cellFontSize: cellFontSize, cellVerticalPadding: cellVerticalPadding),
-          ]),
           if (!cardsOnly) pw.SizedBox(height: 35),
           if (!cardsOnly)
-            _buildOfficialSignatures(arabicBold, thirdLabel: localizeCurrency(thirdSignatureLabel)),
+            _buildOfficialSignatures(arabicBold, thirdLabel: thirdSignatureLabel),
         ],
       ),
     );
 
     final bytes = await document.save();
     if (printAfterGenerate) {
-      // The document bytes/layout are unchanged: only the UI opened after
-      // generation switches to the common pinch-zoom PDF reader.
-      await ReportPdfPreviewService.open(
-        bytes: bytes,
-        suggestedName:
-            fileName == null || fileName.trim().isEmpty ? reportTitle : fileName,
+      await Printing.layoutPdf(
+        onLayout: (_) async => bytes,
+        name: fileName,
       );
     }
     return bytes;
@@ -252,7 +187,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     required Uint8List? emblemBytes,
     required pw.Font boldFont,
   }) {
-    final headerTextStyle = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 11);
+    final headerTextStyle = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10);
 
     pw.Widget headerColumn(List<String> lines) => pw.Expanded(
           child: pw.Column(
@@ -295,7 +230,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                     textAlign: pw.TextAlign.center,
                     style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                       font: boldFont,
-                      fontSize: 9,
+                      fontSize: 8,
                       color: PdfColors.grey700,
                     ),
                   ),
@@ -376,7 +311,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   maxLines: 2,
                   style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                     font: boldFont,
-                    fontSize: data.isLarge ? 10 : 10.5,
+                    fontSize: data.isLarge ? 9 : 9.5,
                     height: 1.15,
                   ),
                 ),
@@ -394,7 +329,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   fit: pw.BoxFit.scaleDown,
                   child: pw.Text(
                     data.value,
-                    style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 11),
+                    style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10),
                   ),
                 ),
               ),
@@ -415,39 +350,12 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
             ),
             child: pw.Text(
               data.number,
-              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10),
+              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 9),
             ),
           ),
         ),
       ],
     );
-  }
-
-  // RTL documents need LTR isolation for numeric dates and clocks.
-  static final RegExp _dateTimeCellPattern = RegExp(
-    r'^(?:[0-9]{4}[-/][0-9]{1,2}[-/][0-9]{1,2}|[0-9]{1,2}[-/][0-9]{1,2}[-/][0-9]{4})(?:[ T][0-9]{1,2}:[0-9]{2}(?::[0-9]{2})?)?$',
-  );
-
-  static bool isDateTimeCell(String value) =>
-      _dateTimeCellPattern.hasMatch(value.trim());
-
-  static pw.Widget _tableValueText(
-    String cell, {
-    required pw.Font font,
-    required double fontSize,
-  }) {
-    final text = pw.Text(
-      cell,
-      textAlign: pw.TextAlign.center,
-      style: pw.TextStyle(
-        fontFallback: [pw.Font.helvetica()],
-        font: font,
-        fontSize: fontSize,
-      ),
-    );
-    return isDateTimeCell(cell)
-        ? pw.Directionality(textDirection: pw.TextDirection.ltr, child: text)
-        : text;
   }
 
   static pw.Widget _buildOfficialTable({
@@ -507,7 +415,11 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                       vertical: cellVerticalPadding,
                     ),
                     alignment: pw.Alignment.center,
-                    child: _tableValueText(cell, font: font, fontSize: cellFontSize),
+                    child: pw.Text(
+                      cell,
+                      textAlign: pw.TextAlign.center,
+                      style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: font, fontSize: cellFontSize),
+                    ),
                   ),
                 )
                 .toList(),
@@ -525,12 +437,16 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   vertical: cellVerticalPadding,
                 ),
                 alignment: pw.Alignment.center,
-                child: _tableValueText(
+                child: pw.Text(
                   index < footerRow.length
                       ? footerRow[footerRow.length - 1 - index]
                       : '',
-                  font: boldFont,
-                  fontSize: cellFontSize,
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(
+                    fontFallback: [pw.Font.helvetica()],
+                    font: boldFont,
+                    fontSize: cellFontSize,
+                  ),
                 ),
               ),
             ),
@@ -543,7 +459,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     pw.Font boldFont, {
     required String thirdLabel,
   }) {
-    final style = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 11.5);
+    final style = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10.5);
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [

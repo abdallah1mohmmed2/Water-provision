@@ -1735,6 +1735,7 @@ class StationRepository {
     int? dieselHourlyRate,
     double? dieselPercentageRate,
     String? jerba,
+    DateTime? entitlementStartDate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (name.trim().isEmpty) throw ArgumentError('اسم العامل مطلوب');
@@ -1783,6 +1784,7 @@ class StationRepository {
         'fixed_salary': fixedSalary,
         'hourly_rate': hourlyRate,
         'percentage_rate': percentageRate,
+        'entitlement_start_date': entitlementStartDate?.toIso8601String(),
         'solar_pay_type': solarPayType ?? payType, 'solar_fixed_salary': solarFixedSalary ?? fixedSalary, 'solar_hourly_rate': solarHourlyRate ?? hourlyRate, 'solar_percentage_rate': solarPercentageRate ?? percentageRate,
         'diesel_pay_type': dieselPayType ?? payType, 'diesel_fixed_salary': dieselFixedSalary ?? fixedSalary, 'diesel_hourly_rate': dieselHourlyRate ?? hourlyRate, 'diesel_percentage_rate': dieselPercentageRate ?? percentageRate,
         'opening_balance': opening,
@@ -1999,6 +2001,7 @@ class StationRepository {
     int? userId,
     double? dieselLitersPerHour,
     String? jerba,
+    DateTime? entitlementStartDate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (name.trim().isEmpty) throw ArgumentError('اسم الشريك مطلوب');
@@ -2029,6 +2032,7 @@ class StationRepository {
         'ownership_mode': mode,
         'shares_count': mode == 'shares' ? shares : 0,
         'ownership_percentage': mode == 'percentage' ? percentage : 0,
+        'entitlement_start_date': entitlementStartDate?.toIso8601String(),
         'opening_balance': opening,
         'active': 1,
       });

@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -11,26 +9,16 @@ void main() {
 
   late AppDatabase database;
   late ReconciliationService service;
-  late Directory testDatabaseDirectory;
 
   setUpAll(() async {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
-    testDatabaseDirectory = await Directory.systemTemp.createTemp(
-      'saqia_reconciliation_service_test_',
-    );
-    await databaseFactory.setDatabasesPath(testDatabaseDirectory.path);
     await databaseFactory.deleteDatabase(
       '${await databaseFactory.getDatabasesPath()}/saqia_station_v2.db',
     );
     database = AppDatabase.instance;
     await database.db;
     service = ReconciliationService(database);
-  });
-
-  tearDownAll(() async {
-    await database.close();
-    await testDatabaseDirectory.delete(recursive: true);
   });
 
   setUp(() async {

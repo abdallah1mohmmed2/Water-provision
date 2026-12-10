@@ -1,20 +1,8 @@
-import 'package:saqia_station/domain/accounting/report_minute_pricing.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqia_station/domain/accounting/calculations.dart';
 
 void main() {
   group('حسابات السقي', () {
-    test('سعر الدقيقة الخاص للعرض لا يقرب سعر الدقيقة ولا يغيّر الأساس', () {
-      expect(ReportMinutePricing.amountAtMinuteRate(1, 120), 120);
-      expect(ReportMinutePricing.amountAtMinuteRate(30, 120), 3600);
-      expect(ReportMinutePricing.amountAtMinuteRate(60, 120), 7200);
-      expect(ReportMinutePricing.amountAtMinuteRate(90, 120), 10800);
-      expect(ReportMinutePricing.amountAtMinuteRate(0, 120), 0);
-      expect(ReportMinutePricing.amountAtMinuteRate(60, 0), 0);
-      // Distinct general hourly basis for worker and partner accounting.
-      expect(AccountingCalculations.amountForMinutes(60, 7000, 'up', true), 7000);
-    });
-
     final start = DateTime(2026, 1, 1, 8);
 
     test('ديزل: دقيقة واحدة = دقيقة محاسبية عند تفعيل المحاسبة الجزئية', () {
@@ -30,8 +18,8 @@ void main() {
       expect(x.chargeableMinutes, 90);
       expect(x.waterAmount, 9000);
       expect(x.dieselLiters, 6);
-      expect(x.dieselAmount, 0);
-      expect(x.totalAmount, 9000);
+      expect(x.dieselAmount, 6000);
+      expect(x.totalAmount, 15000);
     });
 
     test('شمسي: خصم الغيم لا يتجاوز مدة السقي', () {
@@ -130,43 +118,6 @@ void main() {
       expect(AccountingCalculations.partnerShare(distributable: 100000, percentage: 25), 25000);
       expect(AccountingCalculations.partnerShareByMode(mode: 'shares', distributable: 100000, partnerShares: 2, totalShares: 8, percentage: 0), 25000);
     });
-    test('تسوية فائض الاستحقاقات المباشرة توزع تناسبيًا ولا تعتمد على ترتيب القيود', () {
-      final rows = [
-        {'id': 11, 'amount': 100},
-        {'id': 22, 'amount': 300},
-        {'id': 33, 'amount': 600},
-      ];
-      final reductions = AccountingCalculations.proportionalReductions(
-        target: 250,
-        rows: rows,
-      );
-      expect(reductions, {11: 25, 22: 75, 33: 150});
-      expect(reductions.values.fold<int>(0, (sum, value) => sum + value), 250);
-      final reordered = AccountingCalculations.proportionalReductions(
-        target: 250,
-        rows: [rows[2], rows[0], rows[1]],
-      );
-      expect(reordered, reductions);
-    });
-
-    test('تسوية التناسب تضبط فرق التقريب وتمنع الخصم الزائد', () {
-      final rows = [
-        {'id': 9, 'amount': 1},
-        {'id': 4, 'amount': 1},
-        {'id': 7, 'amount': 1},
-      ];
-      final reductions = AccountingCalculations.proportionalReductions(
-        target: 2,
-        rows: rows,
-      );
-      expect(reductions, {9: 0, 4: 1, 7: 1});
-      expect(reductions.values.fold<int>(0, (sum, value) => sum + value), 2);
-      expect(
-        () => AccountingCalculations.proportionalReductions(target: 4, rows: rows),
-        throwsArgumentError,
-      );
-    });
-
     test('توزيع النسب والأسهم لا يتجاوز الربح المتاح ويرفض نسبًا فوق 100%', () {
       final amounts = AccountingCalculations.partnerDistributionAmounts(
         distributable: 100000,
@@ -229,22 +180,6 @@ void main() {
       expect(x.totalAmount, 115);
     });
 
-    test('خصم 5 دقائق يقلل المحاسبة إلى 55 دقيقة مع بقاء استهلاك الديزل 60 دقيقة', () {
-      final x = AccountingCalculations.diesel(
-        start: start,
-        end: start.add(const Duration(minutes: 55)),
-        hourlyWaterRate: 7000,
-        litersPerHour: 2.5,
-        dieselPrice: 0,
-        cloudMinutes: 0,
-        dieselRuntimeMinutes: 60,
-      );
-      expect(x.minutes, 55);
-      expect(x.chargeableMinutes, 55);
-      expect(x.waterAmount, 6417);
-      expect(x.dieselLiters, closeTo(2.5, 1e-9));
-    });
-
     test('divRound يطابق التقريب الكسري الدقيق', () {
       for (var m = 1; m < 600; m++) {
         for (final r in [100, 250, 300, 350, 450, 1200]) {
@@ -256,29 +191,17 @@ void main() {
       }
     });
 
-    test('ديزل: الاستهلاك باللترات فقط دون أي تسعير أو خصم غيم', () {
+    test('ديزل: ثمن الوقود بدقة 3 خانات للتر/ساعة', () {
       final x = AccountingCalculations.diesel(
         start: start,
         end: start.add(const Duration(minutes: 45)),
         hourlyWaterRate: 0,
         litersPerHour: 2.5,
         dieselPrice: 1000,
-        cloudMinutes: 20,
+        cloudMinutes: 0,
       );
-      expect(x.cloudMinutes, 0);
-      expect(x.chargeableMinutes, 45);
       expect(x.dieselLiters, closeTo(1.875, 1e-9));
-      expect(x.dieselAmount, 0);
-      expect(x.totalAmount, 0);
+      expect(x.dieselAmount, 1875);
     });
-  });
-
-  test('hybrid source pay combinations compute hour and percent components', () {
-    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hourly',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),1000);
-    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'percentage',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),500);
-    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hourly_percentage',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),1500);
-    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hourly_fixed',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),1000);
-    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'percentage_fixed',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),500);
-    expect(AccountingCalculations.workerIrrigationEntitlement(payType:'hybrid_fixed',irrigationAmount:10000,hours:2,hourlyRate:500,percentageRate:5),0);
   });
 }

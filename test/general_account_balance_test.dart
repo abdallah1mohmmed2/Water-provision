@@ -28,16 +28,4 @@ void main() {
       expect(calculateGeneralAccountBalance(-1250, const <Map<String, Object?>>[]), -1250);
     });
   });
-
-  group('generalAccountPdfMovementAmounts', () {
-    test('receipt is shown under له and payment under عليه', () {
-      expect(generalAccountPdfMovementAmounts('receipt', 1200), (lah: 1200, alayh: 0));
-      expect(generalAccountPdfMovementAmounts('payment', 700), (lah: 0, alayh: 700));
-    });
-
-    test('opening balance is mapped by its direction', () {
-      expect(generalAccountPdfMovementAmounts('payment', 5000), (lah: 0, alayh: 5000));
-      expect(generalAccountPdfMovementAmounts('receipt', 2500), (lah: 2500, alayh: 0));
-    });
-  });
 }

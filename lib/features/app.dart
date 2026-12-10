@@ -11106,6 +11106,7 @@ class _WorkersState extends State<WorkersPage> {
         salary = TextEditingController(),
         percent = TextEditingController();
     String type = 'hourly', solarType = 'hourly', dieselType = 'hourly';
+    DateTime entitlementStartDate = DateTime.now();
     String openingDirection = 'له';
     final solarRate=TextEditingController(), solarSalary=TextEditingController(), solarPercent=TextEditingController();
     final dieselRate=TextEditingController(), dieselSalary=TextEditingController(), dieselPercent=TextEditingController();
@@ -11124,6 +11125,15 @@ class _WorkersState extends State<WorkersPage> {
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
               JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
+              if ((!hybridSystem && type != 'fixed') || (hybridSystem && (solarType.contains('hourly') || solarType.contains('percentage') || dieselType.contains('hourly') || dieselType.contains('percentage'))))
+                Row(children: [
+                  const Expanded(child: Text('تاريخ بدء الاستحقاق')),
+                  Text(DateFormat('yyyy/MM/dd').format(entitlementStartDate)),
+                  IconButton(tooltip: 'اختيار تاريخ بدء الاستحقاق', icon: const Icon(Icons.calendar_month), onPressed: () async {
+                    final picked = await showDatePicker(context: c, initialDate: entitlementStartDate, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                    if (picked != null) s(() => entitlementStartDate = picked);
+                  }),
+                ]),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               if (hybridSystem) ...[
                 const ListTile(title:Text('أجر العامل — الشمس')),
@@ -11225,6 +11235,7 @@ class _WorkersState extends State<WorkersPage> {
           sourceAffiliation: 'shared',
           solarPayType: hybridSystem ? solarType : null, solarHourlyRate: hybridSystem ? (int.tryParse(solarRate.text) ?? 0) : null, solarFixedSalary: hybridSystem ? (int.tryParse(solarSalary.text) ?? 0) : null, solarPercentageRate: hybridSystem ? (double.tryParse(solarPercent.text) ?? 0) : null,
           dieselPayType: hybridSystem ? dieselType : null, dieselHourlyRate: hybridSystem ? (int.tryParse(dieselRate.text) ?? 0) : null, dieselFixedSalary: hybridSystem ? (int.tryParse(dieselSalary.text) ?? 0) : null, dieselPercentageRate: hybridSystem ? (double.tryParse(dieselPercent.text) ?? 0) : null,
+          entitlementStartDate: ((!hybridSystem && type != 'fixed') || (hybridSystem && (solarType.contains('hourly') || solarType.contains('percentage') || dieselType.contains('hourly') || dieselType.contains('percentage')))) ? entitlementStartDate : null,
           userId: widget.userId,
         ),
       )) {
@@ -11873,6 +11884,7 @@ class _PartnersState extends State<PartnersPage> {
     final open = TextEditingController(text: '0');
     final sh = TextEditingController(), pc = TextEditingController();
     String mode = 'percentage';
+    DateTime entitlementStartDate = DateTime.now();
     String openingDirection = 'له';
     final ok = await showDialog<bool>(
       context: context,
@@ -11889,6 +11901,14 @@ class _PartnersState extends State<PartnersPage> {
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
               JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
+              Row(children: [
+                const Expanded(child: Text('تاريخ بدء الاستحقاق')),
+                Text(DateFormat('yyyy/MM/dd').format(entitlementStartDate)),
+                IconButton(tooltip: 'اختيار تاريخ بدء الاستحقاق', icon: const Icon(Icons.calendar_month), onPressed: () async {
+                  final picked = await showDatePicker(context: c, initialDate: entitlementStartDate, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                  if (picked != null) s(() => entitlementStartDate = picked);
+                }),
+              ]),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               TextField(
                 controller: open,
@@ -11981,6 +12001,7 @@ class _PartnersState extends State<PartnersPage> {
             amount: int.tryParse(open.text.trim()) ?? 0,
             direction: openingDirection,
           ),
+          entitlementStartDate: entitlementStartDate,
           userId: widget.userId,
         ),
       )) {

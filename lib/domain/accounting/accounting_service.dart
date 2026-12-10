@@ -1,4 +1,5 @@
 import '../../core/party_diesel_rate.dart';
+import 'party_entitlement_date.dart';
 import '../maintenance/diesel_delivery_service.dart';
 import '../../core/app_clock.dart';
 import '../../core/app_prefs.dart';
@@ -2602,7 +2603,7 @@ class AccountingService {
 
   Future<int> _accrueWorkerIrrigationTx(Transaction tx, {required int workerId, required int irrigationId,
     required int amount, required double hours, required DateTime date, int? userId}) async {
-    final w = await tx.query('workers', columns: ['pay_type','hourly_rate','percentage_rate','source_affiliation','solar_pay_type','solar_hourly_rate','solar_percentage_rate','diesel_pay_type','diesel_hourly_rate','diesel_percentage_rate'], where: 'id=?', whereArgs: [workerId], limit: 1);
+    final w = await tx.query('workers', columns: ['pay_type','hourly_rate','percentage_rate','source_affiliation','entitlement_start_date','solar_pay_type','solar_hourly_rate','solar_percentage_rate','diesel_pay_type','diesel_hourly_rate','diesel_percentage_rate'], where: 'id=?', whereArgs: [workerId], limit: 1);
     if (w.isEmpty) throw StateError('العامل المنفّذ غير موجود');
     final system = await tx.rawQuery("SELECT value FROM settings WHERE key='system_type' LIMIT 1");
     if (system.isNotEmpty && '${system.first['value']}' == 'equivalent_hybrid') {
@@ -2622,6 +2623,9 @@ class AccountingService {
       percentageRate = (w.first[diesel ? 'diesel_percentage_rate' : 'solar_percentage_rate'] as num?)?.toDouble() ?? percentageRate;
       if (payType == 'fixed') payType = 'hybrid_fixed';
     }
+    final startDate = DateTime.tryParse(w.first['entitlement_start_date']?.toString() ?? '');
+    if ((payType.contains('hourly') || payType.contains('percentage')) &&
+        !PartyEntitlementDate.isEligible(startDate: startDate, transactionDate: date)) return 0;
     final entitlement = AccountingCalculations.workerIrrigationEntitlement(payType: payType,
       irrigationAmount: amount, hours: hours, hourlyRate: hourlyRate, percentageRate: percentageRate);
     // لا يجوز أن يتجاوز أجر العامل قيمة السقاية أو يجعل حصة الشركاء سالبة.
@@ -2650,11 +2654,16 @@ class AccountingService {
     // Use the shared allocation routine so independent percentage rounding
     // cannot allocate more than the irrigation pool (for example 3 x 33.33%
     // of a very small amount). The same rules are used by final distribution.
+    final eligiblePartners = partners.where((partner) => PartyEntitlementDate.isEligible(
+      startDate: DateTime.tryParse(partner['entitlement_start_date']?.toString() ?? ''),
+      transactionDate: date,
+    )).toList();
+    if (eligiblePartners.isEmpty) return;
     final allocations = AccountingCalculations.partnerDistributionAmounts(
       distributable: amount,
-      partners: partners,
+      partners: eligiblePartners,
     );
-    for (final p in partners) {
+    for (final p in eligiblePartners) {
       final pid = (p['id'] as num).toInt();
       final mode = '${p['ownership_mode']}';
       final value = allocations[pid] ?? 0;
@@ -2800,7 +2809,7 @@ class AccountingService {
       );
       final creationRows = await tx.rawQuery(
         """SELECT p.id,
-          COALESCE((SELECT MIN(al.created_at) FROM audit_logs al
+          COALESCE(p.entitlement_start_date,(SELECT MIN(al.created_at) FROM audit_logs al
             WHERE al.table_name='partners' AND al.record_id=p.id
               AND al.operation='create'),?) partner_created_at
           FROM partners p WHERE p.station_id=?""",
@@ -2881,7 +2890,7 @@ class AccountingService {
       );
       final partnerCreationRows = await tx.rawQuery(
         """SELECT p.id,
-          COALESCE((SELECT MIN(al.created_at) FROM audit_logs al
+          COALESCE(p.entitlement_start_date,(SELECT MIN(al.created_at) FROM audit_logs al
             WHERE al.table_name='partners' AND al.record_id=p.id
               AND al.operation='create'),?) partner_created_at
           FROM partners p WHERE p.station_id=?""",
