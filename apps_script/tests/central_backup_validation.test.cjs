@@ -32,6 +32,7 @@ function makeContext({ rows = [], properties = {} } = {}) {
     Utilities: {
       base64Decode(value) { return Array.from(Buffer.from(value, 'base64')); },
       base64Encode(bytes) { return Buffer.from(bytes).toString('base64'); },
+      formatDate() { return '20261210_120000'; },
     },
     CacheService: {
       getScriptCache() {
@@ -112,6 +113,14 @@ test('central backup filenames preserve Arabic station names', () => {
   assert.equal(run(context, "validateBackupFileName_('archive_محطة_النور_20261210_120000.saqia')"), 'archive_محطة_النور_20261210_120000.saqia');
   assert.equal(run(context, "stationSlugFromBaseFileName_('base_محطة_النور.saqia')"), 'محطة_النور');
   assert.throws(() => run(context, "validateBackupFileName_('../bad.saqia')"), /INVALID_FILE_NAME/);
+});
+
+test('generated archives include the station name and a timestamp', () => {
+  const { context } = makeContext();
+  assert.match(
+    run(context, "createArchiveFileName_('base_محطة_النور.saqia')"),
+    /^archive_محطة_النور_20261210_120000_\\d+\.saqia$/,
+  );
 });
 
 test('new account folder layout is UID and system type, with legacy folder fallback', () => {
