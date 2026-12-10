@@ -11772,7 +11772,6 @@ style: TextStyle(
 ),
                                           ),
                                           _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
-                                          _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
                                           const SizedBox(height: 12),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
@@ -12407,6 +12406,7 @@ style: TextStyle(
       : _green,
 ),
                                           ),
+                                          _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
                                           const SizedBox(height: 12),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
