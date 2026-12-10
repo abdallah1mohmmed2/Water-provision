@@ -13,6 +13,17 @@ class CentralAppsScriptBackupApi {
   static const endpoint =
       'https://script.google.com/macros/s/AKfycbzyZ8JfkwG4yzCglOJaEOK0CzTG47hDf9X-bEHXUu2iHqZShVWjvCq7hEneT1lhReBf/exec';
   static const baseSnapshotName = 'base_snapshot.saqia';
+
+  static String baseSnapshotNameForStation(String stationName) {
+    final normalized = stationName.trim().replaceAll(RegExp(r'\s+'), '_')
+        .replaceAll(RegExp(r'[^\u0600-\u06FF\u0750-\u077F\u08A0-\u08FFA-Za-z0-9._-]'), '_')
+        .replaceAll(RegExp(r'_+'), '_');
+    final safeName = normalized.isEmpty ? 'المحطة' : normalized;
+    return 'base_${String.fromCharCodes(safeName.runes.take(64))}.saqia';
+  }
+
+  static bool isValidBaseSnapshotName(String name) => name == baseSnapshotName ||
+      RegExp(r'^base_.+\.saqia$').hasMatch(name);
   static const maxUploadBytes = 15 * 1024 * 1024;
   static const maxDownloadBytes = 20 * 1024 * 1024;
 
@@ -72,6 +83,7 @@ class CentralAppsScriptBackupApi {
     required String uid,
     required String systemType,
   }) async {
+    String stationName = 'المحطة',
     if (!_allowedSystemTypes.contains(systemType)) {
       throw StateError('نوع المنظومة غير صالح للنسخ المركزي');
     }
@@ -90,7 +102,7 @@ class CentralAppsScriptBackupApi {
         'action': 'upload',
         'uid': accountUid,
         'systemType': systemType,
-        'fileName': baseSnapshotName,
+        'fileName': baseSnapshotNameForStation(stationName),
         'fileBase64': base64Encode(bytes),
         'sha256': digest,
       },
@@ -121,13 +133,7 @@ class CentralAppsScriptBackupApi {
     required String uid,
     required String systemType,
   }) async {
-    try {
-      return await _downloadNamed(
-        uid: uid,
-        systemType: systemType,
-        fileName: baseSnapshotName,
-      );
-    } on CentralAppsScriptBackupException catch (error) {
+      return await _downloadLatestBase(uid: uid, systemType: systemType);
       if (error.code != 'STORED_FILE_CORRUPTED') rethrow;
       return _downloadNamed(
         uid: uid,
@@ -135,6 +141,15 @@ class CentralAppsScriptBackupApi {
         latestArchive: true,
       );
     }
+  }
+
+  Future<File> _downloadLatestBase({required String uid, required String systemType}) async {
+    final decoded = await _postJson({'action': 'downloadLatestBase', 'uid': _validateUid(uid), 'systemType': systemType}, operation: 'تنزيل أحدث نسخة للمحطة');
+    if (decoded['status'] == 'error') throw CentralAppsScriptBackupException('${decoded['code'] ?? 'DOWNLOAD_FAILED'}', '${decoded['message'] ?? 'رفض الخادم تنزيل النسخة'}');
+    if (decoded['status'] == 'not_found') throw StateError('لا توجد نسخة احتياطية مركزية لهذا الحساب ونوع المنظومة');
+    final returnedName = '${decoded['fileName'] ?? ''}';
+    if (decoded['status'] != 'success' || decoded['systemType'] != systemType || !isValidBaseSnapshotName(returnedName)) throw StateError('رفض الخادم النسخة الأساسية أو لم يطابق نوع المنظومة');
+    return _writeDownloadedResponse(decoded);
   }
 
   /// Compatibility aliases for older callers. These methods transport bytes as-is.
@@ -196,7 +211,7 @@ class CentralAppsScriptBackupApi {
     }
     final returnedName = '${decoded['fileName'] ?? ''}';
     final validName = latestArchive
-        ? RegExp(r'^archive_[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.saqia$').hasMatch(returnedName)
+        ? RegExp(r'^archive_.+\\.saqia$').hasMatch(returnedName)
         : returnedName == fileName;
     if (decoded['status'] != 'success' ||
         decoded['systemType'] != systemType || !validName) {
