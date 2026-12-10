@@ -9,7 +9,7 @@ import 'package:saqia_station/services/central_apps_script_backup_service.dart';
 void main() {
   const uid = 'firebase-account-uid-123';
 
-  test('uploads encrypted bytes using account UID only', () async {
+  test('uploads backup bytes using account UID only', () async {
     late Map<String, dynamic> request;
     final api = CentralAppsScriptBackupApi(
       client: MockClient((http.Request req) async {
@@ -27,7 +27,7 @@ void main() {
     final file = File('${Directory.systemTemp.path}/central-upload-test.saqia');
     await file.writeAsBytes([1, 2, 3]);
     try {
-      final result = await api.uploadEncryptedBackup(
+      final result = await api.uploadBackup(
         file: file,
         uid: uid,
         systemType: 'equivalent_hybrid',
@@ -47,7 +47,7 @@ void main() {
     }
   });
 
-  test('downloads by account UID and system type without station UUID', () async {
+  test('downloads backup bytes by account UID and system type without station UUID', () async {
     late Map<String, dynamic> request;
     final bytes = [9, 8, 7, 6];
     final api = CentralAppsScriptBackupApi(
@@ -66,7 +66,7 @@ void main() {
     );
     File? downloaded;
     try {
-      downloaded = await api.downloadEncryptedBackup(uid: uid, systemType: 'solar');
+      downloaded = await api.downloadBackup(uid: uid, systemType: 'solar');
       expect(request['action'], 'download');
       expect(request['uid'], uid);
       expect(request['systemType'], 'solar');
