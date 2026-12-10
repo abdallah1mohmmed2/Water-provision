@@ -5,7 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 
 /// UID-namespaced client for the deployed Apps Script central backup bridge.
-/// The bridge stores encrypted .saqia packages as opaque bytes.
+/// New .saqia files contain plain SQLite bytes; SHA-256 verifies integrity only.
 class CentralAppsScriptBackupApi {
   CentralAppsScriptBackupApi({http.Client? client})
       : _client = client ?? http.Client();
@@ -67,7 +67,7 @@ class CentralAppsScriptBackupApi {
     return decoded;
   }
 
-  Future<Map<String, dynamic>> uploadEncryptedBackup({
+  Future<Map<String, dynamic>> uploadBackup({
     required File file,
     required String uid,
     required String systemType,
@@ -76,10 +76,10 @@ class CentralAppsScriptBackupApi {
       throw StateError('نوع المنظومة غير صالح للنسخ المركزي');
     }
     if (!await file.exists()) {
-      throw StateError('ملف النسخة المشفرة غير موجود');
+      throw StateError('ملف النسخة الاحتياطية غير موجود');
     }
     final bytes = await file.readAsBytes();
-    if (bytes.isEmpty) throw StateError('ملف النسخة المشفرة فارغ');
+    if (bytes.isEmpty) throw StateError('ملف النسخة الاحتياطية فارغ');
     if (bytes.length > maxUploadBytes) {
       throw StateError('حجم النسخة يتجاوز حد الرفع المركزي 15 ميجابايت');
     }
@@ -117,7 +117,7 @@ class CentralAppsScriptBackupApi {
 
   /// Downloads the base snapshot and falls back to the newest archive only
   /// when the bridge explicitly reports a stored checksum failure.
-  Future<File> downloadEncryptedBackup({
+  Future<File> downloadBackup({
     required String uid,
     required String systemType,
   }) async {
@@ -136,6 +136,15 @@ class CentralAppsScriptBackupApi {
       );
     }
   }
+
+  /// Compatibility aliases for older callers. These methods transport bytes as-is.
+  @Deprecated('Use uploadBackup for plain SQLite backups')
+  Future<Map<String, dynamic>> uploadEncryptedBackup({required File file, required String uid, required String systemType}) =>
+      uploadBackup(file: file, uid: uid, systemType: systemType);
+
+  @Deprecated('Use downloadBackup and inspect the header for legacy encrypted files')
+  Future<File> downloadEncryptedBackup({required String uid, required String systemType}) =>
+      downloadBackup(uid: uid, systemType: systemType);
 
   Future<List<Map<String, dynamic>>> listArchives({
     required String uid,
