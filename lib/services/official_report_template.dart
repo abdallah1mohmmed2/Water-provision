@@ -85,8 +85,8 @@ class OfficialReportTemplate {
       normalizedRows.add(List<String>.filled(columns.length, ''));
     }
     final density = preferredRowsPerPage.clamp(1, 40).toInt();
-    final cellFontSize = density >= 26 ? 8.5 : density >= 16 ? 9.2 : 10.0;
-    final cellVerticalPadding = density >= 26 ? 2.5 : density >= 16 ? 3.5 : 5.0;
+    final cellFontSize = density >= 26 ? 8.5 : density >= 16 ? 9.2 : 11.5;
+    final cellVerticalPadding = density >= 26 ? 2.5 : density >= 16 ? 3.5 : 6.0;
 
     final arabicFont = await _loadFont(
       'assets/fonts/NotoNaskhArabic-Regular.ttf',
