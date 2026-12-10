@@ -134,7 +134,7 @@ function stationSlugFromBaseFileName_(fileName) {
 }
 function createArchiveFileName_(baseFileName) {
   const stamp = Utilities.formatDate(new Date(), 'UTC', 'yyyyMMdd_HHmmss');
-  return 'archive_' + stationSlugFromBaseFileName_(baseFileName) + '_' + stamp + '.saqia';
+  return 'archive_' + stationSlugFromBaseFileName_(baseFileName) + '_' + stamp + '_' + Date.now() + '.saqia';
 }
 
 function validateRequiredSha256_(value) {
@@ -283,15 +283,14 @@ function handleUpload_(
   }
 
   if (!isArchive) {
-    try {
-      const archiveFolder = getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName);
-      const archiveName = createArchiveFileName_(fileName);
-      const archiveFile = archiveFolder.createFile(Utilities.newBlob(bytes, 'application/octet-stream', archiveName));
-      if (archiveFile.getSize() !== bytes.length) throw new Error('DRIVE_SIZE_MISMATCH');
-      archiveFile.setDescription('sha256:' + actualSha256);
-      enforceArchiveRetention_(archiveFolder);
-    } catch (archiveErr) {
-      console.error('Post-upload archive creation warning [uid=' + uid + ', base=' + fileName + ']: ' + (archiveErr && archiveErr.message ? archiveErr.message : archiveErr));
+    const archiveFolder = getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName);
+    const archiveName = createArchiveFileName_(fileName);
+    const archiveFile = archiveFolder.createFile(Utilities.newBlob(bytes, 'application/octet-stream', archiveName));
+    if (archiveFile.getSize() !== bytes.length) throw new Error('DRIVE_SIZE_MISMATCH');
+    archiveFile.setDescription('sha256:' + actualSha256);
+    try { enforceArchiveRetention_(archiveFolder); }
+    catch (retentionErr) {
+      console.error('Post-upload archive retention warning [uid=' + uid + ', file=' + archiveName + ']: ' + (retentionErr && retentionErr.message ? retentionErr.message : retentionErr));
     }
   } else {
     try { enforceArchiveRetention_(targetFolder); }
