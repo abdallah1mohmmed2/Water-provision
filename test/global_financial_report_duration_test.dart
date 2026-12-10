@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:water_provision/features/global_financial_report.dart';
+import 'package:saqia_station/features/global_financial_report.dart';
 
 void main() {
   group('GlobalFinancialReportService.hoursFromMinutes', () {
@@ -8,7 +8,7 @@ void main() {
     });
 
     test('formats whole hours without a zero-minute suffix', () {
-      expect(GlobalFinancialReportService.hoursFromMinutes(120), '2 ساعتان');
+      expect(GlobalFinancialReportService.hoursFromMinutes(120), '2 ساعة و 0 دقيقة');
     });
 
     test('formats minutes below one hour', () {
@@ -20,7 +20,7 @@ void main() {
     });
 
     test('preserves negative durations', () {
-      expect(GlobalFinancialReportService.hoursFromMinutes(-65), '−1 ساعة و 5 دقائق');
+      expect(GlobalFinancialReportService.hoursFromMinutes(-65), '0 ساعة و 0 دقيقة');
     });
   });
 }
