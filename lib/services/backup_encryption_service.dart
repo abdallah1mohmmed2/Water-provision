@@ -15,6 +15,16 @@ class BackupEncryptionService {
   final Random _random;
   static const magic = 'SAQIAE01';
   static const formatVersion = 1;
+
+  /// Detects legacy encrypted backups while new backups use plain SQLite.
+  static Future<bool> isEncryptedBackup(File file) async {
+    if (!await file.exists() || await file.length() < magic.length) return false;
+    final handle = await file.open(mode: FileMode.read);
+    try {
+      final prefix = await handle.read(magic.length);
+      return prefix.length == magic.length && utf8.decode(prefix, allowMalformed: true) == magic;
+    } finally { await handle.close(); }
+  }
   static const iterations = 310000;
   static const chunkSize = 1024 * 1024;
   static const minimumPasswordLength = 12;
