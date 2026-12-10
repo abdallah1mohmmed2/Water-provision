@@ -20,6 +20,7 @@ import '../domain/maintenance/diesel_delivery_service.dart';
 import 'beneficiary_statement_card.dart';
 import '../services/party_statement_balance_display.dart';
 import '../domain/accounting/beneficiary_statement_totals.dart';
+import '../domain/accounting/opening_balance_direction.dart';
 import '../domain/accounting/debt_report_totals.dart';
 import '../domain/accounting/report_minute_pricing.dart';
 import 'dart:async';
@@ -4664,6 +4665,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         o = TextEditingController(text: '0'),
         c = TextEditingController(text: '0');
     bool needy = false;
+    String openingDirection = 'عليه';
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => FormDialog(
@@ -4700,7 +4702,18 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           TextField(
             controller: o,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'الرصيد الافتتاحي'),
+            decoration: const InputDecoration(labelText: 'مبلغ الرصيد الافتتاحي'),
+          ),
+          StatefulBuilder(
+            builder: (c, s) => DropdownButtonFormField<String>(
+              initialValue: openingDirection,
+              decoration: const InputDecoration(labelText: 'طبيعة الرصيد الافتتاحي'),
+              items: const [
+                DropdownMenuItem(value: 'له', child: Text('له')),
+                DropdownMenuItem(value: 'عليه', child: Text('عليه')),
+              ],
+              onChanged: (value) => s(() => openingDirection = value ?? 'عليه'),
+            ),
           ),
           TextField(
             controller: c,
@@ -4733,7 +4746,11 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           address: a.text,
           location: l.text,
           needy: needy,
-          opening: int.tryParse(o.text) ?? 0,
+          opening: signedOpeningBalanceForParty(
+            partyKind: 'beneficiary',
+            amount: int.tryParse(o.text.trim()) ?? 0,
+            direction: openingDirection,
+          ),
           carried: int.tryParse(c.text) ?? 0,
           userId: widget.userId,
         ),
@@ -11068,6 +11085,7 @@ class _WorkersState extends State<WorkersPage> {
         salary = TextEditingController(),
         percent = TextEditingController();
     String type = 'hourly', solarType = 'hourly', dieselType = 'hourly';
+    String openingDirection = 'له';
     final solarRate=TextEditingController(), solarSalary=TextEditingController(), solarPercent=TextEditingController();
     final dieselRate=TextEditingController(), dieselSalary=TextEditingController(), dieselPercent=TextEditingController();
     final ok = await showDialog<bool>(
@@ -11098,17 +11116,21 @@ class _WorkersState extends State<WorkersPage> {
                 if(dieselType.contains('percentage')) TextField(controller:dieselPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الديزل %')),
                 if(dieselType.contains('fixed')) TextField(controller:dieselSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت للديزل')),
               ],
-              if (!hybridSystem) ...[
               TextField(
                 controller: open,
-                keyboardType: const TextInputType.numberWithOptions(
-                  signed: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'الرصيد الافتتاحي',
-                  helperText: 'موجب = له على المحطة، سالب = عليه. يُقيَّد في الأستاذ.',
-                ),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'مبلغ الرصيد الافتتاحي'),
               ),
+              DropdownButtonFormField<String>(
+                initialValue: openingDirection,
+                decoration: const InputDecoration(labelText: 'طبيعة الرصيد الافتتاحي'),
+                items: const [
+                  DropdownMenuItem(value: 'له', child: Text('له')),
+                  DropdownMenuItem(value: 'عليه', child: Text('عليه')),
+                ],
+                onChanged: (v) => s(() => openingDirection = v ?? 'له'),
+              ),
+              if (!hybridSystem) ...[
               DropdownButtonFormField<String>(
                 initialValue: type,
                 items: const [
@@ -11170,7 +11192,11 @@ class _WorkersState extends State<WorkersPage> {
           name: n.text,
           phone: phone.text,
           jerba: j.text,
-          opening: int.tryParse(open.text.trim()) ?? 0,
+          opening: signedOpeningBalanceForParty(
+            partyKind: 'worker',
+            amount: int.tryParse(open.text.trim()) ?? 0,
+            direction: openingDirection,
+          ),
           payType: type,
           fixedSalary: int.tryParse(salary.text) ?? 0,
           hourlyRate: int.tryParse(rate.text) ?? 0,
@@ -11825,6 +11851,7 @@ class _PartnersState extends State<PartnersPage> {
     final open = TextEditingController(text: '0');
     final sh = TextEditingController(), pc = TextEditingController();
     String mode = 'percentage';
+    String openingDirection = 'له';
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -11843,13 +11870,17 @@ class _PartnersState extends State<PartnersPage> {
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               TextField(
                 controller: open,
-                keyboardType: const TextInputType.numberWithOptions(
-                  signed: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'الرصيد الافتتاحي',
-                  helperText: 'موجب = له على المحطة، سالب = عليه. يُقيَّد في الأستاذ.',
-                ),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'مبلغ الرصيد الافتتاحي'),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: openingDirection,
+                decoration: const InputDecoration(labelText: 'طبيعة الرصيد الافتتاحي'),
+                items: const [
+                  DropdownMenuItem(value: 'له', child: Text('له')),
+                  DropdownMenuItem(value: 'عليه', child: Text('عليه')),
+                ],
+                onChanged: (v) => s(() => openingDirection = v ?? 'له'),
               ),
               DropdownButtonFormField<String>(
                 initialValue: mode,
@@ -11923,7 +11954,11 @@ class _PartnersState extends State<PartnersPage> {
           percentage: double.tryParse(pc.text) ?? 0,
           phone: phone.text,
           jerba: j.text,
-          opening: int.tryParse(open.text.trim()) ?? 0,
+          opening: signedOpeningBalanceForParty(
+            partyKind: 'partner',
+            amount: int.tryParse(open.text.trim()) ?? 0,
+            direction: openingDirection,
+          ),
           userId: widget.userId,
         ),
       )) {
