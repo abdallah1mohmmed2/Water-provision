@@ -864,7 +864,9 @@ class ReportService {
               }.contains(key)
           ? PdfPageFormat.a4.landscape
           : PdfPageFormat.a4,
-      preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
+      // Use the same large, readable table typography as the global financial report.
+      preferredRowsPerPage: 8,
+      largeText: true,
       printAfterGenerate: false,
     );
 
