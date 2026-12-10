@@ -95,7 +95,7 @@ class ReportService {
   };
 
   static const reportColumns = <String, List<String>>{
-  'irrigations': ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status', 'notes', 'beneficiary_price_mode_snapshot', 'beneficiary_price_value_snapshot'],
+  'irrigations': ['party_name', 'date', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status', 'notes'],
   'invoices': ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'total_amount', 'paid_amount', 'notes'],
   'cash_flow': ['date', 'kind', 'amount', 'title'],
   'time_comparison': ['month', 'system_type', 'minutes', 'chargeable_minutes', 'operations', 'total'],
@@ -536,9 +536,9 @@ class ReportService {
     final expectedHeaders = hybridBeneficiaryStats
         ? ['name','solar_irrigations','solar_minutes','solar_total','diesel_irrigations','diesel_minutes','diesel_total','irrigations','minutes','total']
         : hybridSource == 'diesel' && key == 'irrigations'
-        ? ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'diesel_consumption_liters']
+        ? ['party_name', 'date', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'diesel_consumption_liters']
         : hybridSource == 'solar' && key == 'irrigations'
-            ? ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status']
+            ? ['party_name', 'date', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status']
             : fuelReport
                 ? DieselReportColumns.select(reportColumns[key]!, dieselOnly: dieselOnly,
                     hasDiesel: rows.any((row) => row['system_type'] == 'diesel'))
@@ -592,6 +592,7 @@ class ReportService {
           : key == 'irrigations'
               ? ({
                   'party_name': 'الجهة',
+                  'date': 'التاريخ',
                   'start_datetime': 'من',
                   'end_datetime': 'إلى',
                   'minutes': 'إجمالي الدقائق',
@@ -936,6 +937,10 @@ class ReportService {
     final partyReport = reportKey == 'worker_transactions' || reportKey == 'partner_accounts';
     if (partyReport && key == 'type') {
       return AccountingCalculations.partyTransactionTypeName('$value');
+    }
+    if (reportKey == 'irrigations' && key == 'date') {
+      final d = DateTime.tryParse('$value');
+      if (d != null) return DateFormat('MM/dd').format(d);
     }
     if (reportKey == 'irrigations' &&
         (key == 'start_datetime' || key == 'end_datetime')) {
