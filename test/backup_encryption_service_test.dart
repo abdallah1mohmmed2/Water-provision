@@ -47,6 +47,8 @@ void main() {
     );
     expect(restoredMeta['system_type'], 'equivalent_hybrid');
     expect(await restored.readAsBytes(), original);
+    expect(await BackupEncryptionService.isEncryptedBackup(encrypted), isTrue);
+    expect(await BackupEncryptionService.isEncryptedBackup(restored), isFalse);
   });
 
   test('wrong password rejects, but station UUID does not block restore on another device', () async {
