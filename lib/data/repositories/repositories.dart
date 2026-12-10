@@ -200,10 +200,14 @@ class StationRepository {
       final activity = await db.rawQuery('''
         SELECT
           (SELECT MAX(date(COALESCE(NULLIF(i.date,''),i.start_datetime)))
-           FROM irrigations i WHERE i.beneficiary_id=? AND i.status!='cancelled') last_irrigation_date,
+           FROM irrigations i WHERE i.beneficiary_id=?
+             AND i.station_id=(SELECT station_id FROM beneficiaries WHERE id=?)
+             AND i.status!='cancelled') last_irrigation_date,
           (SELECT MAX(date(p.date)) FROM payments p
-           WHERE p.beneficiary_id=? AND p.status='posted' AND p.amount>0) last_cash_receipt_date
-      ''', [id, id]);
+           WHERE p.beneficiary_id=?
+             AND p.station_id=(SELECT station_id FROM beneficiaries WHERE id=?)
+             AND p.status='posted' AND p.amount>0) last_cash_receipt_date
+      ''', [id, id, id, id]);
       if (activity.isNotEmpty) row.addAll(activity.first);
     }
     results.sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
