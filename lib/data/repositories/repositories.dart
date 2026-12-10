@@ -2639,6 +2639,36 @@ class StationRepository {
         (r) => {for (final x in r) x['key'] as String: x['value'] as String},
       );
 
+  /// قبض المستفيد المستقل خلال الفترة؛ يستبعد سندات السقايات لأنها محسوبة
+  /// مسبقًا ضمن paid_amount في صف الفاتورة المرتبطة بها.
+  Future<int> invoiceStandaloneReceiptsTotal({
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    final stationId = await accounting.currentStationId();
+    final where = <String>[
+      'p.station_id=?',
+      'p.beneficiary_id IS NOT NULL',
+      "p.status='posted'",
+      'p.irrigation_id IS NULL',
+      "COALESCE(p.reference_number,'') NOT LIKE 'IRR-%'",
+    ];
+    final args = <Object?>[stationId];
+    if (from != null) {
+      where.add('date(p.date)>=date(?)');
+      args.add(from.toIso8601String());
+    }
+    if (to != null) {
+      where.add('date(p.date)<=date(?)');
+      args.add(to.toIso8601String());
+    }
+    final rows = await db.rawQuery(
+      'SELECT COALESCE(SUM(p.amount),0) total FROM payments p WHERE ${where.join(' AND ')}',
+      args,
+    );
+    return (rows.first['total'] as num?)?.round() ?? 0;
+  }
+
   Future<Map<String, Object?>> systemConfiguration() async {
     final set = await settings();
     final configuredPumpId = int.tryParse(set['selected_pump_id'] ?? '');
