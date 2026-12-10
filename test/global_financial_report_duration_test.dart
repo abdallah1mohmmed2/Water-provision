@@ -8,7 +8,7 @@ void main() {
     });
 
     test('formats whole hours without a zero-minute suffix', () {
-      expect(GlobalFinancialReportService.hoursFromMinutes(120), '2 ساعة و 0 دقيقة');
+      expect(GlobalFinancialReportService.hoursFromMinutes(120), '2 ساعة');
     });
 
     test('formats minutes below one hour', () {
@@ -19,8 +19,8 @@ void main() {
       expect(GlobalFinancialReportService.hoursFromMinutes(0), '0 دقيقة');
     });
 
-    test('preserves negative durations', () {
-      expect(GlobalFinancialReportService.hoursFromMinutes(-65), '0 ساعة و 0 دقيقة');
+    test('clamps invalid negative durations', () {
+      expect(GlobalFinancialReportService.hoursFromMinutes(-65), '0 دقيقة');
     });
   });
 }
