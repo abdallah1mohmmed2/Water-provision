@@ -340,6 +340,7 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
         file: snapshot,
         uid: firebaseUid,
         systemType: systemType,
+        stationName: stationName,
       );
       await database.clearCentralBackupDirtyIfUnchanged(capturedCentral);
       await database.insert('backup_records', {
