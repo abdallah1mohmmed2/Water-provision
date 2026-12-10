@@ -3162,6 +3162,7 @@ class StationRepository {
           if (systemType != 'all') { w += ' AND i.system_type=?'; a.add(systemType); }
           return db.rawQuery(
             '''SELECT i.id irrigation_id,i.beneficiary_id,COALESCE(b.name,wk.name,pt.name,'غير محدد') party_name,
+                      COALESCE(date(i.date), date(i.start_datetime)) date,
                       CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.start_datetime END start_datetime,
                       CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.end_datetime END end_datetime,
                       COALESCE(i.is_quick,0) is_quick,i.system_type,i.minutes,i.paid_amount,i.total_amount,
