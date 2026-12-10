@@ -82,8 +82,8 @@ class CentralAppsScriptBackupApi {
     required File file,
     required String uid,
     required String systemType,
-  }) async {
     String stationName = 'المحطة',
+  }) async {
     if (!_allowedSystemTypes.contains(systemType)) {
       throw StateError('نوع المنظومة غير صالح للنسخ المركزي');
     }
@@ -127,19 +127,17 @@ class CentralAppsScriptBackupApi {
     return decoded;
   }
 
-  /// Downloads the base snapshot and falls back to the newest archive only
-  /// when the bridge explicitly reports a stored checksum failure.
+  /// Downloads the latest station-named base snapshot, falling back to an archive
+  /// only when the bridge reports a stored checksum failure.
   Future<File> downloadBackup({
     required String uid,
     required String systemType,
   }) async {
+    try {
       return await _downloadLatestBase(uid: uid, systemType: systemType);
+    } on CentralAppsScriptBackupException catch (error) {
       if (error.code != 'STORED_FILE_CORRUPTED') rethrow;
-      return _downloadNamed(
-        uid: uid,
-        systemType: systemType,
-        latestArchive: true,
-      );
+      return _downloadNamed(uid: uid, systemType: systemType, latestArchive: true);
     }
   }
 
