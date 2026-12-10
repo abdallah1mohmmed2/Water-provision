@@ -16,7 +16,18 @@ class GlobalFinancialReportService {
  static int totalReceivable(Iterable<int> balances)=>balances.fold<int>(0,(sum,b)=>sum+(b>0?b:0));
  static int estimatePreviousDebtCollected(Iterable<Map<String,int>> parties)=>parties.fold<int>(0,(sum,p)=>sum+(p['prior_debt']??0).clamp(0,p['period_collections']??0).toInt());
  static String beneficiaryBalanceLabel(int balance,String Function(Object?) money)=>balance>0?'عليه ${money(balance)} ريال':balance<0?'له ${money(balance.abs())} ريال':'متوازن';
- static String hoursFromMinutes(int minutes)=>(minutes/60).toStringAsFixed(2);
+ static String hoursFromMinutes(int minutes){
+  final total=minutes.abs();
+  final hours=total~/60;
+  final remainder=total%60;
+  String hourLabel(int value)=>value==1?'ساعة':value==2?'ساعتان':value>=3&&value<=10?'ساعات':'ساعة';
+  String minuteLabel(int value)=>value==1?'دقيقة':value==2?'دقيقتان':value>=3&&value<=10?'دقائق':'دقيقة';
+  final parts=<String>[];
+  if(hours>0)parts.add('$hours ${hourLabel(hours)}');
+  if(remainder>0)parts.add('$remainder ${minuteLabel(remainder)}');
+  if(parts.isEmpty)return '0 دقيقة';
+  return '${minutes<0?'−':''}${parts.join(' و ')}';
+ }
  int n(Object? x)=>(x is num?x:num.tryParse('$x')??0).round();
  String range(String col,DateTime? f,DateTime? t,List<Object?> a){final w=<String>[];if(f!=null){w.add('date($col)>=date(?)');a.add(DateTime(f.year,f.month,f.day).toIso8601String());}if(t!=null){w.add('date($col)<=date(?)');a.add(DateTime(t.year,t.month,t.day).toIso8601String());}return w.isEmpty?'':' AND ${w.join(' AND ')}';}
  Future<int> _partnerBalanceAt(int partnerId,int station,DateTime endExclusive) async {
