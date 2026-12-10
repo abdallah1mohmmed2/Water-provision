@@ -3,8 +3,9 @@
  *
  * Account-first Drive layout:
  * App_Central_Backups/uid_<Firebase UID>/<system type>/
- *   base_snapshot.saqia
- *   archives/archive_*.saqia
+ *   base_<station name>.saqia
+ *   archives/archive_<station name>_<timestamp>.saqia
+ * Legacy base_snapshot.saqia files remain readable.
  *
  * Required Script Property: CENTRAL_ROOT_FOLDER_ID
  *
@@ -21,7 +22,8 @@ const CONFIG = Object.freeze({
   maxUploadBytes: 15 * 1024 * 1024,   // 15 MiB (~20 MB base64) safe upload limit
   maxDownloadBytes: 20 * 1024 * 1024, // 20 MiB allows restoring legacy backups
   maxArchiveCount: 10,
-  baseFileName: 'base_snapshot.saqia',
+  baseFileName: 'base_snapshot.saqia', // legacy compatibility
+  baseFilePrefix: 'base_',
   archiveFolderName: 'archives',
   systemTypes: ['diesel', 'solar', 'equivalent_hybrid'],
   rateLimitWindowSeconds: 65,
@@ -72,6 +74,7 @@ function doPost(e) {
       const fileName = validateBackupFileName_(request.fileName || CONFIG.baseFileName);
       return handleDownload_(rootFolderId, uid, systemType, fileName);
     }
+    if (action === 'downloadLatestBase') return handleDownloadLatestBase_(rootFolderId, uid, systemType);
     if (action === 'downloadLatestArchive') return handleDownloadLatestArchive_(rootFolderId, uid, systemType);
     if (action === 'listArchives') return handleListArchives_(rootFolderId, uid, systemType);
     throw new Error('UNSUPPORTED_ACTION');
@@ -117,15 +120,21 @@ function validateSystemType_(value) {
   return type;
 }
 
-function isArchiveFileName_(name) {
-  return /^archive_[A-Za-z0-9][A-Za-z0-9._-]{0,100}\.saqia$/.test(name);
-}
-
+function isArchiveFileName_(name) { return /^archive_[\p{L}\p{N}][\p{L}\p{N}._-]{0,120}\.saqia$/u.test(name); }
+function isNamedBaseFileName_(name) { return /^base_[\p{L}\p{N}][\p{L}\p{N}._-]{0,80}\.saqia$/u.test(name); }
 function validateBackupFileName_(value) {
   const name = String(value || '').trim();
-  if (name === CONFIG.baseFileName) return name;
-  if (isArchiveFileName_(name)) return name;
+  if (name === CONFIG.baseFileName || isNamedBaseFileName_(name) || isArchiveFileName_(name)) return name;
   throw new Error('INVALID_FILE_NAME');
+}
+function stationSlugFromBaseFileName_(fileName) {
+  if (fileName === CONFIG.baseFileName) return 'المحطة';
+  if (!isNamedBaseFileName_(fileName)) throw new Error('INVALID_FILE_NAME');
+  return fileName.slice(CONFIG.baseFilePrefix.length, -'.saqia'.length);
+}
+function createArchiveFileName_(baseFileName) {
+  const stamp = Utilities.formatDate(new Date(), 'UTC', 'yyyyMMdd_HHmmss');
+  return 'archive_' + stationSlugFromBaseFileName_(baseFileName) + '_' + stamp + '.saqia';
 }
 
 function validateRequiredSha256_(value) {
@@ -241,7 +250,7 @@ function handleUpload_(
   const stationFolder = getOrCreateStationTypeFolder_(
     rootId, uid, systemType
   );
-  const isArchive = fileName.indexOf('archive_') === 0;
+  const isArchive = isArchiveFileName_(fileName);
   const targetFolder = isArchive ?
     getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName) : stationFolder;
 
@@ -273,15 +282,20 @@ function handleUpload_(
     );
   }
 
-  if (isArchive) {
+  if (!isArchive) {
     try {
-      enforceArchiveRetention_(targetFolder);
-    } catch (retentionErr) {
-      console.error(
-        'Post-upload archive retention warning [uid=' + uid + ', file=' + fileName + ']: ' +
-        (retentionErr && retentionErr.message ? retentionErr.message : retentionErr)
-      );
+      const archiveFolder = getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName);
+      const archiveName = createArchiveFileName_(fileName);
+      const archiveFile = archiveFolder.createFile(Utilities.newBlob(bytes, 'application/octet-stream', archiveName));
+      if (archiveFile.getSize() !== bytes.length) throw new Error('DRIVE_SIZE_MISMATCH');
+      archiveFile.setDescription('sha256:' + actualSha256);
+      enforceArchiveRetention_(archiveFolder);
+    } catch (archiveErr) {
+      console.error('Post-upload archive creation warning [uid=' + uid + ', base=' + fileName + ']: ' + (archiveErr && archiveErr.message ? archiveErr.message : archiveErr));
     }
+  } else {
+    try { enforceArchiveRetention_(targetFolder); }
+    catch (retentionErr) { console.error('Post-upload archive retention warning [uid=' + uid + ', file=' + fileName + ']: ' + (retentionErr && retentionErr.message ? retentionErr.message : retentionErr)); }
   }
 
   return jsonOutput_({
@@ -294,6 +308,7 @@ function handleUpload_(
     systemType: systemType,
     updatedAt: newFile.getLastUpdated().toISOString(),
     archived: isArchive,
+    archiveCreated: !isArchive,
   });
 }
 
@@ -365,6 +380,16 @@ function handleDownload_(rootId, uid, systemType, fileName) {
       fileName: fileName,
     });
   }
+  return downloadResponse_(file, systemType);
+}
+
+function handleDownloadLatestBase_(rootId, uid, systemType) {
+  const stationFolder = findStationTypeFolder_(rootId, uid, systemType);
+  if (!stationFolder) return jsonOutput_({ status: 'not_found', systemType: systemType, fileName: null });
+  const iterator = stationFolder.getFiles(); const files = [];
+  while (iterator.hasNext()) { const f = iterator.next(); if (f.getName() === CONFIG.baseFileName || isNamedBaseFileName_(f.getName())) files.push(f); }
+  files.sort(compareFilesNewestFirst_); const file = files.length ? files[0] : null;
+  if (!file) return jsonOutput_({ status: 'not_found', systemType: systemType, fileName: null });
   return downloadResponse_(file, systemType);
 }
 
