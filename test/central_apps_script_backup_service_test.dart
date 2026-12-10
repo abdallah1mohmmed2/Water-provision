@@ -9,6 +9,12 @@ import 'package:saqia_station/services/central_apps_script_backup_service.dart';
 void main() {
   const uid = 'firebase-account-uid-123';
 
+  test('builds a safe central base filename from the station name', () {
+    expect(CentralAppsScriptBackupApi.baseSnapshotNameForStation('محطة النور'), 'base_محطة_النور.saqia');
+    expect(CentralAppsScriptBackupApi.isValidBaseSnapshotName('base_محطة_النور.saqia'), isTrue);
+    expect(CentralAppsScriptBackupApi.isValidBaseSnapshotName('base_snapshot.saqia'), isTrue);
+  });
+
   test('uploads backup bytes using account UID only', () async {
     late Map<String, dynamic> request;
     final api = CentralAppsScriptBackupApi(
