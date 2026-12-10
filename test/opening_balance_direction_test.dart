@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:water_provision/domain/accounting/opening_balance_direction.dart';
+import 'package:saqia_station/domain/accounting/opening_balance_direction.dart';
 
 void main() {
   group('signedOpeningBalanceForParty', () {
