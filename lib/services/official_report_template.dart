@@ -157,13 +157,29 @@ class OfficialReportTemplate {
         footer: (context) => pw.Container(
           alignment: pw.Alignment.center,
           padding: const pw.EdgeInsets.only(top: 6),
-          child: pw.Text(
-            'صفحة ${context.pageNumber} / ${context.pagesCount}',
-            style: pw.TextStyle(
-              font: arabicFont,
-              fontSize: 9,
-              color: PdfColors.grey700,
-            ),
+          child: pw.Column(
+            mainAxisSize: pw.MainAxisSize.min,
+            children: [
+              if ((stationSettings['manager_name'] ?? '').trim().isNotEmpty)
+                pw.Text(
+                  'مدير المنظومة: ${stationSettings['manager_name']!.trim()}',
+                  textDirection: pw.TextDirection.rtl,
+                  textAlign: pw.TextAlign.center,
+                  style: pw.TextStyle(
+                    font: arabicBold,
+                    fontSize: 9,
+                    color: PdfColors.grey800,
+                  ),
+                ),
+              pw.Text(
+                'صفحة ${context.pageNumber} / ${context.pagesCount}',
+                style: pw.TextStyle(
+                  font: arabicFont,
+                  fontSize: 8,
+                  color: PdfColors.grey700,
+                ),
+              ),
+            ],
           ),
         ),
         theme: pw.ThemeData.withFont(

@@ -18008,6 +18008,7 @@ class _SettingsState extends State<SettingsPage> {
             title: 'بيانات المحطة',
             children: [
               setTile('station_name', 'اسم المحطة'),
+              if (widget.manager) setTile('manager_name', 'اسم المدير'),
               setTile('organization_name', 'اسم المؤسسة / الإدارة'),
               _pumpSettingTile(),
               setTile('address', 'العنوان'),
