@@ -215,6 +215,10 @@ class CentralAppsScriptBackupApi {
         decoded['systemType'] != systemType || !validName) {
       throw StateError('رفض الخادم النسخة أو لم يطابق نوع المنظومة المطلوب');
     }
+    return _writeDownloadedResponse(decoded);
+  }
+
+  Future<File> _writeDownloadedResponse(Map<String, dynamic> decoded) async {
     final encoded = decoded['fileBase64'];
     if (encoded is! String || encoded.isEmpty) throw StateError('ملف النسخة المركزية فارغ');
     late final List<int> bytes;
@@ -227,9 +231,7 @@ class CentralAppsScriptBackupApi {
     }
     final digest = sha256.convert(bytes).toString();
     if (decoded['sha256'] != digest) {
-      throw CentralAppsScriptBackupException(
-        'STORED_FILE_CORRUPTED', 'فشل التحقق من SHA-256 للنسخة المنزلة',
-      );
+      throw CentralAppsScriptBackupException('STORED_FILE_CORRUPTED', 'فشل التحقق من SHA-256 للنسخة المنزلة');
     }
     final file = File('${Directory.systemTemp.path}/saqia-central-${DateTime.now().microsecondsSinceEpoch}.saqia');
     try {

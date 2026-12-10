@@ -239,74 +239,78 @@ function findStationTypeFolder_(rootFolderId, uid, systemType) {
 
 /* -------------------------------- Upload -------------------------------- */
 
+function createVerifiedDriveFile_(folder, fileName, bytes, expectedSha256) {
+  let file = null;
+  try {
+    file = folder.createFile(
+      Utilities.newBlob(bytes, 'application/octet-stream', fileName)
+    );
+    if (file.getSize() !== bytes.length) throw new Error('DRIVE_SIZE_MISMATCH');
+    const storedBytes = file.getBlob().getBytes();
+    if (storedBytes.length !== bytes.length ||
+        computeSha256Hex_(storedBytes) !== expectedSha256) {
+      throw new Error('DRIVE_CONTENT_MISMATCH');
+    }
+    file.setDescription('sha256:' + expectedSha256);
+    return file;
+  } catch (error) {
+    if (file) {
+      try { file.setTrashed(true); } catch (_) {}
+    }
+    throw error;
+  }
+}
+
 function handleUpload_(
   rootId, uid, systemType, fileName, bytes, expectedSha256
 ) {
   const actualSha256 = computeSha256Hex_(bytes);
-  if (actualSha256 !== expectedSha256) {
-    throw new Error('CHECKSUM_MISMATCH');
-  }
+  if (actualSha256 !== expectedSha256) throw new Error('CHECKSUM_MISMATCH');
 
-  const stationFolder = getOrCreateStationTypeFolder_(
-    rootId, uid, systemType
-  );
+  const stationFolder = getOrCreateStationTypeFolder_(rootId, uid, systemType);
   const isArchive = isArchiveFileName_(fileName);
-  const targetFolder = isArchive ?
-    getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName) : stationFolder;
+  const archiveFolder = getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName);
+  let baseFile = null;
+  let archiveFile = null;
 
-  const blob = Utilities.newBlob(
-    bytes, 'application/octet-stream', fileName
-  );
-  let newFile = null;
-  try {
-    newFile = targetFolder.createFile(blob);
-    if (newFile.getSize() !== bytes.length) {
-      throw new Error('DRIVE_SIZE_MISMATCH');
-    }
-    newFile.setDescription('sha256:' + actualSha256);
-  } catch (err) {
-    if (newFile) {
-      try { newFile.setTrashed(true); } catch (_) {}
-    }
-    throw err;
-  }
-
-  // Post-save cleanup steps are isolated so a failure in one does not skip
-  // the other or falsely report a failed upload after the file is saved.
-  try {
-    trashOlderSameNameFiles_(targetFolder, fileName, newFile.getId());
-  } catch (cleanupErr) {
-    console.error(
-      'Post-upload duplicate cleanup warning [uid=' + uid + ', file=' + fileName + ']: ' +
-      (cleanupErr && cleanupErr.message ? cleanupErr.message : cleanupErr)
-    );
-  }
-
-  if (!isArchive) {
-    const archiveFolder = getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName);
-    const archiveName = createArchiveFileName_(fileName);
-    const archiveFile = archiveFolder.createFile(Utilities.newBlob(bytes, 'application/octet-stream', archiveName));
-    if (archiveFile.getSize() !== bytes.length) throw new Error('DRIVE_SIZE_MISMATCH');
-    archiveFile.setDescription('sha256:' + actualSha256);
-    try { enforceArchiveRetention_(archiveFolder); }
-    catch (retentionErr) {
-      console.error('Post-upload archive retention warning [uid=' + uid + ', file=' + archiveName + ']: ' + (retentionErr && retentionErr.message ? retentionErr.message : retentionErr));
-    }
+  if (isArchive) {
+    archiveFile = createVerifiedDriveFile_(archiveFolder, fileName, bytes, actualSha256);
+    trashOlderSameNameFiles_(archiveFolder, fileName, archiveFile.getId());
+    enforceArchiveRetention_(archiveFolder);
+    baseFile = archiveFile;
   } else {
-    try { enforceArchiveRetention_(targetFolder); }
-    catch (retentionErr) { console.error('Post-upload archive retention warning [uid=' + uid + ', file=' + fileName + ']: ' + (retentionErr && retentionErr.message ? retentionErr.message : retentionErr)); }
+    // Archive first: a failure here leaves the previous base completely untouched.
+    const archiveName = createArchiveFileName_(fileName);
+    archiveFile = createVerifiedDriveFile_(archiveFolder, archiveName, bytes, actualSha256);
+
+    // Replace the fixed base only after the new archive has been stored and verified.
+    // If this fails, the previous base and the new archive both remain available.
+    baseFile = createVerifiedDriveFile_(stationFolder, fileName, bytes, actualSha256);
+
+    try {
+      trashOlderSameNameFiles_(stationFolder, fileName, baseFile.getId());
+    } catch (cleanupError) {
+      console.error('Base duplicate cleanup warning [uid=' + uid + ']: ' +
+        (cleanupError && cleanupError.message ? cleanupError.message : cleanupError));
+    }
+
+    // Retention is deliberately last: never prune history before both new files verify.
+    enforceArchiveRetention_(archiveFolder);
   }
 
   return jsonOutput_({
     status: 'success',
-    fileId: newFile.getId(),
-    fileName: newFile.getName(),
-    sizeBytes: newFile.getSize(),
+    fileId: baseFile.getId(),
+    fileName: baseFile.getName(),
+    sizeBytes: baseFile.getSize(),
     sha256: actualSha256,
     verified: true,
     systemType: systemType,
-    updatedAt: newFile.getLastUpdated().toISOString(),
+    updatedAt: baseFile.getLastUpdated().toISOString(),
     archived: isArchive,
+    archiveFileId: archiveFile.getId(),
+    archiveFileName: archiveFile.getName(),
+    archiveCountLimit: CONFIG.maxArchiveCount,
   });
 }
 

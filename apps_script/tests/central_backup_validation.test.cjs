@@ -123,6 +123,36 @@ test('generated archives include the station name and a timestamp', () => {
   );
 });
 
+test('base upload archives and verifies the new snapshot before replacing the base', () => {
+  const archiveAt = source.indexOf('archiveFile = createVerifiedDriveFile_(archiveFolder, archiveName');
+  const baseAt = source.indexOf('baseFile = createVerifiedDriveFile_(stationFolder, fileName');
+  assert.ok(archiveAt >= 0 && baseAt > archiveAt, 'archive must be committed before base replacement');
+  assert.match(source, /enforceArchiveRetention_\(archiveFolder\);/);
+  assert.match(source, /maxArchiveCount: 10/);
+});
+
+test('archive retention keeps the newest ten and never deletes a base file', () => {
+  const { context } = makeContext();
+  const makeFile = (name, hour) => ({
+    name, trashed: false,
+    getName() { return this.name; },
+    getLastUpdated() { return new Date(Date.UTC(2026, 11, 10, hour)); },
+    getDateCreated() { return new Date(Date.UTC(2026, 11, 10, hour)); },
+    setTrashed(value) { this.trashed = value; },
+  });
+  const files = Array.from({ length: 12 }, (_, index) =>
+    makeFile('archive_محطة_' + String(index).padStart(2, '0') + '.saqia', index));
+  const folder = { getFiles() {
+    let index = 0;
+    return { hasNext() { return index < files.length; }, next() { return files[index++]; } };
+  }};
+  const enforce = run(context, 'enforceArchiveRetention_');
+  enforce(folder);
+  assert.equal(files.filter(file => !file.trashed).length, 10);
+  assert.equal(files[0].trashed, true);
+  assert.equal(files[1].trashed, true);
+});
+
 test('new account folder layout is UID and system type, with legacy folder fallback', () => {
   assert.match(source, /getOrCreateFolder_\(userFolder, systemType\)/);
   assert.match(source, /Read existing uid/);

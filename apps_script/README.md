@@ -43,3 +43,18 @@ App_Central_Backups/
 ## Deployment
 
 GitHub commits do not publish a new Apps Script deployment automatically. After reviewing the validated source, copy the canonical root `Code.gs` into the bound Apps Script project and deploy a new version of the web app. Keep `CENTRAL_ROOT_FOLDER_ID` configured; do not commit secret values.
+
+
+## Backup retention and safe replacement
+
+Each station/system folder keeps one fixed base file plus at most 10 dated archives.
+For every base upload, the bridge writes and verifies the new archive first, then
+writes and verifies the replacement base. Only after both files pass size and
+SHA-256 checks does it prune the oldest archive. The fixed base is never included
+in archive retention and is never deleted by cleanup. If archive creation fails,
+the previous base is untouched; if base replacement fails, the previous base and
+the newly verified archive remain available.
+
+Personal Google Drive follows the same policy: one stable base file is updated
+in place, while each successful backup adds a dated archive; only the oldest
+archive is deleted after the new archive and base have both uploaded successfully.

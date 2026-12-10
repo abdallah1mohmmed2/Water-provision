@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:google_sign_in/google_sign_in.dart';
 import 'package:http/http.dart' as http;
 import 'package:path/path.dart' as p;
@@ -87,36 +89,92 @@ class PersonalDriveApi {
     required String stationName,
     required String stationUuid,
   }) async {
+    if (!const {'diesel', 'solar', 'equivalent_hybrid'}.contains(systemType)) {
+      throw StateError('نوع المنظومة غير صالح للنسخ الشخصي');
+    }
     if (!await file.exists()) throw StateError('ملف النسخة المحلية غير موجود');
     final length = await file.length();
     if (length <= 0) throw StateError('ملف النسخة فارغ');
+    if (stationUuid.trim().isEmpty) throw StateError('هوية المحطة غير متوفرة');
 
-    final folderId = await ensureBackupFolder(token);
-    final now = DateTime.now().toUtc();
     final safeStationName = stationName.trim().replaceAll(RegExp(r'[\\/:*?"<>|]'), '_');
-    final localTimestamp = now.toLocal().toIso8601String().substring(0, 16).replaceAll(':', '-');
-    final filename = '${backupPrefix}${safeStationName.isEmpty ? 'المحطة' : safeStationName}_${localTimestamp}_${stationUuid}.saqia';
+    final stationLabel = safeStationName.isEmpty ? 'المحطة' : safeStationName;
+    final localTimestamp = DateTime.now().toLocal().toIso8601String()
+        .substring(0, 16).replaceAll(':', '-');
+    final baseName = '${backupPrefix}أساسية_${stationLabel}_${stationUuid}.saqia';
+    final archiveName = '${backupPrefix}أرشيف_${stationLabel}_${localTimestamp}_${stationUuid}.saqia';
+    final descriptionBase = 'Saqia verified SQLite backup; station_uuid=$stationUuid; system_type=$systemType; station_name=$stationName';
 
-    final init = await _client.post(
-      Uri.parse('$_uploadBase/files').replace(queryParameters: {
-        'uploadType': 'resumable',
-        'fields': 'id,name,size,modifiedTime,mimeType',
-      }),
-      headers: {
+    final existingFiles = await listBackups(token);
+    Map<String, dynamic>? existingBase;
+    for (final item in existingFiles) {
+      final description = '${item['description'] ?? ''}';
+      if (description.contains('station_uuid=$stationUuid') &&
+          description.contains('backup_role=base')) {
+        existingBase = item;
+        break;
+      }
+    }
+
+    // 1. Archive is uploaded and verified first. The previous base is untouched on failure.
+    final archive = await _uploadFile(
+      token: token, file: file, fileName: archiveName,
+      description: '$descriptionBase; backup_role=archive',
+      existingFileId: null,
+    );
+
+    // 2. Update the one stable base file only after the archive is safe.
+    final base = await _uploadFile(
+      token: token, file: file, fileName: baseName,
+      description: '$descriptionBase; backup_role=base',
+      existingFileId: existingBase?['id'] as String?,
+    );
+
+    // 3. Prune archives only after both uploads are verified. Base is excluded.
+    await retainNewestBackups(token, keep: 10, stationUuid: stationUuid);
+    return {
+      ...base,
+      'archiveFileId': archive['id'],
+      'archiveFileName': archive['name'],
+      'archiveCountLimit': 10,
+    };
+  }
+
+  Future<Map<String, dynamic>> _uploadFile({
+    required String token,
+    required File file,
+    required String fileName,
+    required String description,
+    required String? existingFileId,
+  }) async {
+    final length = await file.length();
+    final expectedMd5 = await md5.bind(file.openRead()).first;
+    final folderId = await ensureBackupFolder(token);
+    final isUpdate = existingFileId != null && existingFileId.isNotEmpty;
+    final uploadUri = Uri.parse(
+      isUpdate ? '$_uploadBase/files/$existingFileId' : '$_uploadBase/files',
+    ).replace(queryParameters: {
+      'uploadType': 'resumable',
+      'fields': 'id,name,size,modifiedTime,mimeType,description,md5Checksum',
+    });
+    final initRequest = http.Request(isUpdate ? 'PATCH' : 'POST', uploadUri)
+      ..headers.addAll({
         ..._headers(token),
         'Content-Type': 'application/json; charset=utf-8',
         'X-Upload-Content-Type': 'application/octet-stream',
         'X-Upload-Content-Length': '$length',
-      },
-      body: jsonEncode({
-        'name': filename,
+      })
+      ..body = jsonEncode({
+        'name': fileName,
         'mimeType': 'application/octet-stream',
-        'parents': [folderId],
-        'description': 'Saqia verified SQLite backup; station_uuid=$stationUuid; system_type=$systemType; station_name=$stationName',
-      }),
-    );
+        if (!isUpdate) 'parents': [folderId],
+        'description': description,
+      });
+    final init = await _client.send(initRequest);
+    final initBody = await init.stream.bytesToString();
     if (init.statusCode < 200 || init.statusCode >= 300) {
-      await _jsonResponse(init, 'بدء رفع النسخة');
+      await _jsonResponse(http.Response(initBody, init.statusCode, headers: init.headers),
+          isUpdate ? 'بدء تحديث النسخة الأساسية' : 'بدء رفع الأرشيف');
     }
     final sessionUrl = init.headers['location'];
     if (sessionUrl == null || sessionUrl.isEmpty) {
@@ -127,23 +185,19 @@ class PersonalDriveApi {
     request.headers['Authorization'] = 'Bearer $token';
     request.headers['Content-Type'] = 'application/octet-stream';
     request.headers['Content-Length'] = '$length';
-    // Start the transport before feeding the body. addStream gives us an
-    // explicit completion point for the file bytes; close the request sink
-    // only after the source stream has been fully consumed.
     final responseFuture = _client.send(request);
-    try {
-      await request.sink.addStream(file.openRead());
-    } finally {
-      await request.sink.close();
-    }
+    try { await request.sink.addStream(file.openRead()); }
+    finally { await request.sink.close(); }
     final response = await responseFuture;
     final body = await response.stream.bytesToString();
     final parsed = await _jsonResponse(
       http.Response(body, response.statusCode, headers: response.headers),
-      'رفع النسخة إلى Google Drive',
+      isUpdate ? 'تحديث النسخة الأساسية في Google Drive' : 'رفع الأرشيف إلى Google Drive',
     );
-    if (parsed['id'] is! String || (parsed['id'] as String).isEmpty) {
-      throw StateError('اكتمل رد الرفع دون معرّف الملف');
+    if (parsed['id'] is! String || (parsed['id'] as String).isEmpty ||
+        parsed['size'] is! num || (parsed['size'] as num).toInt() != length ||
+        parsed['md5Checksum'] != expectedMd5.toString()) {
+      throw StateError('لم يجتز الملف تحقق المعرّف والحجم وMD5 بعد الرفع');
     }
     return parsed;
   }
@@ -204,8 +258,11 @@ class PersonalDriveApi {
     final backups = allBackups.where((backup) {
       final description = '${backup['description'] ?? ''}';
       final name = '${backup['name'] ?? ''}';
-      return description.contains('station_uuid=$stationUuid') ||
+      final belongsToStation = description.contains('station_uuid=$stationUuid') ||
           name.contains('_$stationUuid.saqia');
+      final isFixedBase = description.contains('backup_role=base') ||
+          name.contains('${backupPrefix}أساسية_');
+      return belongsToStation && !isFixedBase;
     }).toList();
     var deleted = 0;
     for (final backup in backups.skip(keep)) {
@@ -232,6 +289,14 @@ class PersonalDriveApi {
     // Older app versions stored only 8 UUID characters in the filename, but
     // their Drive description contains the full UUID.
     final backups = await listBackups(token);
+    for (final backup in backups) {
+      final description = '${backup['description'] ?? ''}';
+      final name = '${backup['name'] ?? ''}';
+      if (description.contains('station_uuid=$stationUuid') &&
+          description.contains('backup_role=base')) {
+        return backup;
+      }
+    }
     for (final backup in backups) {
       final description = '${backup['description'] ?? ''}';
       final name = '${backup['name'] ?? ''}';

@@ -315,14 +315,6 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
         stationName: stationName, stationUuid: stationUuid,
       );
       await database.clearBackupDirtyIfUnchanged(capturedPersonal);
-      try {
-        await drive.retainNewestBackups(driveToken, keep: 10, stationUuid: stationUuid);
-      } catch (retentionError) {
-        await _secureStorage.write(
-          key: _lastErrorKey,
-          value: 'تم رفع النسخة الشخصية، لكن تعذر تنظيف النسخ القديمة: $retentionError',
-        );
-      }
       await database.insert('backup_records', {
         'path': 'Google Drive personal: ${uploaded['id']}',
         'created_at': DateTime.now().toUtc().toIso8601String(),
