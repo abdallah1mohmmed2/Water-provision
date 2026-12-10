@@ -85,7 +85,7 @@ class OfficialReportTemplate {
       normalizedRows.add(List<String>.filled(columns.length, ''));
     }
     final density = preferredRowsPerPage.clamp(1, 40).toInt();
-    final cellFontSize = density >= 26 ? 7.5 : density >= 16 ? 8.2 : 9.0;
+    final cellFontSize = density >= 26 ? 8.5 : density >= 16 ? 9.2 : 10.0;
     final cellVerticalPadding = density >= 26 ? 2.5 : density >= 16 ? 3.5 : 5.0;
 
     final arabicFont = await _loadFont(
@@ -161,7 +161,7 @@ class OfficialReportTemplate {
             'صفحة ${context.pageNumber} / ${context.pagesCount}',
             style: pw.TextStyle(
               font: arabicFont,
-              fontSize: 8,
+              fontSize: 9,
               color: PdfColors.grey700,
             ),
           ),
@@ -190,7 +190,7 @@ class OfficialReportTemplate {
               textAlign: pw.TextAlign.center,
               style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                 font: arabicBold,
-                fontSize: 18,
+                fontSize: 19,
                 color: PdfColors.black,
               ),
             ),
@@ -210,7 +210,7 @@ class OfficialReportTemplate {
             ),
 if (!cardsOnly) ...localizedSections.expand((section) => [
             pw.SizedBox(height: 12),
-            pw.Text(section.title, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicBold, fontSize: 14)),
+            pw.Text(section.title, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicBold, fontSize: 15)),
             pw.SizedBox(height: 6),
             _buildOfficialTable(columns: section.columns, rows: section.rows.map((row) => _fitRow(row, section.columns.length)).toList(), footerRow: null, font: arabicFont, boldFont: arabicBold, cellFontSize: cellFontSize, cellVerticalPadding: cellVerticalPadding),
           ]),
@@ -252,7 +252,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     required Uint8List? emblemBytes,
     required pw.Font boldFont,
   }) {
-    final headerTextStyle = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10);
+    final headerTextStyle = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 11);
 
     pw.Widget headerColumn(List<String> lines) => pw.Expanded(
           child: pw.Column(
@@ -295,7 +295,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                     textAlign: pw.TextAlign.center,
                     style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                       font: boldFont,
-                      fontSize: 8,
+                      fontSize: 9,
                       color: PdfColors.grey700,
                     ),
                   ),
@@ -376,7 +376,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   maxLines: 2,
                   style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                     font: boldFont,
-                    fontSize: data.isLarge ? 9 : 9.5,
+                    fontSize: data.isLarge ? 10 : 10.5,
                     height: 1.15,
                   ),
                 ),
@@ -394,7 +394,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   fit: pw.BoxFit.scaleDown,
                   child: pw.Text(
                     data.value,
-                    style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10),
+                    style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 11),
                   ),
                 ),
               ),
@@ -415,7 +415,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
             ),
             child: pw.Text(
               data.number,
-              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 9),
+              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10),
             ),
           ),
         ),
@@ -543,7 +543,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     pw.Font boldFont, {
     required String thirdLabel,
   }) {
-    final style = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10.5);
+    final style = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 11.5);
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
