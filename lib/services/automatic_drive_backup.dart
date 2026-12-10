@@ -9,7 +9,6 @@ import 'package:workmanager/workmanager.dart';
 import '../data/local/database.dart';
 import '../domain/accounting/accounting_service.dart';
 import 'automatic_backup_policy.dart';
-import 'backup_encryption_service.dart';
 import 'backup_service.dart';
 import 'personal_drive_backup_service.dart';
 import 'station_backup_identity.dart';
@@ -20,7 +19,6 @@ const automaticDriveBackupTask = 'saqia.automatic_personal_drive_backup';
 const automaticDriveBackupUniqueName = 'saqia-personal-drive-backup-every-3h';
 const _secureStorage = FlutterSecureStorage();
 const _enabledKey = 'saqia.auto_drive_backup.enabled';
-const _passwordKey = 'saqia.auto_drive_backup.encryption_password';
 const _lastSuccessKey = 'saqia.auto_drive_backup.last_success_utc';
 const _lastErrorKey = 'saqia.auto_drive_backup.last_error';
 const _lastCentralSuccessKey = 'saqia.auto_central_backup.last_success_utc';
@@ -59,11 +57,8 @@ class AutomaticDriveBackupScheduler {
       backoffPolicyDelay: const Duration(minutes: 1),
     );
   }
-  static Future<void> enableWithPassword(String password) async {
-    if (password.length < BackupEncryptionService.minimumPasswordLength) {
-      throw StateError('كلمة مرور النسخة يجب أن تكون 12 حرفًا على الأقل');
-    }
-    await _secureStorage.write(key: _passwordKey, value: password);
+  static Future<void> enable() async {
+    await _secureStorage.delete(key: 'saqia.auto_drive_backup.encryption_password');
     await _secureStorage.write(key: _enabledKey, value: 'true');
     // First activation creates a central snapshot even when this station
     // has no pending local dirty marker yet.
@@ -92,10 +87,6 @@ class AutomaticDriveBackupScheduler {
   static Future<void> requestCentralBackupNow() async {
     if (await _secureStorage.read(key: _enabledKey) != 'true') {
       throw StateError('فعّل النسخ التلقائي أولًا قبل طلب الرفع المركزي');
-    }
-    final password = await _secureStorage.read(key: _passwordKey);
-    if (password == null || password.length < BackupEncryptionService.minimumPasswordLength) {
-      throw StateError('أعد إعداد كلمة مرور النسخ التلقائي من داخل التطبيق');
     }
     final database = AppDatabase.instance;
     final pending = await database.query(
@@ -189,11 +180,7 @@ void automaticDriveBackupDispatcher() {
 Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
   if (!Platform.isAndroid) return true;
   if (await _secureStorage.read(key: _enabledKey) != 'true') return true;
-  final password = await _secureStorage.read(key: _passwordKey);
-  if (password == null || password.length < BackupEncryptionService.minimumPasswordLength) {
-    await _secureStorage.write(key: _lastErrorKey, value: 'يلزم إعادة إعداد كلمة مرور النسخ التلقائي من داخل التطبيق');
-    return true;
-  }
+  await _secureStorage.delete(key: 'saqia.auto_drive_backup.encryption_password');
 
   final database = AppDatabase.instance;
   final personalRows = await database.query(
@@ -307,7 +294,6 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
   final drive = driveToken == null ? null : PersonalDriveApi();
   final central = CentralAppsScriptBackupApi();
   File? snapshot;
-  File? encrypted;
   try {
     // Station UUID remains local backup metadata only. It is not sent to the
     // central bridge and does not determine which account folder is accessed.
@@ -322,18 +308,10 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
     final systemType = config['system_type'] ?? 'diesel';
     final stationName = config['station_name'] ?? 'المحطة';
     snapshot = await backup.createDatabaseBackup();
-    encrypted = File('${snapshot.path}.saqia');
-    await BackupEncryptionService().encryptDatabase(
-      source: snapshot,
-      destination: encrypted,
-      password: password,
-      stationUuid: stationUuid,
-      systemType: systemType,
-    );
 
     if (personalDue && driveToken != null && drive != null) {
       final uploaded = await drive.uploadBackup(
-        token: driveToken, file: encrypted, systemType: systemType,
+        token: driveToken, file: snapshot, systemType: systemType,
         stationName: stationName, stationUuid: stationUuid,
       );
       await database.clearBackupDirtyIfUnchanged(capturedPersonal);
@@ -358,8 +336,8 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
     }
 
     if (centralDue && firebaseUid != null) {
-      final uploaded = await central.uploadEncryptedBackup(
-        file: encrypted,
+      final uploaded = await central.uploadBackup(
+        file: snapshot,
         uid: firebaseUid,
         systemType: systemType,
       );
@@ -390,9 +368,6 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
   } finally {
     drive?.close();
     central.close();
-    if (encrypted != null && await encrypted.exists()) {
-      try { await encrypted.delete(); } catch (_) {}
-    }
     if (snapshot != null && await snapshot.exists()) {
       try { await snapshot.delete(); } catch (_) {}
     }
