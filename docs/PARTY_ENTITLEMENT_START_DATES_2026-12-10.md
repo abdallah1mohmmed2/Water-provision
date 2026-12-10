@@ -9,3 +9,6 @@
 
 ## Database
 - SQLite schema version 48 adds nullable `entitlement_start_date` to workers and partners. The idempotent open-time repair also covers restored databases missing the new columns.
+
+## اختبار ترقية النسخة المرفوعة
+- تم تحديث اختبار قاعدة البيانات المرفوعة ليتوقع الإصدار 48 بدل 47، ويتحقق صراحةً من وجود عمود `entitlement_start_date` في جدولي العمال والشركاء.
