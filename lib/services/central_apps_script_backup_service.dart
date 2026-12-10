@@ -209,7 +209,7 @@ class CentralAppsScriptBackupApi {
     }
     final returnedName = '${decoded['fileName'] ?? ''}';
     final validName = latestArchive
-        ? RegExp(r'^archive_.+\\.saqia$').hasMatch(returnedName)
+        ? RegExp(r'^archive_.+\.saqia$').hasMatch(returnedName)
         : returnedName == fileName;
     if (decoded['status'] != 'success' ||
         decoded['systemType'] != systemType || !validName) {
