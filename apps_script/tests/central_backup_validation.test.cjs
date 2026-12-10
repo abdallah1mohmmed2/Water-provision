@@ -119,7 +119,7 @@ test('generated archives include the station name and a timestamp', () => {
   const { context } = makeContext();
   assert.match(
     run(context, "createArchiveFileName_('base_محطة_النور.saqia')"),
-    /^archive_محطة_النور_20261210_120000_\\d+\.saqia$/,
+    /^archive_محطة_النور_20261210_120000_\d+\.saqia$/,
   );
 });
 
