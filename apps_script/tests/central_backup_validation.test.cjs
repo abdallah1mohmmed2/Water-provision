@@ -106,6 +106,14 @@ test('central bridge uses the supplied account UID without Firebase token or she
   assert.match(source, /uid_['"]? \+ uid/);
 });
 
+test('central backup filenames preserve Arabic station names', () => {
+  const { context } = makeContext();
+  assert.equal(run(context, "validateBackupFileName_('base_محطة_النور.saqia')"), 'base_محطة_النور.saqia');
+  assert.equal(run(context, "validateBackupFileName_('archive_محطة_النور_20261210_120000.saqia')"), 'archive_محطة_النور_20261210_120000.saqia');
+  assert.equal(run(context, "stationSlugFromBaseFileName_('base_محطة_النور.saqia')"), 'محطة_النور');
+  assert.throws(() => run(context, "validateBackupFileName_('../bad.saqia')"), /INVALID_FILE_NAME/);
+});
+
 test('new account folder layout is UID and system type, with legacy folder fallback', () => {
   assert.match(source, /getOrCreateFolder_\(userFolder, systemType\)/);
   assert.match(source, /Read existing uid/);
