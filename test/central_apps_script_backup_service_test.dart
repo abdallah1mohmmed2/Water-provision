@@ -20,14 +20,14 @@ void main() {
     final api = CentralAppsScriptBackupApi(
       client: MockClient((http.Request req) async {
         request = jsonDecode(req.body) as Map<String, dynamic>;
-        return http.Response(jsonEncode({
+        return http.Response.bytes(utf8.encode(jsonEncode({
           'status': 'success',
           'fileId': 'central-file-1',
           'fileName': 'base_محطة_النور.saqia',
           'sizeBytes': 3,
           'sha256': '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
           'verified': true,
-        }), 200);
+        })), 200);
       }),
     );
     final file = File('${Directory.systemTemp.path}/central-upload-test.saqia');
@@ -60,7 +60,7 @@ void main() {
     final api = CentralAppsScriptBackupApi(
       client: MockClient((http.Request req) async {
         request = jsonDecode(req.body) as Map<String, dynamic>;
-        return http.Response(jsonEncode({
+        return http.Response.bytes(utf8.encode(jsonEncode({
           'status': 'success',
           'systemType': 'solar',
           'fileName': 'base_محطة_النور.saqia',
@@ -68,7 +68,7 @@ void main() {
           'sizeBytes': bytes.length,
           'sha256': '63d987d1c6d69751c17297f410f5b3547a65d096a8993b35bcb4f9cad054f176',
           'verified': true,
-        }), 200);
+        })), 200);
       }),
     );
     File? downloaded;
