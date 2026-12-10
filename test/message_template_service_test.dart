@@ -165,6 +165,22 @@ void main() {
       expect(message, isNot(contains('{')));
     });
 
+    test('default Arabic labels distinguish irrigation amount from account balance', () {
+      final quick = MessageTemplateService.defaultFor(MessageTemplateService.quickIrrigationKey);
+      final irrigation = MessageTemplateService.defaultFor(MessageTemplateService.irrigationKey);
+      final receipt = MessageTemplateService.defaultFor(MessageTemplateService.receiptKey);
+      final payment = MessageTemplateService.defaultFor(MessageTemplateService.paymentKey);
+      for (final template in [quick, irrigation]) {
+        expect(template, contains('المتبقي من قيمة السقاية:'));
+        expect(template, contains('رصيد الحساب قبل السقاية:'));
+        expect(template, contains('رصيد الحساب بعد السقاية:'));
+      }
+      expect(receipt, contains('رصيد الحساب قبل القبض:'));
+      expect(receipt, contains('رصيد الحساب بعد القبض:'));
+      expect(payment, contains('رصيد الحساب قبل الدفع:'));
+      expect(payment, contains('رصيد الحساب بعد الدفع:'));
+    });
+
     test('legacy diesel templates do not duplicate fuel rows when backfilled', () {
       const key = MessageTemplateService.irrigationKey;
       const saved = 'السقاية: {اسم العميل}\n'
