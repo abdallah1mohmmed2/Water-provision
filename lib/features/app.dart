@@ -17079,10 +17079,11 @@ class _SettingsState extends State<SettingsPage> {
   Future<void> editMessageTemplates() async {
     const keys = [
       MessageTemplateService.irrigationKey,
+      MessageTemplateService.quickIrrigationKey,
       MessageTemplateService.receiptKey,
       MessageTemplateService.paymentKey,
     ];
-    const labels = ['رسالة السقاية', 'رسالة القبض', 'رسالة الدفع'];
+    const labels = ['رسالة السقاية', 'رسالة السقاية السريعة', 'رسالة القبض', 'رسالة الدفع'];
     var selected = keys.first;
     final controllers = <String, TextEditingController>{
       for (final key in keys)
