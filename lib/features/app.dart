@@ -21,6 +21,7 @@ import 'beneficiary_statement_card.dart';
 import '../services/party_statement_balance_display.dart';
 import '../domain/accounting/beneficiary_statement_totals.dart';
 import '../domain/accounting/opening_balance_direction.dart';
+import '../domain/accounting/party_activity_age.dart';
 import '../domain/accounting/debt_report_totals.dart';
 import '../domain/accounting/report_minute_pricing.dart';
 import 'dart:async';
@@ -77,6 +78,23 @@ Color get _green => SaqiaTheme.reportPositive;
 
 String money(Object? v) =>
     '${(v is num ? v : num.tryParse('$v') ?? 0).round()} ريال';
+
+Widget _partyActivityAge(BuildContext context, String label, Object? rawDate) {
+  final days = elapsedCalendarDaysSince(rawDate, AppClock.now());
+  final value = days == null ? 'لا توجد عملية مسجلة' : '$days يوم';
+  final color = Theme.of(context).colorScheme.onSurfaceVariant;
+  return Padding(
+    padding: const EdgeInsets.only(top: 7),
+    child: Row(
+      children: [
+        Icon(Icons.schedule_rounded, size: 15, color: color),
+        const SizedBox(width: 6),
+        Expanded(child: Text('$label: $value',
+            style: TextStyle(fontSize: 12, color: color))),
+      ],
+    ),
+  );
+}
 Future<int> _messageBalanceForParty(
   StationRepository repository,
   String partyType,
@@ -5126,6 +5144,9 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
                                           color: b > 0 ? SaqiaTheme.reportError : _green,
                                         ),
                                       ),
+                                      if (b > 0)
+                                        _partyActivityAge(context, 'الأيام منذ آخر قبض نقدي منه', x['last_cash_receipt_date']),
+                                      _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
                                       const SizedBox(height: 10),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
@@ -11750,6 +11771,8 @@ style: TextStyle(
       : _green,
 ),
                                           ),
+                                          _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
+                                          _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
                                           const SizedBox(height: 12),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
