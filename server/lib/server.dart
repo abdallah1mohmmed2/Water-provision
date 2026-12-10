@@ -22,6 +22,7 @@ class SaqiaServer {
     _ensurePartyDieselSchema();
     _ensureWorkerSourceSchema();
     _ensureJerbaNumberSchema();
+    _ensurePartyEntitlementStartDateSchema();
     _ensureLoginRateLimitTable();
     _ensureSyncTables();
     _ensureDowntimeSchema();
@@ -37,6 +38,18 @@ class SaqiaServer {
       final columns = db.select('PRAGMA table_info($table)');
       if (!columns.any((row) => row['name'] == 'jerba_number')) {
         db.execute('ALTER TABLE $table ADD COLUMN jerba_number TEXT');
+      }
+    }
+  }
+
+  // Keep server-side master-data tables compatible with the nullable
+  // entitlement start date introduced by newer Flutter clients.
+  void _ensurePartyEntitlementStartDateSchema() {
+    for (final table in const ['workers', 'partners']) {
+      if (!_hasTable(table)) continue;
+      final columns = db.select('PRAGMA table_info($table)');
+      if (!columns.any((row) => row['name'] == 'entitlement_start_date')) {
+        db.execute('ALTER TABLE $table ADD COLUMN entitlement_start_date TEXT');
       }
     }
   }
@@ -3105,8 +3118,8 @@ void _applyPartyDieselReceipt({
   }) {
     const fields = <String, Set<String>>{
       'pumps': {'name', 'system_type', 'active', 'notes'},
-      'partners': {'diesel_liters_per_hour', 'name', 'phone', 'jerba_number', 'ownership_mode', 'shares_count', 'ownership_percentage', 'active', 'notes'},
-      'workers': {'diesel_liters_per_hour', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'jerba_number', 'active', 'notes'},
+      'partners': {'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'jerba_number', 'ownership_mode', 'shares_count', 'ownership_percentage', 'active', 'notes'},
+      'workers': {'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'jerba_number', 'active', 'notes'},
       'payment_methods': {'name', 'type', 'account_number', 'bank_name', 'cashbox_id', 'ledger_account_code', 'active'},
       'cashboxes': {'name', 'currency', 'ledger_account_code', 'active'},
     };
