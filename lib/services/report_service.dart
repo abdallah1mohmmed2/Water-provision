@@ -864,9 +864,7 @@ class ReportService {
               }.contains(key)
           ? PdfPageFormat.a4.landscape
           : PdfPageFormat.a4,
-      // Use the same large, readable table typography as the global financial report.
-      preferredRowsPerPage: 8,
-      largeText: true,
+      preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
       printAfterGenerate: false,
     );
 
@@ -1514,7 +1512,9 @@ class ReportService {
       fileName: hybridSourceFilter == 'solar' ? 'تقرير-فواتير-شمسي.pdf' : hybridSourceFilter == 'diesel' ? 'تقرير-فواتير-ديزل.pdf' : 'تقرير-الفواتير.pdf',
       minTableRows: 7,
       pageFormat: PdfPageFormat.a4.landscape,
-      preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
+      // Use the same large, readable table typography as the global financial report.
+      preferredRowsPerPage: 8,
+      largeText: true,
       printAfterGenerate: false,
     );
   }
