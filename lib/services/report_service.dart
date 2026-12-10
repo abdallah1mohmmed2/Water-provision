@@ -14,6 +14,7 @@ import 'official_report_template.dart';
 import 'party_statement_balance_display.dart';
 import 'report_file_name_service.dart';
 import 'report_pdf_preview_service.dart';
+import 'party_statement_date_format.dart';
 
 class ReportService {
   final StationRepository repo;
@@ -933,6 +934,10 @@ class ReportService {
 
   String _formatValue(String key, Object? value, [String? reportKey]) {
     final partyReport = reportKey == 'worker_transactions' || reportKey == 'partner_accounts';
+    const personalStatementReports = {'beneficiary_statement', 'beneficiary_detailed', 'worker_transactions', 'partner_accounts'};
+    if (key == 'date' && personalStatementReports.contains(reportKey)) {
+      return PartyStatementDateFormat.format(value);
+    }
     if (partyReport && key == 'type') {
       return AccountingCalculations.partyTransactionTypeName('$value');
     }
@@ -1909,7 +1914,7 @@ class ReportService {
       for (var i = 0; i < rows.length; i++)
         [
           '${i + 1}',
-          '${rows[i]['date'] ?? '—'}',
+          PartyStatementDateFormat.format(rows[i]['date']),
           '${rows[i]['description'] ?? '—'}',
           NumberFormat('#,##0').format(number(rows[i]['lah'])),
           NumberFormat('#,##0').format(number(rows[i]['alayh'])),
