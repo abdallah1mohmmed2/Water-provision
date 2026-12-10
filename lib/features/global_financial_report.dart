@@ -18,7 +18,11 @@ class GlobalFinancialReportService {
  static String beneficiaryBalanceLabel(int balance,String Function(Object?) money)=>balance>0?'عليه ${money(balance)} ريال':balance<0?'له ${money(balance.abs())} ريال':'متوازن';
  static String hoursFromMinutes(int minutes){
   final total=minutes.clamp(0,100000000);
-  return '${total~/60} ساعة و ${total%60} دقيقة';
+  final hours=total~/60;
+  final remainder=total%60;
+  if(hours==0)return '$remainder دقيقة';
+  if(remainder==0)return '$hours ساعة';
+  return '$hours ساعة و $remainder دقيقة';
  }
  int n(Object? x)=>(x is num?x:num.tryParse('$x')??0).round();
  String range(String col,DateTime? f,DateTime? t,List<Object?> a){final w=<String>[];if(f!=null){w.add('date($col)>=date(?)');a.add(DateTime(f.year,f.month,f.day).toIso8601String());}if(t!=null){w.add('date($col)<=date(?)');a.add(DateTime(t.year,t.month,t.day).toIso8601String());}return w.isEmpty?'':' AND ${w.join(' AND ')}';}
