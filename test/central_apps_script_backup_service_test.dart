@@ -17,7 +17,7 @@ void main() {
         return http.Response(jsonEncode({
           'status': 'success',
           'fileId': 'central-file-1',
-          'fileName': 'base_snapshot.saqia',
+          'fileName': 'base_محطة_النور.saqia',
           'sizeBytes': 3,
           'sha256': '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81',
           'verified': true,
@@ -31,6 +31,7 @@ void main() {
         file: file,
         uid: uid,
         systemType: 'equivalent_hybrid',
+        stationName: 'محطة النور',
       );
       expect(result['fileId'], 'central-file-1');
       expect(request['action'], 'upload');
@@ -38,7 +39,7 @@ void main() {
       expect(request['systemType'], 'equivalent_hybrid');
       expect(request.containsKey('idToken'), isFalse);
       expect(request.containsKey('stationUuid'), isFalse);
-      expect(request['fileName'], 'base_snapshot.saqia');
+      expect(request['fileName'], 'base_محطة_النور.saqia');
       expect(request['sha256'], '039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81');
       expect(base64Decode(request['fileBase64'] as String), [1, 2, 3]);
     } finally {
@@ -85,7 +86,7 @@ void main() {
       client: MockClient((http.Request req) async {
         final body = jsonDecode(req.body) as Map<String, dynamic>;
         requestedActions.add('${body['action']}');
-        if (body['action'] == 'download') {
+        if (body['action'] == 'downloadLatestBase') {
           return http.Response(jsonEncode({
             'status': 'error',
             'code': 'STORED_FILE_CORRUPTED',
@@ -106,7 +107,7 @@ void main() {
     File? recovered;
     try {
       recovered = await api.downloadEncryptedBackup(uid: uid, systemType: 'solar');
-      expect(requestedActions, ['download', 'downloadLatestArchive']);
+      expect(requestedActions, ['downloadLatestBase', 'downloadLatestArchive']);
       expect(await recovered.readAsBytes(), [4, 3, 2, 1]);
     } finally {
       api.close();
