@@ -292,7 +292,6 @@ class PersonalDriveApi {
     final backups = await listBackups(token);
     for (final backup in backups) {
       final description = '${backup['description'] ?? ''}';
-      final name = '${backup['name'] ?? ''}';
       if (description.contains('station_uuid=$stationUuid') &&
           description.contains('backup_role=base')) {
         return backup;
