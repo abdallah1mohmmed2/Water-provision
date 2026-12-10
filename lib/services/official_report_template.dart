@@ -70,6 +70,7 @@ class OfficialReportTemplate {
     int preferredRowsPerPage = 30,
     bool printAfterGenerate = true,
     bool cardsOnly = false,
+    bool largeText = false,
   }) async {
     if (columns.isEmpty && !cardsOnly) {
       throw ArgumentError.value(columns, 'columns', 'يجب توفير عمود واحد على الأقل.');
@@ -167,7 +168,7 @@ class OfficialReportTemplate {
                   textAlign: pw.TextAlign.center,
                   style: pw.TextStyle(
                     font: arabicBold,
-                    fontSize: 9,
+                    fontSize: largeText ? 10.5 : 9,
                     color: PdfColors.grey800,
                   ),
                 ),
@@ -175,7 +176,7 @@ class OfficialReportTemplate {
                 'صفحة ${context.pageNumber} / ${context.pagesCount}',
                 style: pw.TextStyle(
                   font: arabicFont,
-                  fontSize: 8,
+                  fontSize: largeText ? 9 : 8,
                   color: PdfColors.grey700,
                 ),
               ),
@@ -206,7 +207,7 @@ class OfficialReportTemplate {
               textAlign: pw.TextAlign.center,
               style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                 font: arabicBold,
-                fontSize: 19,
+                fontSize: largeText ? 21 : 19,
                 color: PdfColors.black,
               ),
             ),
@@ -226,7 +227,7 @@ class OfficialReportTemplate {
             ),
 if (!cardsOnly) ...localizedSections.expand((section) => [
             pw.SizedBox(height: 12),
-            pw.Text(section.title, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicBold, fontSize: 15)),
+            pw.Text(section.title, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicBold, fontSize: largeText ? 16.5 : 15)),
             pw.SizedBox(height: 6),
             _buildOfficialTable(columns: section.columns, rows: section.rows.map((row) => _fitRow(row, section.columns.length)).toList(), footerRow: null, font: arabicFont, boldFont: arabicBold, cellFontSize: cellFontSize, cellVerticalPadding: cellVerticalPadding),
           ]),
@@ -268,7 +269,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     required Uint8List? emblemBytes,
     required pw.Font boldFont,
   }) {
-    final headerTextStyle = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 11);
+    final headerTextStyle = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: largeText ? 12 : 11);
 
     pw.Widget headerColumn(List<String> lines) => pw.Expanded(
           child: pw.Column(
@@ -392,7 +393,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   maxLines: 2,
                   style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                     font: boldFont,
-                    fontSize: data.isLarge ? 10 : 10.5,
+                    fontSize: largeText ? (data.isLarge ? 11 : 11.5) : (data.isLarge ? 10 : 10.5),
                     height: 1.15,
                   ),
                 ),
@@ -431,7 +432,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
             ),
             child: pw.Text(
               data.number,
-              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10),
+              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: largeText ? 11 : 10),
             ),
           ),
         ),
@@ -559,7 +560,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     pw.Font boldFont, {
     required String thirdLabel,
   }) {
-    final style = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 11.5);
+    final style = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: largeText ? 12.5 : 11.5);
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
