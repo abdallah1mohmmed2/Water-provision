@@ -112,7 +112,7 @@ class MessageTemplateService {
         dieselFields.take(3).any((field) => !template.contains('{$field}'))) {
       final newline = String.fromCharCode(10);
       final lines = template.split(newline).where((line) {
-        final tokens = RegExp(r'\\{([^{}]+)\\}').allMatches(line).map((m) => m.group(1)!.trim());
+        final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line).map((m) => m.group(1)!.trim());
         return !tokens.any(dieselFields.contains);
       }).toList();
       template = lines.join(newline);
