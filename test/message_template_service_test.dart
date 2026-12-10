@@ -139,5 +139,52 @@ void main() {
         }
       }
     });
+    test('quick irrigation template is editable and renders all default fields', () {
+      const key = MessageTemplateService.quickIrrigationKey;
+      final template = MessageTemplateService.defaultFor(key);
+      expect(template, contains('{مدة السقاية}'));
+      expect(MessageTemplateService.availableFields(key), containsAll([
+        'مدة السقاية', 'سعر الساعة', 'مدة خصم الغيم',
+        'قيمة السقاية', 'المبلغ المدفوع', 'المتبقي من السقاية',
+      ]));
+      final message = MessageTemplateService.render(template, key, const {
+        'اسم العميل': 'أحمد',
+        'تاريخ السقاية': '2026/12/10',
+        'مدة السقاية': 'ساعة و30 دقيقة',
+        'سعر الساعة': '2000 ريال',
+        'مدة خصم الغيم': '10 دقائق',
+        'قيمة السقاية': '3000 ريال',
+        'المبلغ المدفوع': '1000 ريال',
+        'المتبقي من السقاية': '2000 ريال',
+        'الرصيد السابق': 'عليه 500 ريال',
+        'الرصيد الحالي': 'عليه 2500 ريال',
+        'رقم العملية': '125',
+      });
+      expect(message, contains('ساعة و30 دقيقة'));
+      expect(message, contains('عليه 2500 ريال'));
+      expect(message, isNot(contains('{')));
+    });
+
+    test('legacy diesel templates do not duplicate fuel rows when backfilled', () {
+      const key = MessageTemplateService.irrigationKey;
+      const saved = 'السقاية: {اسم العميل}\n'
+          'السابق: {رصيد الديزل السابق}\n'
+          'المستهلك: {الديزل المستهلك}';
+      final message = MessageTemplateService.render(
+        saved,
+        key,
+        const {
+          'اسم العميل': 'سالم',
+          'رصيد الديزل السابق': 'له 12 لتر',
+          'الديزل المستهلك': '9 لتر',
+          'رصيد الديزل المتبقي': '3 لتر',
+          'مدة خصم الغيم': '—',
+        },
+        systemType: 'diesel',
+      );
+      expect('رصيد الديزل السابق:'.allMatches(message).length, 1);
+      expect('الديزل المستهلك:'.allMatches(message).length, 1);
+      expect('رصيد الديزل المتبقي:'.allMatches(message).length, 1);
+    });
   });
 }
