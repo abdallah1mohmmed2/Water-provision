@@ -18342,10 +18342,7 @@ class _BackupState extends State<BackupPage> {
   Future<void> backupToPersonalDrive() async {
     setState(() { busy = true; driveProgressMessage = 'تهيئة النسخة الاحتياطية…'; });
     File? snapshot;
-    File? encryptedSnapshot;
     try {
-      final password = await _requestBackupPassword(confirm: true);
-      if (password == null) return;
       if (mounted) setState(() => driveProgressMessage = 'الاتصال بحساب Google…');
       final authorization = await driveAuthorization.authorize();
       final db = await widget.r.accounting.database.db;
@@ -18358,19 +18355,10 @@ class _BackupState extends State<BackupPage> {
       final config = await widget.r.settings();
       if (mounted) setState(() => driveProgressMessage = 'إنشاء نسخة من قاعدة البيانات…');
       snapshot = await service.createDatabaseBackup();
-      encryptedSnapshot = File('${snapshot.path}.saqia');
-      if (mounted) setState(() => driveProgressMessage = 'تشفير النسخة وحمايتها…');
-      await encryption.encryptDatabase(
-        source: snapshot,
-        destination: encryptedSnapshot,
-        password: password,
-        stationUuid: stationUuid,
-        systemType: config['system_type'] ?? 'diesel',
-      );
-      if (mounted) setState(() => driveProgressMessage = 'رفع الملف إلى Google Drive… لا تغلق التطبيق');
+      if (mounted) setState(() => driveProgressMessage = 'رفع نسخة SQLite العادية إلى Google Drive… لا تغلق التطبيق');
       final uploaded = await driveApi.uploadBackup(
         token: authorization.token,
-        file: encryptedSnapshot,
+        file: snapshot,
         systemType: config['system_type'] ?? 'diesel',
         stationName: config['station_name'] ?? 'المحطة',
         stationUuid: stationUuid,
@@ -18399,9 +18387,6 @@ class _BackupState extends State<BackupPage> {
     } catch (e) {
       msg('تعذر رفع النسخة إلى Drive: ${friendlyError(e)}');
     } finally {
-      if (encryptedSnapshot != null && await encryptedSnapshot.exists()) {
-        try { await encryptedSnapshot.delete(); } catch (_) {}
-      }
       if (snapshot != null && await snapshot.exists()) {
         try { await snapshot.delete(); } catch (_) {}
       }
@@ -18412,11 +18397,9 @@ class _BackupState extends State<BackupPage> {
   Future<void> enableAutomaticDriveBackup() async {
     setState(() => busy = true);
     try {
-      final password = await _requestBackupPassword(confirm: true);
-      if (password == null) return;
       final authorization = await driveAuthorization.authorize();
       await driveApi.ensureBackupFolder(authorization.token);
-      await AutomaticDriveBackupScheduler.enableWithPassword(password);
+      await AutomaticDriveBackupScheduler.enable();
       if (mounted) setState(() { automaticBackupEnabled = true; driveAccount = authorization.email; });
       msg('تم تفعيل النسخ التلقائي كل 3 ساعات؛ ستبقى المهمة معلّقة عند انقطاع الإنترنت.');
     } catch (e) {
@@ -18439,7 +18422,7 @@ class _BackupState extends State<BackupPage> {
       builder: (d) => AlertDialog(
         title: const Text('استعادة نسخة الحساب المركزي'),
         content: const Text(
-          'سينزّل التطبيق النسخة المركزية من مجلد حساب Firebase الحالي ونوع المنظومة المحدد، ثم يفك تشفيرها ويفحص سلامة قاعدة البيانات قبل الاستبدال. ستُنشأ نقطة رجوع تلقائية للبيانات الحالية. تحتاج كلمة مرور النسخة الاحتياطية.',
+          'سينزّل التطبيق نسخة SQLite العادية من مجلد حساب Firebase الحالي ونوع المنظومة المحدد، ثم يفحص سلامة قاعدة البيانات قبل الاستبدال. النسخ القديمة المشفّرة ستظل قابلة للاستعادة بكلمة مرورها. ستُنشأ نقطة رجوع تلقائية للبيانات الحالية.',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
@@ -18450,7 +18433,7 @@ class _BackupState extends State<BackupPage> {
     if (!confirmed) return;
 
     setState(() { busy = true; driveProgressMessage = 'تحديد حساب النسخ المركزي…'; });
-    File? encryptedFile;
+    File? downloadedFile;
     File? decryptedFile;
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid;
@@ -18462,28 +18445,23 @@ class _BackupState extends State<BackupPage> {
       if (!{'diesel', 'solar', 'equivalent_hybrid'}.contains(systemType)) {
         throw StateError('نوع المنظومة الحالي غير صالح للاستعادة المركزية');
       }
-      final password = await _requestBackupPassword(confirm: false);
-      if (password == null) return;
-
       if (mounted) setState(() => driveProgressMessage = 'تنزيل النسخة المركزية…');
-      encryptedFile = await centralBackupApi.downloadEncryptedBackup(
-        uid: uid,
-        systemType: systemType,
-      );
-      final tempDir = await getTemporaryDirectory();
-      decryptedFile = File(
-        '${tempDir.path}/saqia-central-restore-${DateTime.now().microsecondsSinceEpoch}.db',
-      );
-      if (mounted) setState(() => driveProgressMessage = 'فك التشفير وفحص سلامة النسخة…');
-      await encryption.decryptDatabase(
-        source: encryptedFile,
-        destination: decryptedFile,
-        password: password,
-        expectedSystemType: systemType,
-      );
+      downloadedFile = await centralBackupApi.downloadBackup(uid: uid, systemType: systemType);
+      File restoreFile = downloadedFile;
+      if (await BackupEncryptionService.isEncryptedBackup(downloadedFile)) {
+        final password = await _requestBackupPassword(confirm: false);
+        if (password == null) return;
+        final tempDir = await getTemporaryDirectory();
+        decryptedFile = File('${tempDir.path}/saqia-central-restore-${DateTime.now().microsecondsSinceEpoch}.db');
+        if (mounted) setState(() => driveProgressMessage = 'فك تشفير النسخة القديمة وفحصها…');
+        await encryption.decryptDatabase(source: downloadedFile, destination: decryptedFile, password: password, expectedSystemType: systemType);
+        restoreFile = decryptedFile;
+      } else if (mounted) {
+        setState(() => driveProgressMessage = 'فحص سلامة نسخة SQLite…');
+      }
       if (mounted) setState(() => driveProgressMessage = 'إنشاء نقطة الرجوع واستعادة قاعدة البيانات…');
       final result = await service.restoreDatabaseFromFile(
-        decryptedFile.path,
+        restoreFile.path,
         trustedSystemType: systemType,
       );
       if (result['restored'] != true) {
@@ -18494,7 +18472,7 @@ class _BackupState extends State<BackupPage> {
     } catch (e) {
       msg('تعذرت استعادة النسخة المركزية: ${friendlyError(e)}');
     } finally {
-      for (final file in [encryptedFile, decryptedFile]) {
+      for (final file in [downloadedFile, decryptedFile]) {
         if (file != null && await file.exists()) {
           try { await file.delete(); } catch (_) {}
         }
@@ -18599,7 +18577,7 @@ class _BackupState extends State<BackupPage> {
       builder: (d) => AlertDialog(
         title: const Text('استعادة نسخة من Drive'),
         content: const Text(
-          'سيبحث التطبيق في نسخ Drive الشخصية لهذا الحساب. بعد اختيار النسخة، سيتحقق من كلمة المرور وسلامة قاعدة البيانات ونوع المنظومة المدعوم دون اشتراط تطابق معرّف المحطة. لن تُستبدل البيانات إلا بعد التحقق، وستُنشأ نقطة رجوع تلقائية. هل تريد المتابعة؟',
+          'سيبحث التطبيق في نسخ Drive الشخصية لهذا الحساب. بعد اختيار النسخة، سيتحقق من سلامة قاعدة البيانات ونوع المنظومة دون اشتراط تطابق معرّف المحطة. النسخ القديمة المشفّرة ستطلب كلمة مرورها فقط. لن تُستبدل البيانات إلا بعد التحقق، وستُنشأ نقطة رجوع تلقائية. هل تريد المتابعة؟',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
@@ -18615,7 +18593,7 @@ class _BackupState extends State<BackupPage> {
 
     setState(() => busy = true);
     File? downloaded;
-    File? decrypted;
+    File? restoreCandidate;
     try {
       final authorization = await driveAuthorization.authorize();
       final backups = await driveApi.listBackups(authorization.token);
@@ -18634,22 +18612,17 @@ class _BackupState extends State<BackupPage> {
         throw StateError('ملف النسخة المختارة لا يحتوي معرّف Drive صالحًا');
       }
 
-      final password = await _requestBackupPassword(confirm: false);
-      if (password == null) return;
-      downloaded = await driveApi.downloadBackup(
-        token: authorization.token,
-        fileId: fileId,
-      );
-      decrypted = File('${downloaded.path}.decrypted.db');
-      await encryption.decryptDatabase(
-        source: downloaded,
-        destination: decrypted,
-        password: password,
-        expectedSystemType: expectedSystemType,
-      );
+      downloaded = await driveApi.downloadBackup(token: authorization.token, fileId: fileId);
+      restoreCandidate = downloaded;
+      if (await BackupEncryptionService.isEncryptedBackup(downloaded)) {
+        final password = await _requestBackupPassword(confirm: false);
+        if (password == null) return;
+        restoreCandidate = File('${downloaded.path}.decrypted.db');
+        await encryption.decryptDatabase(source: downloaded, destination: restoreCandidate, password: password, expectedSystemType: expectedSystemType);
+      }
 
       final validation = await service.validateDatabaseFile(
-        decrypted.path,
+        restoreCandidate.path,
         allowMissingStationIdentity: true,
         validateStationIdentity: false,
       );
@@ -18657,7 +18630,7 @@ class _BackupState extends State<BackupPage> {
         throw StateError('${validation['error'] ?? 'النسخة المنزّلة غير صالحة'}');
       }
       final result = await service.restoreDatabaseFromFile(
-        decrypted.path,
+        restoreCandidate.path,
         rollbackDirectory: await getTemporaryDirectory(),
       );
       if (result['restored'] != true) {
@@ -18669,8 +18642,8 @@ class _BackupState extends State<BackupPage> {
     } catch (e) {
       msg('تعذر استعادة نسخة Drive: ${friendlyError(e)}');
     } finally {
-      if (decrypted != null && await decrypted.exists()) {
-        try { await decrypted.delete(); } catch (_) {}
+      if (restoreCandidate != null && restoreCandidate.path != downloaded?.path && await restoreCandidate.exists()) {
+        try { await restoreCandidate.delete(); } catch (_) {}
       }
       if (downloaded != null && await downloaded.exists()) {
         try { await downloaded.delete(); } catch (_) {}
