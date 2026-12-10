@@ -601,8 +601,6 @@ class ReportService {
                   'cloud_minutes': 'الغيم',
                   'cloud_status': 'حالة الخصم',
                   'notes': 'ملاحظة / الجِربة',
-                  'beneficiary_price_mode_snapshot': 'نوع السعر الخاص',
-                  'beneficiary_price_value_snapshot': 'قيمة السعر الخاص',
                   'diesel_consumption_liters': 'استهلاك الديزل (لتر)',
                 }[header] ?? _fieldName(header))
               : _fieldName(header);
