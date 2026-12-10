@@ -308,7 +308,6 @@ function handleUpload_(
     systemType: systemType,
     updatedAt: newFile.getLastUpdated().toISOString(),
     archived: isArchive,
-    archiveCreated: !isArchive,
   });
 }
 
