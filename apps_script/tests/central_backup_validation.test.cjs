@@ -142,15 +142,18 @@ test('archive retention keeps the newest ten and never deletes a base file', () 
   });
   const files = Array.from({ length: 12 }, (_, index) =>
     makeFile('archive_محطة_' + String(index).padStart(2, '0') + '.saqia', index));
+  const base = makeFile('base_محطة.saqia', 23);
+  const allFiles = [...files, base];
   const folder = { getFiles() {
     let index = 0;
-    return { hasNext() { return index < files.length; }, next() { return files[index++]; } };
+    return { hasNext() { return index < allFiles.length; }, next() { return allFiles[index++]; } };
   }};
   const enforce = run(context, 'enforceArchiveRetention_');
   enforce(folder);
   assert.equal(files.filter(file => !file.trashed).length, 10);
   assert.equal(files[0].trashed, true);
   assert.equal(files[1].trashed, true);
+  assert.equal(base.trashed, false);
 });
 
 test('new account folder layout is UID and system type, with legacy folder fallback', () => {

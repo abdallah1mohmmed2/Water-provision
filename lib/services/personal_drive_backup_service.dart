@@ -194,8 +194,9 @@ class PersonalDriveApi {
       http.Response(body, response.statusCode, headers: response.headers),
       isUpdate ? 'تحديث النسخة الأساسية في Google Drive' : 'رفع الأرشيف إلى Google Drive',
     );
+    final storedSize = int.tryParse('${parsed['size'] ?? ''}');
     if (parsed['id'] is! String || (parsed['id'] as String).isEmpty ||
-        parsed['size'] is! num || (parsed['size'] as num).toInt() != length ||
+        storedSize != length ||
         parsed['md5Checksum'] != expectedMd5.toString()) {
       throw StateError('لم يجتز الملف تحقق المعرّف والحجم وMD5 بعد الرفع');
     }
