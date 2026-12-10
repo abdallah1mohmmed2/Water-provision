@@ -65,7 +65,7 @@ class StationRepository {
          FROM irrigations i WHERE i.beneficiary_id=b.id
            AND i.station_id=b.station_id AND i.status!='cancelled') last_irrigation_date,
         (SELECT MAX(date(p.date)) FROM payments p
-         WHERE p.beneficiary_id=b.id AND p.station_id=b.station_id
+         WHERE p.beneficiary_id=b.id AND (p.station_id=b.station_id OR p.station_id IS NULL)
            AND p.status='posted' AND p.amount>0) last_cash_receipt_date
         FROM beneficiaries b WHERE $where ORDER BY b.name''',
       args,
@@ -205,7 +205,7 @@ class StationRepository {
              AND i.status!='cancelled') last_irrigation_date,
           (SELECT MAX(date(p.date)) FROM payments p
            WHERE p.beneficiary_id=?
-             AND p.station_id=(SELECT station_id FROM beneficiaries WHERE id=?)
+             AND (p.station_id=(SELECT station_id FROM beneficiaries WHERE id=?) OR p.station_id IS NULL)
              AND p.status='posted' AND p.amount>0) last_cash_receipt_date
       ''', [id, id, id, id]);
       if (activity.isNotEmpty) row.addAll(activity.first);
@@ -1324,7 +1324,7 @@ class StationRepository {
     return db.rawQuery(
       """SELECT w.*, ${BalanceSql.workerPersonal('w')} balance,
         (SELECT MAX(date(COALESCE(NULLIF(i.date,''),i.start_datetime)))
-         FROM irrigations i WHERE i.worker_id=w.id AND i.party_type='worker'
+         FROM irrigations i WHERE i.worker_id=w.id
            AND i.station_id=w.station_id AND i.status!='cancelled') last_irrigation_date
         FROM workers w $where ORDER BY w.name""",
       args,
@@ -1982,7 +1982,7 @@ class StationRepository {
     return db.rawQuery(
       """SELECT p.*, ${BalanceSql.partnerPersonal('p')} balance,
         (SELECT MAX(date(COALESCE(NULLIF(i.date,''),i.start_datetime)))
-         FROM irrigations i WHERE i.partner_id=p.id AND i.party_type='partner'
+         FROM irrigations i WHERE i.partner_id=p.id
            AND i.station_id=p.station_id AND i.status!='cancelled') last_irrigation_date
         FROM partners p WHERE ${clauses.join(' AND ')} ORDER BY p.name""",
       args,
