@@ -60,7 +60,7 @@ jobs:
         run: flutter test test/solar_operating_hours_test.dart
 
       - name: Run accounting calculation and balance unit tests (اختبارات الحسابات والأرصدة)
-        run: flutter test test/calculations_test.dart test/general_account_balance_test.dart
+        run: flutter test test/calculations_test.dart test/general_account_balance_test.dart test/global_financial_report_math_test.dart
 
       - name: Run saved message template tests (اختبارات قوالب الرسائل المحفوظة)
         run: flutter test test/message_template_service_test.dart
