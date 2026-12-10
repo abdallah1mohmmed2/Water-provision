@@ -1,6 +1,6 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/services.dart';
+import '../services/audio_feedback_service.dart';
 import 'app_clock.dart';
 
 /// تفضيلات تُقرأ من جدول الإعدادات وتؤثر على الواجهة كلها:
@@ -8,6 +8,9 @@ import 'app_clock.dart';
 class AppPrefsData {
   final String appName, themeKey, themeMode;
   final bool reducedMotion, popup, sound;
+  final bool irrigationTimeVoice, welcomeVoice, dieselAlertVoice, irrigationDurationVoice;
+  final bool conflictOwnerVoice, endBeforeStartVoice, moneyVoice;
+  final bool workerSalaryVoice, partnerShareVoice, oilChangeVoice;
   const AppPrefsData({
     this.appName = 'منظومة',
     this.themeKey = 'olive',
@@ -15,6 +18,16 @@ class AppPrefsData {
     this.reducedMotion = false,
     this.popup = true,
     this.sound = true,
+    this.irrigationTimeVoice = true,
+    this.welcomeVoice = true,
+    this.dieselAlertVoice = true,
+    this.irrigationDurationVoice = true,
+    this.conflictOwnerVoice = true,
+    this.endBeforeStartVoice = true,
+    this.moneyVoice = true,
+    this.workerSalaryVoice = true,
+    this.partnerShareVoice = true,
+    this.oilChangeVoice = true,
   });
 }
 
@@ -36,6 +49,16 @@ class AppPrefs {
       reducedMotion: s['reduced_motion'] == 'true',
       popup: (s['popup_notifications'] ?? 'true') == 'true',
       sound: (s['sound_notifications'] ?? 'true') == 'true',
+      irrigationTimeVoice: (s['irrigation_time_voice'] ?? 'true') == 'true',
+      welcomeVoice: (s['welcome_voice'] ?? 'true') == 'true',
+      dieselAlertVoice: (s['diesel_alert_voice'] ?? 'true') == 'true',
+      irrigationDurationVoice: (s['irrigation_duration_voice'] ?? 'true') == 'true',
+      conflictOwnerVoice: (s['conflict_owner_voice'] ?? 'true') == 'true',
+      endBeforeStartVoice: (s['end_before_start_voice'] ?? 'true') == 'true',
+      moneyVoice: (s['money_voice'] ?? 'true') == 'true',
+      workerSalaryVoice: (s['worker_salary_voice'] ?? 'true') == 'true',
+      partnerShareVoice: (s['partner_share_voice'] ?? 'true') == 'true',
+      oilChangeVoice: (s['oil_change_voice'] ?? 'true') == 'true',
     );
     await AppClock.configure(
       source: s['time_source'] ?? 'device',
@@ -57,11 +80,10 @@ class AppAlerts {
   static Stream<AppAlert> get stream => _c.stream;
 
   static void emit(String title, String body) {
-    if (AppPrefs.current.sound) {
-      try {
-        SystemSound.play(SystemSoundType.alert);
-      } catch (_) {}
-    }
+    unawaited(AudioFeedbackService.play(
+      AudioFeedbackEvent.notification,
+      enabled: AppPrefs.current.sound,
+    ));
     if (AppPrefs.current.popup && _c.hasListener) {
       _c.add(AppAlert(title, body));
     }

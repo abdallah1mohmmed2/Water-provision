@@ -1,15 +1,64 @@
+import '../core/diesel_quantity.dart';
+import '../domain/accounting/party_diesel_statement.dart';
+import '../domain/maintenance/diesel_delivery_service.dart';
+import 'diesel_report_columns.dart';
+import '../domain/accounting/report_minute_pricing.dart';
 import '../core/app_clock.dart';
 import 'package:intl/intl.dart';
 import 'dart:typed_data';
 import 'package:pdf/pdf.dart';
-import 'package:printing/printing.dart';
 import '../data/repositories/repositories.dart';
 import '../domain/accounting/calculations.dart';
+import '../domain/accounting/debt_report_totals.dart';
 import 'official_report_template.dart';
+import 'party_statement_balance_display.dart';
+import 'report_file_name_service.dart';
+import 'report_pdf_preview_service.dart';
+import 'party_statement_date_format.dart';
 
 class ReportService {
   final StationRepository repo;
   ReportService([StationRepository? r]) : repo = r ?? StationRepository();
+
+  // The generic report families migrate to the common reader in groups of
+  // nine or fewer. Specialized receipt/statement/partner paths follow later.
+  static const previewReportKeys = <String>{
+    'irrigations',
+    'time_comparison',
+    'monthly_financial',
+    'global_financial',
+    'income',
+    'revenue_comparison',
+    'system_comparison',
+    'activity_overview',
+    'expenses',
+    'expenses_diesel',
+    'expenses_solar',
+    'expenses_combined',
+    'cash_flow',
+    // Batch 2 (nine additional reports)
+    'cashboxes',
+    'payment_methods',
+    'payment_log',
+    'queue_bookings',
+    'diesel_inventory',
+    'oil_status',
+    'journal',
+    'ledger',
+    'debts',
+    // Batch 3 (nine additional reports)
+    'all_party_debts',
+    'beneficiary_detailed',
+    'beneficiary_stats',
+    'needy',
+    'beneficiary_list',
+    'partner_accounts',
+    'partner_profit_distribution',
+    'beneficiary_statement',
+    'invoices',
+    // Batch 4: the worker report takes the specialist official-template path.
+    'worker_transactions',
+  };
 
   static const titles = {
     'irrigations': 'تقرير السقايات التفصيلي',
@@ -17,9 +66,13 @@ class ReportService {
     'cash_flow': 'التدفق النقدي',
     'time_comparison': 'المقارنة الزمنية',
     'monthly_financial': 'التقرير المالي الشهري',
+    'global_financial': 'التقرير المالي العام للمنظومة',
     'income': 'تقرير الدخل',
     'payment_methods': 'طرق الدفع وأرقام الحسابات',
     'expenses': 'المصروفات',
+    'expenses_diesel': 'تقرير مصروفات مضخة الديزل',
+    'expenses_solar': 'تقرير مصروفات المنظومة الشمسية',
+    'expenses_combined': 'تقرير مصروفات الديزل والشمس معًا',
     'cashboxes': 'الصناديق والتحويلات',
     'queue_bookings': 'الطابور وطلبات الحجز',
     'payment_log': 'سجل المدفوعات',
@@ -27,10 +80,11 @@ class ReportService {
     'beneficiary_detailed': 'كشف الحساب المفصل للمستفيد',
     'beneficiary_stats': 'إحصائيات المستفيدين',
     'needy': 'المستفيدون المحتاجون',
-    'diesel_inventory': 'مخزون الديزل',
+    'diesel_inventory': 'حركة الديزل: الإضافة والتسليم والاستهلاك',
     'activity_overview': 'نظرة عامة على النشاط',
     'oil_status': 'حالة الزيت',
-    'debts': 'المديونيات',
+    'debts': 'مديونيات المستفيدين',
+    'all_party_debts': 'المديونيات — المستفيدون والعمال والشركاء',
     'beneficiary_list': 'قائمة المستفيدين',
     'revenue_comparison': 'مقارنة الإيرادات',
     'system_comparison': 'مقارنة منظومات الري',
@@ -42,14 +96,20 @@ class ReportService {
   };
 
   static const reportColumns = <String, List<String>>{
-  'irrigations': ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status'],
+  'irrigations': ['party_name', 'date', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status', 'notes'],
   'invoices': ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'total_amount', 'paid_amount', 'notes'],
   'cash_flow': ['date', 'kind', 'amount', 'title'],
   'time_comparison': ['month', 'system_type', 'minutes', 'chargeable_minutes', 'operations', 'total'],
-  'monthly_financial': ['month', 'income', 'expenses'],
+  'monthly_financial': ['month', 'income', 'expenses', 'collections', 'uncollected_difference', 'beneficiary_receivable'],
+  'global_financial': ['name','irrigation_total','collections','closing_balance'],
   'income': ['system_type', 'operations', 'water_income', 'diesel_income', 'total'],
   'payment_methods': ['method_name', 'type', 'account_number', 'total'],
-  'expenses': ['category', 'count', 'total'],
+  // The detailed expenses PDF uses source rows (one row per recorded expense),
+  // not the category aggregation used by the dashboard summary.
+  'expenses': ['date', 'title', 'category', 'expense_system_type', 'amount', 'notes', 'method_name', 'cashbox_name', 'status'],
+  'expenses_diesel': ['category', 'count', 'total'],
+  'expenses_solar': ['category', 'count', 'total'],
+  'expenses_combined': ['category', 'count', 'total'],
   'cashboxes': ['name', 'incoming', 'outgoing', 'current_balance'],
   'queue_bookings': ['source', 'name', 'status', 'date'],
   'payment_log': ['date', 'party_name', 'movement_type', 'method_name', 'cashbox_name', 'amount', 'notes'],
@@ -61,9 +121,10 @@ class ReportService {
   'beneficiary_stats': ['name', 'irrigations', 'minutes', 'total'],
   'needy': ['name', 'balance'],
   'diesel_inventory': ['date', 'kind', 'liters', 'amount', 'beneficiary_name'],
-  'activity_overview': ['system_type', 'operations', 'minutes', 'total'],
-  'oil_status': ['category', 'total'],
+  'activity_overview': ['system_type', 'operations', 'minutes', 'total', 'diesel_cost'],
+  'oil_status': ['state', 'used_minutes', 'remaining_minutes', 'interval_minutes', 'last_change', 'cycle'],
   'debts': ['id', 'name', 'balance'],
+  'all_party_debts': ['party_type', 'name', 'balance'],
   'beneficiary_list': ['name', 'phone', 'status'],
   'revenue_comparison': ['month', 'system_type', 'total'],
   'system_comparison': ['system_type', 'operations', 'minutes', 'total', 'diesel_cost'],
@@ -71,6 +132,329 @@ class ReportService {
   'ledger': ['date', 'account_name', 'journal_entry_id', 'description', 'alayh', 'lah', 'balance'],
 };
 
+
+  /// Source-filtered irrigation PDF for a person in the hybrid system.
+  /// Legacy hybrid rows without a source are excluded rather than misclassified.
+  Future<void> printHybridPartyIrrigationsPdf({
+    required String partyType,
+    required int partyId,
+    required String source,
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    if (!const ['beneficiary', 'worker', 'partner'].contains(partyType) ||
+        partyId <= 0 || !const ['solar', 'diesel'].contains(source)) {
+      throw ArgumentError('نوع الطرف أو المصدر غير صالح');
+    }
+    final settings = await repo.settings();
+    if (settings['system_type'] != 'equivalent_hybrid') {
+      throw StateError('تقارير المصدر المنفصلة متاحة للنوع الثالث فقط');
+    }
+    final rows = await repo.report(
+      'irrigations',
+      beneficiaryId: partyType == 'beneficiary' ? partyId : null,
+      workerId: partyType == 'worker' ? partyId : null,
+      partnerId: partyType == 'partner' ? partyId : null,
+      systemType: 'equivalent_hybrid',
+      from: from,
+      to: to,
+    );
+    final filtered = rows.where((row) => row['hybrid_source'] == source).toList();
+    final table = switch (partyType) {
+      'beneficiary' => 'beneficiaries',
+      'worker' => 'workers',
+      _ => 'partners',
+    };
+    final person = await repo.db.rawQuery('SELECT name FROM $table WHERE id=? LIMIT 1', [partyId]);
+    final name = person.isEmpty ? 'غير محدد' : '${person.first['name'] ?? 'غير محدد'}';
+    final label = source == 'solar' ? 'السقايات الشمسية' : 'سقايات الديزل';
+    await printPdf(
+      'irrigations',
+      systemType: 'equivalent_hybrid',
+      beneficiaryId: partyType == 'beneficiary' ? partyId : null,
+      workerId: partyType == 'worker' ? partyId : null,
+      partnerId: partyType == 'partner' ? partyId : null,
+      from: from,
+      to: to,
+      sourceRows: filtered,
+      hybridSource: source,
+      reportTitleOverride: '$label — $name',
+      fileNameOverride: '$label $name',
+    );
+  }
+
+  /// Read-only cash movements for one party: posted payments and expenses
+  /// explicitly assigned to that party. Does not include fuel/liter movements.
+  Future<void> printPartyCashMovementsPdf({
+    required String partyType,
+    required int partyId,
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    const tables = <String, String>{
+      'beneficiary': 'beneficiaries',
+      'worker': 'workers',
+      'partner': 'partners',
+    };
+    const labels = <String, String>{
+      'beneficiary': 'المستفيد',
+      'worker': 'العامل',
+      'partner': 'الشريك',
+    };
+    final table = tables[partyType];
+    if (table == null || partyId <= 0) {
+      throw ArgumentError('نوع الطرف أو رقمه غير صالح');
+    }
+    if (from != null && to != null &&
+        DateTime(from.year, from.month, from.day)
+            .isAfter(DateTime(to.year, to.month, to.day))) {
+      throw ArgumentError('بداية الفترة بعد نهايتها');
+    }
+    final station = await repo.accounting.currentStationId();
+    final people = await repo.db.rawQuery(
+      'SELECT name FROM $table WHERE id=? AND station_id=?',
+      [partyId, station],
+    );
+    if (people.length != 1) throw StateError('الشخص لا يتبع المحطة الحالية');
+    final personName = '${people.single['name'] ?? labels[partyType]}';
+    final partyColumn = '${partyType}_id';
+    final dateFrom = from == null ? null : DateFormat('yyyy-MM-dd').format(from);
+    final dateTo = to == null ? null : DateFormat('yyyy-MM-dd').format(to);
+    final payments = await repo.db.rawQuery(
+      """SELECT p.id,p.date,p.amount,p.reference_number,p.notes,
+                pm.name method_name,c.name cashbox_name,
+                CASE WHEN p.beneficiary_id IS NOT NULL THEN 'قبض من الشخص'
+                     ELSE 'دفع للشخص' END movement
+         FROM payments p
+         LEFT JOIN payment_methods pm ON pm.id=p.payment_method_id
+         LEFT JOIN cashboxes c ON c.id=p.cashbox_id
+         WHERE (p.station_id=? OR (p.station_id IS NULL AND EXISTS(
+                  SELECT 1 FROM $table party WHERE party.id=p.$partyColumn AND party.station_id=?)))
+           AND p.$partyColumn=? AND p.status='posted'
+           AND (? IS NULL OR date(p.date)>=date(?))
+           AND (? IS NULL OR date(p.date)<=date(?))
+         ORDER BY p.date,p.id""",
+      [station, station, partyId, dateFrom, dateFrom, dateTo, dateTo],
+    );
+    final expenses = await repo.db.rawQuery(
+      """SELECT e.id,e.date,e.amount,e.title,e.category,e.notes,
+                pm.name method_name,c.name cashbox_name
+         FROM expenses e
+         LEFT JOIN payment_methods pm ON pm.id=e.payment_method_id
+         LEFT JOIN cashboxes c ON c.id=e.cashbox_id
+         WHERE (e.station_id=? OR (e.station_id IS NULL AND EXISTS(
+                  SELECT 1 FROM $table party WHERE party.id=e.$partyColumn AND party.station_id=?)))
+           AND e.$partyColumn=? AND e.status='posted'
+           AND (? IS NULL OR date(e.date)>=date(?))
+           AND (? IS NULL OR date(e.date)<=date(?))
+         ORDER BY e.date,e.id""",
+      [station, station, partyId, dateFrom, dateFrom, dateTo, dateTo],
+    );
+    final movements = <Map<String, Object?>>[
+      for (final row in payments)
+        <String, Object?>{
+          'id': row['id'], 'date': row['date'], 'amount': row['amount'],
+          'movement': partyType == 'beneficiary' ? 'قبض من المستفيد' : 'صرف للشخص', 'title': 'سند قبض/صرف',
+          'notes': row['notes'], 'reference': row['reference_number'],
+          'method': row['method_name'], 'cashbox': row['cashbox_name'],
+          'currency': '',
+        },
+      for (final row in expenses)
+        <String, Object?>{
+          'id': row['id'], 'date': row['date'], 'amount': row['amount'],
+          'movement': 'مصروف مرتبط بالشخص', 'title': row['title'],
+          'notes': row['notes'], 'reference': null,
+          'method': row['method_name'], 'cashbox': row['cashbox_name'],
+          'currency': '',
+        },
+    ]..sort((a, b) {
+        final byDate = '${a['date']}'.compareTo('${b['date']}');
+        return byDate != 0 ? byDate : ((a['id'] as num?) ?? 0)
+            .compareTo((b['id'] as num?) ?? 0);
+      });
+    final settings = await repo.settings();
+    final now = AppClock.now();
+    final money = NumberFormat('#,##0');
+    num totalReceived = 0;
+    num totalPaid = 0;
+    num totalExpenses = 0;
+    for (final row in movements) {
+      final amount = (row['amount'] as num?) ?? 0;
+      switch (row['movement']) {
+        case 'قبض من المستفيد': totalReceived += amount;
+        case 'صرف للشخص': totalPaid += amount;
+        case 'مصروف مرتبط بالشخص': totalExpenses += amount;
+      }
+    }
+    final title = 'تقرير الحركات النقدية — ${labels[partyType]} $personName';
+    await OfficialReportTemplate.preview(
+      rightHeader1: settings['station_name'] ?? 'منظومة السقاية',
+      rightHeader2: settings['organization_name'] ?? 'الإدارة المالية',
+      rightHeader3: 'الجمهورية اليمنية',
+      date: DateFormat('yyyy/MM/dd').format(now),
+      refNumber: 'CASH-${DateFormat('yyMMdd-HHmm').format(now)}',
+      attachments: 'الفترة: ${dateFrom ?? 'من البداية'} إلى ${dateTo ?? 'الآن'}',
+      fileName: _pdfFileName(title),
+      reportTitle: title,
+      summaryBoxes: partyType == 'beneficiary'
+          ? [
+              StatBoxData(number: '1', title: 'المقبوض من المستفيد', value: money.format(totalReceived)),
+              StatBoxData(number: '2', title: 'المدفوعات', value: money.format(totalPaid)),
+              StatBoxData(number: '3', title: 'المصروفات المرتبطة', value: money.format(totalExpenses)),
+            ]
+          : [
+              StatBoxData(number: '1', title: 'المبالغ المصروفة للشخص', value: money.format(totalPaid)),
+              StatBoxData(number: '2', title: 'المصروفات المرتبطة بالشخص', value: money.format(totalExpenses)),
+              StatBoxData(number: '3', title: 'إجمالي الصرف والحركات', value: money.format(totalPaid + totalExpenses), isLarge: true),
+            ],
+      columns: const ['التاريخ', 'نوع الحركة', 'المبلغ', 'البيان والتفاصيل'],
+      rows: [
+        for (final row in movements)
+          [
+            DateFormat('yyyy/MM/dd').format(
+              DateTime.tryParse('${row['date'] ?? ''}') ?? now),
+            '${row['movement']}',
+            money.format((row['amount'] as num?) ?? 0),
+            [
+              '${row['title'] ?? ''}',
+              if ('${row['currency'] ?? ''}'.trim().isNotEmpty) '${row['currency']}',
+              if ('${row['method'] ?? ''}'.trim().isNotEmpty) 'الطريقة: ${row['method']}',
+              if ('${row['cashbox'] ?? ''}'.trim().isNotEmpty) 'الصندوق: ${row['cashbox']}',
+              if ('${row['reference'] ?? ''}'.trim().isNotEmpty) 'المرجع: ${row['reference']}',
+              if ('${row['notes'] ?? ''}'.trim().isNotEmpty) '${row['notes']}',
+            ].join(' — '),
+          ],
+      ],
+      footerTotalRow: [
+        partyType == 'beneficiary' ? 'إجمالي الحركات' : 'إجمالي الصرف',
+        '',
+        money.format(partyType == 'beneficiary'
+            ? totalReceived + totalPaid + totalExpenses
+            : totalPaid + totalExpenses),
+        '',
+      ],
+      minTableRows: 1,
+      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
+    );
+  }
+
+  /// A third per-person PDF: liters issued, consumed and the exact signed
+  /// balance, including reversals. No money or stock is posted by this reader.
+  Future<void> printPartyDieselPdf({
+    required String partyType,
+    required int partyId,
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    const tables = <String, String>{
+      'beneficiary': 'beneficiaries',
+      'worker': 'workers',
+      'partner': 'partners',
+    };
+    const labels = <String, String>{
+      'beneficiary': 'المستفيد',
+      'worker': 'العامل',
+      'partner': 'الشريك',
+    };
+    final table = tables[partyType];
+    if (table == null || partyId <= 0) {
+      throw ArgumentError('نوع الطرف أو رقمه غير صالح');
+    }
+    if (from != null && to != null &&
+        DateTime(from.year, from.month, from.day)
+            .isAfter(DateTime(to.year, to.month, to.day))) {
+      throw ArgumentError('بداية الفترة بعد نهايتها');
+    }
+    final station = await repo.accounting.currentStationId();
+    final people = await repo.db.rawQuery(
+      'SELECT * FROM $table WHERE id=? AND station_id=?',
+      [partyId, station],
+    );
+    if (people.length != 1) throw StateError('صاحب التقرير لا يتبع المحطة الحالية');
+    final person = people.single;
+    final opening = partyType == 'beneficiary'
+        ? ((person['opening_diesel_liters'] as num?)?.toDouble() ?? 0) +
+          ((person['carried_diesel_liters'] as num?)?.toDouble() ?? 0)
+        : 0.0;
+    final column = '${partyType}_id';
+    final movements = await repo.db.rawQuery(
+      """SELECT dm.id,dm.date,dm.kind,dm.liters,dm.party_receipt,
+                dm.irrigation_id,dm.reversal_of,dm.notes
+         FROM diesel_movements dm
+         LEFT JOIN irrigations i ON i.id=dm.irrigation_id
+         WHERE dm.station_id=? AND
+               (dm.$column=? OR (dm.$column IS NULL AND i.$column=?))
+         ORDER BY dm.date ASC,dm.id ASC""",
+      [station, partyId, partyId],
+    );
+    final statement = PartyDieselStatement.fromMovements(
+      opening: opening, movements: movements, from: from, to: to);
+    if (from == null && to == null) {
+      final ledgerBalance = await DieselDeliveryService(repo.db)
+          .balance(station, partyType, partyId);
+      if ((ledgerBalance - statement.closing).abs() > 0.01) {
+        throw StateError('تقرير الديزل لا يطابق رصيد الديزل المحفوظ؛ راجع سجل الحركات');
+      }
+    }
+
+    String liters(num value) => DieselQuantity.format(value);
+    String balanceLabel(num value) => DieselQuantity.balanceLabel(value);
+    String movementLabel(PartyDieselStatementEntry entry) {
+      final kind = switch (entry.kind) {
+        'delivery' => 'تسليم ديزل',
+        'receipt' => 'استلام ديزل',
+        'advance' => 'سلفة ديزل مستقلة',
+        'consumption' => 'استهلاك ديزل',
+        _ => 'حركة ديزل',
+      };
+      return '${entry.reversal ? 'عكس ' : ''}$kind'
+          '${entry.notes.trim().isEmpty ? '' : ' — ${entry.notes.trim()}'}';
+    }
+    final now = AppClock.now();
+    final settings = await repo.settings();
+    final name = '${person['name'] ?? labels[partyType]}';
+    final title = 'كشف تسليم واستهلاك الديزل — ${labels[partyType]} $name';
+    await OfficialReportTemplate.preview(
+      rightHeader1: settings['station_name'] ?? 'منظومة السقاية',
+      rightHeader2: settings['organization_name'] ?? 'الإدارة المالية',
+      rightHeader3: 'الجمهورية اليمنية',
+      date: DateFormat('yyyy/MM/dd').format(now),
+      refNumber: 'DSL-${DateFormat('yyMMdd-HHmm').format(now)}',
+      attachments: 'الفترة: ${from == null ? 'من البداية' : DateFormat('yyyy/MM/dd').format(from)}'
+          ' إلى ${to == null ? 'الآن' : DateFormat('yyyy/MM/dd').format(to)}',
+      fileName: _pdfFileName(title),
+      reportTitle: title,
+      summaryBoxes: [
+        StatBoxData(number: '1', title: 'رصيد أول الفترة (لتر)',
+          value: balanceLabel(statement.opening)),
+        StatBoxData(number: '2', title: 'إجمالي المسلم (لتر)',
+          value: liters(statement.delivered), isBlueTint: true),
+        StatBoxData(number: '3', title: 'إجمالي المستهلك (لتر)',
+          value: liters(statement.consumed)),
+        StatBoxData(number: '4', title: 'المتبقي له أو عليه (لتر)',
+          value: balanceLabel(statement.closing), isLarge: true),
+      ],
+      columns: const ['التاريخ', 'البيان', 'المسلّم (لتر)', 'المستهلك (لتر)', 'الرصيد له/عليه'],
+      rows: [
+        for (final entry in statement.entries.where((entry) => !entry.reversal))
+          [
+            DateFormat('yyyy/MM/dd').format(entry.date),
+            movementLabel(entry),
+            entry.delivered == 0 ? '—' : liters(entry.delivered),
+            entry.consumed == 0 ? '—' : liters(entry.consumed),
+            balanceLabel(entry.balance),
+          ],
+      ],
+      footerTotalRow: [
+        'الإجمالي', '', liters(statement.delivered),
+        liters(statement.consumed), balanceLabel(statement.closing),
+      ],
+      minTableRows: 1,
+      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
+    );
+  }
 
   Future<Uint8List> pdf(
     String key, {
@@ -84,7 +468,10 @@ class ReportService {
     int? paymentMethodId,
     String? category,
     String? status,
+    String? expenseSystemType,
     List<Map<String, Object?>>? sourceRows,
+    String? hybridSource,
+    String? reportTitleOverride,
   }) async {
     final started = AppClock.now();
     if (!titles.containsKey(key) || !reportColumns.containsKey(key)) {
@@ -92,7 +479,8 @@ class ReportService {
     }
     final settings = await repo.settings();
     final currentType = settings['system_type'] ?? 'diesel';
-    if (key == 'diesel_inventory' && currentType != 'diesel') {
+    if (key == 'diesel_inventory' &&
+        !const ['diesel', 'equivalent_hybrid'].contains(currentType)) {
       throw StateError('تقرير الديزل غير متاح لأن المنظومة الحالية ليست ديزل');
     }
     systemType ??= currentType;
@@ -110,6 +498,7 @@ class ReportService {
       paymentMethodId: paymentMethodId,
       category: category,
       status: status,
+      expenseSystemType: expenseSystemType,
     ));
     if (key == 'invoices') {
       return await invoicesPdf(rows: rows, from: from, to: to);
@@ -142,12 +531,29 @@ class ReportService {
     final availableKeys = <String>{
       for (final row in rows) ...row.keys,
     };
-    final expectedHeaders = reportColumns[key] ?? <String>[];
+    final dieselOnly = DieselReportColumns.dieselOnly(rows, systemType);
+    final fuelReport = const ['irrigations', 'beneficiary_detailed'].contains(key);
+    final hybridBeneficiaryStats = key == 'beneficiary_stats' && currentType == 'equivalent_hybrid';
+    final expectedHeaders = hybridBeneficiaryStats
+        ? ['name','solar_irrigations','solar_minutes','solar_total','diesel_irrigations','diesel_minutes','diesel_total','irrigations','minutes','total']
+        : hybridSource == 'diesel' && key == 'irrigations'
+        ? ['party_name', 'date', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'diesel_consumption_liters']
+        : hybridSource == 'solar' && key == 'irrigations'
+            ? ['party_name', 'date', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status']
+            : fuelReport
+                ? DieselReportColumns.select(reportColumns[key]!, dieselOnly: dieselOnly,
+                    hasDiesel: rows.any((row) => row['system_type'] == 'diesel'))
+                : reportColumns[key] ?? <String>[];
     // Empty reports keep the configured columns so the official template can
     // render a useful empty-state table instead of failing on zero columns.
+    final allQuickIrrigations = key == 'irrigations' && rows.isNotEmpty &&
+        rows.every((row) => (row['is_quick'] as num?)?.toInt() == 1 || row['is_quick'] == true);
+    final displayHeaders = allQuickIrrigations
+        ? expectedHeaders.where((field) => field != 'start_datetime' && field != 'end_datetime').toList()
+        : expectedHeaders;
     final sourceHeaders = rows.isEmpty
         ? List<String>.from(expectedHeaders)
-        : expectedHeaders.where(availableKeys.contains).toList();
+        : displayHeaders.where(availableKeys.contains).toList();
     if (sourceHeaders.isEmpty && rows.isNotEmpty) {
       sourceHeaders.addAll(rows.first.keys.take(8));
     } else if (sourceHeaders.length <= 1 && rows.isNotEmpty) {
@@ -170,31 +576,75 @@ class ReportService {
     }
 
     final headers = sourceHeaders.map((header) {
-      final label = key == 'irrigations'
-          ? ({
-              'party_name': 'الجهة',
-              'start_datetime': 'من',
-              'end_datetime': 'إلى',
-              'minutes': 'إجمالي الدقائق',
-              'paid_amount': 'المدفوع',
-              'total_amount': 'القيمة الإجمالية',
-              'cloud_minutes': 'الغيم',
-              'cloud_status': 'حالة الخصم',
-            }[header] ?? _fieldName(header))
-          : _fieldName(header);
+      const hybridStatLabels = <String, String>{
+        'name': 'المستفيد',
+        'solar_irrigations': 'الشمس • السقايات',
+        'solar_minutes': 'الشمس • الدقائق',
+        'solar_total': 'الشمس • الإجمالي (ريال)',
+        'diesel_irrigations': 'الديزل • السقايات',
+        'diesel_minutes': 'الديزل • الدقائق',
+        'diesel_total': 'الديزل • الإجمالي (ريال)',
+        'irrigations': 'الإجمالي • السقايات',
+        'minutes': 'الإجمالي • الدقائق',
+        'total': 'الإجمالي • القيمة (ريال)',
+      };
+      final label = hybridBeneficiaryStats
+          ? (hybridStatLabels[header] ?? _fieldName(header))
+          : key == 'irrigations'
+              ? ({
+                  'party_name': 'الجهة',
+                  'date': 'التاريخ',
+                  'start_datetime': 'من',
+                  'end_datetime': 'إلى',
+                  'minutes': 'إجمالي الدقائق',
+                  'paid_amount': 'المدفوع',
+                  'total_amount': 'القيمة الإجمالية',
+                  'cloud_minutes': 'الغيم',
+                  'cloud_status': 'حالة الخصم',
+                  'notes': 'ملاحظة / الجِربة',
+                  'diesel_consumption_liters': 'استهلاك الديزل (لتر)',
+                }[header] ?? _fieldName(header))
+              : _fieldName(header);
       return _shapeArabic(label);
     }).toList();
 
-    final tableRows = rows.isEmpty
+    // Worker statement PDFs summarize irrigation income instead of listing each
+    // associated irrigation. Keep the underlying report rows unchanged.
+    final pdfRows = key == 'worker_transactions'
+        ? rows.where((row) => row['type'] != 'worker_irrigation_info').toList()
+        : rows;
+    final tableRows = pdfRows.isEmpty
         ? <List<String>>[
             [
               _shapeArabic('لا توجد بيانات مطابقة'),
               ...List<String>.filled(sourceHeaders.length - 1, ''),
             ],
           ]
-        : rows.map((row) {
+        : pdfRows.map((row) {
             return sourceHeaders
-                .map((header) => _shapeArabic(_formatValue(header, row[header], key)))
+                .map((header) {
+                  // Informational irrigation rows have no running balance.
+                  // Preserve a real zero balance on financial rows.
+                  if (header == 'balance' &&
+                      (key == 'worker_transactions' || key == 'partner_accounts') &&
+                      !PartyStatementBalanceDisplay.hasBalance(row)) {
+                    return _shapeArabic('—');
+                  }
+                  // Statement "له/عليه" columns must show this movement only,
+                  // never a cumulative balance. The running balance stays in its
+                  // separate "balance" column.
+                  if ((header == 'lah' || header == 'alayh') &&
+                      (key == 'worker_transactions' || key == 'partner_accounts' ||
+                       key == 'beneficiary_statement' || key == 'beneficiary_detailed') &&
+                      row['signed_amount'] is num) {
+                    final signed = row['signed_amount'] as num;
+                    final movement = header == 'lah'
+                        ? (signed > 0 ? signed : 0)
+                        : (signed < 0 ? -signed : 0);
+                    return _shapeArabic(_format(movement));
+                  }
+                  return _shapeArabic(_formatValue(header, row[header], key));
+                })
                 .toList(growable: false);
           }).toList(growable: false);
 
@@ -204,13 +654,74 @@ class ReportService {
           return sum + (num.tryParse('${value ?? ''}') ?? 0);
         });
     String money(num value) => NumberFormat('#,##0.##').format(value);
-    final summaryBoxes = <StatBoxData>[
+    final debtTotals = (key == 'debts' || key == 'all_party_debts')
+        ? DebtReportTotals.fromRows(rows)
+        : null;
+
+    // The partner report contains informational irrigation rows and a profit
+    // summary. Neither is a second financial movement. Derive totals from the
+    // original partner ledger, not from those synthesized display rows.
+    num partnerLah = 0, partnerAlayh = 0;
+    num? partnerClosing;
+    if (key == 'partner_accounts' && partnerId != null) {
+      final transactions = await repo.partnerTransactions(partnerId);
+      for (final row in transactions) {
+        if (const {'opening_balance', 'carried_balance', 'current_balance'}
+            .contains(row['type'])) {
+          continue;
+        }
+        final date = DateTime.tryParse('${row['date'] ?? ''}');
+        if (from != null &&
+            (date == null || date.isBefore(DateTime(from.year, from.month, from.day)))) {
+          continue;
+        }
+        if (to != null &&
+            (date == null || !date.isBefore(DateTime(to.year, to.month, to.day + 1)))) {
+          continue;
+        }
+        final amount = row['signed_amount'] is num
+            ? row['signed_amount'] as num
+            : (row['lah'] as num? ?? 0) - (row['alayh'] as num? ?? 0);
+        if (amount > 0) {
+          partnerLah += amount;
+        }
+        if (amount < 0) {
+          partnerAlayh -= amount;
+        }
+      }
+      for (final row in rows) {
+        if (row['type'] == 'partner_profit_total' && row['balance'] is num) {
+          partnerClosing = row['balance'] as num;
+          break;
+        }
+      }
+      partnerClosing ??= rows.isEmpty
+          ? 0
+          : (rows.firstWhere((row) => row['balance'] is num,
+              orElse: () => <String,Object?>{'balance': 0})['balance'] as num);
+    }
+    String partnerClosingLabel(num balance) => balance > 0
+        ? 'له ${money(balance)} ريال'
+        : balance < 0 ? 'عليه ${money(balance.abs())} ريال' : 'متوازن (0 ريال)';
+    final summaryBoxes = hybridBeneficiaryStats
+        ? <StatBoxData>[
+          StatBoxData(number: 'S1', title: 'الشمس • عدد السقايات', value: money(sumOf('solar_irrigations')), isBlueTint: true),
+          StatBoxData(number: 'S2', title: 'الشمس • إجمالي الدقائق', value: money(sumOf('solar_minutes')), isBlueTint: true),
+          StatBoxData(number: 'S3', title: 'الشمس • إجمالي الدخل', value: '${money(sumOf('solar_total'))} ريال', isBlueTint: true),
+          StatBoxData(number: 'D1', title: 'الديزل • عدد السقايات', value: money(sumOf('diesel_irrigations'))),
+          StatBoxData(number: 'D2', title: 'الديزل • إجمالي الدقائق', value: money(sumOf('diesel_minutes'))),
+          StatBoxData(number: 'D3', title: 'الديزل • إجمالي الدخل', value: '${money(sumOf('diesel_total'))} ريال'),
+          StatBoxData(number: 'T1', title: 'الإجمالي • عدد السقايات', value: money(sumOf('irrigations')), isLarge: true, isBlueTint: true),
+          StatBoxData(number: 'T2', title: 'الإجمالي • الدقائق', value: money(sumOf('minutes')), isLarge: true, isBlueTint: true),
+          StatBoxData(number: 'T3', title: 'الإجمالي • الدخل', value: '${money(sumOf('total'))} ريال', isLarge: true, isBlueTint: true),
+        ]
+        : <StatBoxData>[
       StatBoxData(
         number: '1',
         title: rows.any((row) => row.containsKey('minutes'))
             ? 'عدد السقايات / السجلات'
             : 'عدد السجلات',
-        value: NumberFormat('#,##0').format(rows.length),
+        value: NumberFormat('#,##0').format(pdfRows.length),
         isBlueTint: true,
       ),
       if (rows.any((row) => row.containsKey('minutes')))
@@ -219,7 +730,10 @@ class ReportService {
           title: 'إجمالي الدقائق',
           value: '${money(sumOf('minutes'))} د',
         ),
-      if (rows.any((row) => row.containsKey('cloud_minutes')))
+      if (fuelReport && (dieselOnly || hybridSource == 'diesel' || rows.any((row) => row['system_type'] == 'diesel')))
+        StatBoxData(number: '3D', title: 'استهلاك الديزل (لتر)',
+          value: DieselQuantity.format(sumOf('diesel_consumption_liters'))),
+      if ((!fuelReport || (!dieselOnly && hybridSource != 'diesel')) && rows.any((row) => row.containsKey('cloud_minutes')))
         StatBoxData(
           number: '3',
           title: 'إجمالي الغيم',
@@ -273,32 +787,35 @@ class ReportService {
           value: '${money(sumOf('net_amount'))} ريال',
           isBlueTint: true,
         ),
-      if (key == 'debts') ...[
+      if (partnerClosing != null) ...[
+        StatBoxData(number: 'P1', title: 'إجمالي له', value: '${money(partnerLah)} ريال'),
+        StatBoxData(number: 'P2', title: 'إجمالي عليه', value: '${money(partnerAlayh)} ريال', isBlueTint: true),
+        StatBoxData(number: 'P3', title: 'المتبقي له أو عليه', value: partnerClosingLabel(partnerClosing), isLarge: true),
+      ],
+      if (debtTotals != null) ...[
         StatBoxData(
           number: '10',
           title: 'إجمالي المديونية (عليه)',
-          value: '${money(rows.fold<num>(0, (sum, row) {
-            final value = row['balance'];
-            final balance = value is num ? value : num.tryParse('${value ?? ''}') ?? 0;
-            return sum + (balance > 0 ? balance : 0);
-          }))} ريال',
+          value: '${money(debtTotals.totalAlayh)} ريال',
         ),
         StatBoxData(
           number: '11',
           title: 'إجمالي الرصيد الدائن (له)',
-          value: '${money(rows.fold<num>(0, (sum, row) {
-            final value = row['balance'];
-            final balance = value is num ? value : num.tryParse('${value ?? ''}') ?? 0;
-            return sum + (balance < 0 ? balance.abs() : 0);
-          }))} ريال',
+          value: '${money(debtTotals.totalLah)} ريال',
           isBlueTint: true,
+        ),
+        StatBoxData(
+          number: '12',
+          title: 'صافي المتبقي (له / عليه)',
+          // Net is a summary difference, not an offset of any party's debt.
+          value: debtTotals.netLabel((amount) => '${money(amount)} ريال'),
+          isLarge: true,
         ),
       ],
     ];
-
-    final reportTitle = personName == null
+    final reportTitle = reportTitleOverride ?? (personName == null
         ? titles[key]!
-        : '${titles[key]} — $personName';
+        : '${titles[key]} — $personName');
     final reportNumber = 'R-${DateFormat('yyMMdd-HHmm').format(started)}';
     final filterText = _filters(
       from,
@@ -320,15 +837,25 @@ class ReportService {
       rightHeader3: settings['station_name'] ?? 'محطة ساقية',
       date: DateFormat('yyyy/MM/dd').format(started),
       refNumber: reportNumber,
-      attachments: filterText.isEmpty ? 'عدد السجلات: ${rows.length}' : filterText,
+      attachments: filterText.isEmpty ? 'عدد السجلات: ${pdfRows.length}' : filterText,
       reportTitle: reportTitle,
       summaryBoxes: summaryBoxes,
       columns: headers,
       rows: tableRows,
+      footerTotalRow: partnerClosing == null ? null : [
+        for (final field in sourceHeaders)
+          switch (field) {
+            'date' => 'الإجمالي',
+            'lah' => money(partnerLah),
+            'alayh' => money(partnerAlayh),
+            'balance' => partnerClosingLabel(partnerClosing),
+            _ => '',
+          },
+      ],
       thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
       fileName: _pdfFileName(reportTitle),
       minTableRows: 7,
-      pageFormat: sourceHeaders.length >= 5 ||
+      pageFormat: hybridBeneficiaryStats || sourceHeaders.length >= 5 ||
               const {
                 'irrigations',
                 'payment_methods',
@@ -378,8 +905,11 @@ class ReportService {
       final cloudMinutes = rawCloudMinutes is num
           ? rawCloudMinutes.round()
           : int.tryParse('$rawCloudMinutes') ?? 0;
+      final isQuick = (row['is_quick'] as num?)?.toInt() == 1 || row['is_quick'] == true;
       return <String, Object?>{
         ...row,
+        if (isQuick) 'start_datetime': null,
+        if (isQuick) 'end_datetime': null,
         'party_name': row['party_name'] ?? row['beneficiary_name'] ?? 'غير محدد',
         'cloud_minutes': cloudMinutes,
         'cloud_status': row['cloud_status'] ?? (cloudMinutes > 0 ? 'discounted' : 'none'),
@@ -388,7 +918,7 @@ class ReportService {
   }
 
   String _fieldName(String key) => {
-    'id':'الرقم','date':'التاريخ','movement_type':'نوع العملية','start_datetime':'بداية السقي','end_datetime':'نهاية السقي','month':'الشهر','minutes':'المدة بالدقائق','chargeable_minutes':'الدقائق المحاسبية','operations':'عدد العمليات','system_type':'نوع المنظومة','total_amount':'الإجمالي','total':'الإجمالي','income':'الإيرادات','expenses':'المصروفات','water_income':'إيراد المياه','diesel_income':'إيراد الديزل','diesel_cost':'تكلفة الديزل','paid_amount':'المدفوع','remaining':'حالة الرصيد','beneficiary_name':'المستفيد','party_name':'الجهة','cloud_status':'حالة خصم الغيم','worker_name':'العامل','partner_name':'الشريك','cashbox_name':'الصندوق','method_name':'طريقة الدفع','account_name':'الحساب','account_code':'رمز الحساب','debit':'له','credit':'عليه','lah':'له','alayh':'عليه','amount':'المبلغ','direct_amount':'استحقاق مباشر من السقايات','share_amount':'نصيبه من المتبقي','gross_amount':'إجمالي الاستحقاق قبل المصروفات الخاصة','partner_expenses':'مصروفات الشريك الخاصة','net_amount':'صافي نصيب الشريك بعد المصروفات الخاصة','liters':'اللترات','kind':'نوع الحركة','status':'الحالة','notes':'ملاحظات','description':'البيان','ownership_percentage':'نسبة الملكية','shares_count':'عدد الحصص','opening_balance':'الرصيد الافتتاحي','carried_balance':'الرصيد المرحل','balance':'الرصيد الجاري','water_amount':'قيمة المياه','diesel_amount':'قيمة الديزل','cloud_minutes':'دقائق الغيم','category':'التصنيف','title':'العنوان','phone':'الهاتف','name':'الاسم','reference_number':'رقم المرجع','created_at':'تاريخ الإنشاء','updated_at':'تاريخ التحديث','position':'الدور','scheduled_start':'بداية الموعد','scheduled_end':'نهاية الموعد','payment_method_id':'طريقة الدفع','cashbox_id':'الصندوق','beneficiary_id':'المستفيد','worker_id':'العامل','partner_id':'الشريك','journal_id':'رقم القيد','journal_entry_id':'رقم القيد','ownership_mode':'طريقة الملكية','job_title':'المسمى الوظيفي','pay_type':'طريقة الحساب','pump_name':'المضخة','queue_position':'رقم الدور',
+    'id':'الرقم','date':'التاريخ','state':'حالة دورة الزيت','used_minutes':'ساعات التشغيل المستهلكة (دقيقة)','remaining_minutes':'المتبقي لتغيير الزيت (دقيقة)','interval_minutes':'فترة تغيير الزيت (دقيقة)','last_change':'آخر تغيير زيت','cycle':'رقم دورة الزيت','movement_type':'نوع العملية','start_datetime':'بداية السقي','end_datetime':'نهاية السقي','month':'الشهر','minutes':'المدة بالدقائق','chargeable_minutes':'الدقائق المحاسبية','operations':'عدد العمليات','system_type':'نوع المنظومة','expense_system_type':'مصدر المصروف','total_amount':'الإجمالي','total':'الإجمالي','income':'الإيرادات','expenses':'المصروفات','collections':'المقبوض خلال الشهر','uncollected_difference':'فرق الإيرادات والمقبوضات','beneficiary_receivable':'مديونية الرعية نهاية الشهر','water_income':'إيراد المياه','diesel_income':'إيراد الديزل','diesel_cost':'تكلفة الديزل','paid_amount':'المدفوع','remaining':'حالة الرصيد','solar_irrigations':'سقايات شمسي','solar_minutes':'دقائق شمسي','solar_total':'دخل شمسي','diesel_irrigations':'سقايات ديزل','diesel_minutes':'دقائق ديزل','diesel_total':'دخل ديزل','beneficiary_name':'المستفيد','party_name':'الجهة','party_type':'نوع الطرف','cloud_status':'حالة خصم الغيم','worker_name':'العامل','partner_name':'الشريك','cashbox_name':'الصندوق','method_name':'طريقة الدفع','account_name':'الحساب','account_code':'رمز الحساب','debit':'له','credit':'عليه','lah':'له','alayh':'عليه','amount':'المبلغ','direct_amount':'استحقاق مباشر من السقايات','share_amount':'نصيبه من المتبقي','gross_amount':'إجمالي الاستحقاق قبل المصروفات الخاصة','partner_expenses':'مصروفات الشريك الخاصة','net_amount':'صافي نصيب الشريك بعد المصروفات الخاصة','liters':'اللترات','kind':'نوع الحركة','status':'الحالة','notes':'ملاحظات','description':'البيان','ownership_percentage':'نسبة الملكية','shares_count':'عدد الحصص','opening_balance':'الرصيد الافتتاحي','carried_balance':'الرصيد المرحل','balance':'الرصيد الجاري','water_amount':'قيمة المياه','diesel_amount':'قيمة الديزل','diesel_consumption_liters':'استهلاك الديزل (لتر)','cloud_minutes':'دقائق الغيم','category':'التصنيف','title':'العنوان','phone':'الهاتف','name':'الاسم','reference_number':'رقم المرجع','created_at':'تاريخ الإنشاء','updated_at':'تاريخ التحديث','position':'الدور','scheduled_start':'بداية الموعد','scheduled_end':'نهاية الموعد','payment_method_id':'طريقة الدفع','cashbox_id':'الصندوق','beneficiary_id':'المستفيد','worker_id':'العامل','partner_id':'الشريك','journal_id':'رقم القيد','journal_entry_id':'رقم القيد','ownership_mode':'طريقة الملكية','job_title':'المسمى الوظيفي','pay_type':'طريقة الحساب','pump_name':'المضخة','queue_position':'رقم الدور',
   }[key] ?? 'بيان';
 
   String _categoryName(String v) => {
@@ -404,8 +934,16 @@ class ReportService {
 
   String _formatValue(String key, Object? value, [String? reportKey]) {
     final partyReport = reportKey == 'worker_transactions' || reportKey == 'partner_accounts';
+    const personalStatementReports = {'beneficiary_statement', 'beneficiary_detailed', 'worker_transactions', 'partner_accounts'};
+    if (key == 'date' && personalStatementReports.contains(reportKey)) {
+      return PartyStatementDateFormat.format(value);
+    }
     if (partyReport && key == 'type') {
       return AccountingCalculations.partyTransactionTypeName('$value');
+    }
+    if (reportKey == 'irrigations' && key == 'date') {
+      final d = DateTime.tryParse('$value');
+      if (d != null) return DateFormat('MM/dd').format(d);
     }
     if (reportKey == 'irrigations' &&
         (key == 'start_datetime' || key == 'end_datetime')) {
@@ -424,6 +962,7 @@ class ReportService {
       'scheduled_end',
       'created_at',
       'updated_at',
+      'last_change',
     }.contains(key)) {
       final d = DateTime.tryParse('$value');
       if (d != null) {
@@ -436,11 +975,36 @@ class ReportService {
         ).format(d);
       }
     }
+    if (key == 'diesel_consumption_liters' || key == 'liters') {
+      return value == null ? '—' : DieselQuantity.format(value is num ? value : num.tryParse('$value') ?? 0);
+    }
+    if (key == 'party_type') {
+      return switch ('$value') {
+        'beneficiary' => 'مستفيد',
+        'worker' => 'عامل',
+        'partner' => 'شريك',
+        _ => 'غير محدد',
+      };
+    }
     if (key == 'cloud_status') {
       return '$value' == 'discounted' ? 'تم خصم الغيم' : 'لا يوجد خصم';
     }
+    if (const {'solar_irrigations','solar_minutes','solar_total','diesel_irrigations','diesel_minutes','diesel_total','irrigations','minutes','total','used_minutes','remaining_minutes','interval_minutes'}.contains(key)) {
+      final numeric = value is num ? value : num.tryParse('$value') ?? 0;
+      return NumberFormat('#,##0.##').format(numeric);
+    }
     if (key == 'system_type') {
       return switch ('$value') { 'diesel' => 'ديزل', 'solar' => 'شمسي', 'equivalent_hybrid' => 'النوع الثالث', _ => 'غير محدد' };
+    }
+    if (key == 'expense_system_type') {
+      final source = value == null ? '' : '$value';
+      if (source.isEmpty || source == 'null') return 'غير محدد';
+      return switch (source) {
+        'diesel' => 'ديزل',
+        'solar' => 'شمسي',
+        'shared' => 'مشترك / قديم',
+        _ => source,
+      };
     }
     if (key == 'status') return switch ('$value') { 'waiting'=>'منتظر','postponed'=>'مؤجل','running'=>'قيد التشغيل','completed'=>'مكتمل','new'=>'جديد','under_review'=>'قيد المراجعة','scheduled'=>'مجدول','accepted'=>'مقبول','cancelled'=>'ملغى','posted'=>'مرحل', _=> 'غير محدد' };
     if (key == 'movement_type') return '$value' == 'receipt' ? 'قبض' : '$value' == 'payment' ? 'صرف' : 'حركة';
@@ -598,7 +1162,10 @@ class ReportService {
     final isReceipt = rows.isNotEmpty && rows.first['beneficiary_id'] != null;
     final partyName = rows.isEmpty ? '' : '${rows.first['party_name'] ?? ''}'.trim();
     final baseName = '${isReceipt ? 'سند قبض' : 'سند صرف'}${partyName.isEmpty ? '' : ' $partyName'} رقم $paymentId';
-    await Printing.layoutPdf(name: _pdfFileName(baseName), onLayout: (_) async => bytes);
+    await ReportPdfPreviewService.open(
+      bytes: bytes,
+      suggestedName: baseName,
+    );
   }
 
   /// إنشاء PDF مخصص لتقرير الفواتير بأعمدته الثمانية وإجمالياته الرسمية.
@@ -606,11 +1173,15 @@ class ReportService {
     List<Map<String, Object?>>? rows,
     DateTime? from,
     DateTime? to,
+    String? hybridSourceFilter,
   }) async {
     final sourceRows = rows ?? await repo.report('invoices', from: from, to: to);
+    final selectedRows = hybridSourceFilter == null
+        ? sourceRows
+        : sourceRows.where((row) => row['hybrid_source'] == hybridSourceFilter).toList();
     // بعض مسارات المعاينة القديمة تمرر beneficiary_name أو رقم السقاية فقط،
     // لذلك لا نعتمد على party_name القادم من الشاشة وحده.
-    final data = sourceRows
+    final data = selectedRows
         .map((row) => <String, Object?>{...row})
         .toList(growable: false);
     final irrigationIds = data
@@ -684,6 +1255,18 @@ class ReportService {
           : (currentName.isNotEmpty ? currentName : (resolved ?? 'غير محدد'));
     }
     final settings = await repo.settings();
+    List<Map<String,Object?>> downtimeRows = [];
+    try {
+      final selectedPump = int.tryParse(settings['selected_pump_id'] ?? '');
+      final pumpRows = selectedPump == null ? <Map<String,Object?>>[] :
+          await repo.db.rawQuery('SELECT station_id FROM pumps WHERE id=? AND active=1 LIMIT 1',[selectedPump]);
+      final downtimeStationId = pumpRows.isEmpty ? 1 : ((pumpRows.first['station_id'] as num?)?.toInt() ?? 1);
+      final downtimeWhere = <String>['station_id=?'];
+      final downtimeArgs = <Object?>[downtimeStationId];
+      if (from != null) { downtimeWhere.add('start_datetime>=?'); downtimeArgs.add(from.toIso8601String()); }
+      if (to != null) { downtimeWhere.add('start_datetime<?'); downtimeArgs.add(to.add(const Duration(days:1)).toIso8601String()); }
+      downtimeRows = await repo.db.rawQuery('SELECT * FROM downtime_records WHERE ${downtimeWhere.join(' AND ')} ORDER BY start_datetime,id',downtimeArgs);
+    } catch (_) { downtimeRows = []; }
     final now = AppClock.now();
 
     int n(Object? value) =>
@@ -699,7 +1282,9 @@ class ReportService {
     // تبقى دقائق السقاية الأصلية محفوظة ويظل الملخص العام كما هو.
     int invoiceNetMinutes(Map<String, Object?> row) {
       final minutes = n(row['minutes']).clamp(0, 100000000).toInt();
-      if ('${row['system_type'] ?? ''}' != 'solar') return minutes;
+      final isSolar = '${row['system_type'] ?? ''}' == 'solar' ||
+          ('${row['system_type'] ?? ''}' == 'equivalent_hybrid' && row['hybrid_source'] == 'solar');
+      if (!isSolar) return minutes;
       return (minutes - n(row['cloud_minutes'])).clamp(0, 100000000).toInt();
     }
     String duration(Object? value) =>
@@ -714,27 +1299,82 @@ class ReportService {
     }
     String money(Object? value) => NumberFormat('#,##0').format(n(value));
 
+    // In type 3, the selected PDF tab is authoritative: hybrid rows all have
+    // system_type=equivalent_hybrid, so infer diesel/cloud columns from
+    // hybrid_source and the explicit tab rather than system_type alone.
+    final dieselInvoices = hybridSourceFilter == 'diesel' ||
+        (hybridSourceFilter == null &&
+            DieselReportColumns.dieselOnly(data, settings['system_type'] ?? 'diesel'));
+    final showInvoiceCloud = hybridSourceFilter == 'solar'
+        ? true
+        : hybridSourceFilter == 'diesel'
+            ? false
+            : DieselReportColumns.invoiceHasCloud(data, settings['system_type'] ?? 'diesel');
+    final totalFuel = data.fold<num>(0, (sum, row) => sum + ((row['diesel_consumption_liters'] as num?) ?? 0));
     final totalMinutes =
         data.fold<int>(0, (sum, row) => sum + n(row['minutes']));
     final totalCloudMinutes = data.fold<int>(0, (sum, row) =>
-        sum + ('${row['system_type'] ?? ''}' == 'solar' ? n(row['cloud_minutes']) : 0));
-    final totalAmount =
-        data.fold<int>(0, (sum, row) => sum + n(row['total_amount']));
+        sum + (('${row['system_type'] ?? ''}' == 'solar' ||
+            ('${row['system_type'] ?? ''}' == 'equivalent_hybrid' && row['hybrid_source'] == 'solar'))
+            ? n(row['cloud_minutes']) : 0));
+    final useSpecialMinuteRate =
+        settings['work_price_report_display_special_rate'] == 'true';
     final partialHour = settings['partial_hour'] != 'false';
-    int amountBeforeCloud(Map<String, Object?> row) {
-      if ('${row['system_type'] ?? ''}' != 'solar' || n(row['cloud_minutes']) <= 0) {
-        return n(row['total_amount']);
+    int hourlyRate(Map<String, Object?> row) {
+      final type = '${row['system_type'] ?? ''}';
+      if (type == 'solar' || (type == 'equivalent_hybrid' && row['hybrid_source'] == 'solar')) {
+        return n(row['solar_hourly_rate_snapshot']);
       }
-      final rate = n(row['solar_hourly_rate_snapshot']);
+      if (type == 'equivalent_hybrid') {
+        return row['hybrid_source'] == 'diesel'
+            ? n(row['hybrid_diesel_hourly_rate_snapshot'])
+            : n(row['third_type_hourly_rate_snapshot']); // historical records
+      }
+      return n(row['water_hourly_rate_snapshot']);
+    }
+    int reportAmount(Map<String, Object?> row, {required bool beforeCloud}) {
+      final minutes = n(beforeCloud
+          ? row['minutes']
+          : (row['chargeable_minutes'] ?? (n(row['minutes']) - n(row['cloud_minutes']))))
+          .clamp(0, 100000000)
+          .toInt();
+      if (useSpecialMinuteRate && row['beneficiary_id'] != null) {
+        final savedMinuteRate = n(row['work_minute_rate_snapshot']);
+        final minuteRate = savedMinuteRate;
+        if (minuteRate > 0) {
+          return ReportMinutePricing.amountAtMinuteRate(minutes, minuteRate) +
+              n(row['diesel_amount']);
+        }
+      }
+      final rate = hourlyRate(row);
       if (rate <= 0) return n(row['total_amount']);
-      return AccountingCalculations.amountForMinutes(
-        n(row['minutes']), rate, 'up', partialHour,
+      final waterAmount = AccountingCalculations.amountForMinutes(
+        minutes, rate, 'up', partialHour,
       );
+      return waterAmount + n(row['diesel_amount']);
+    }
+    int amountAtHourlyRate(Map<String, Object?> row, {required bool beforeCloud}) {
+      final rate = hourlyRate(row);
+      if (rate <= 0) return n(row['total_amount']);
+      final minutes = n(beforeCloud
+          ? row['minutes']
+          : (row['chargeable_minutes'] ?? (n(row['minutes']) - n(row['cloud_minutes']))));
+      return AccountingCalculations.amountForMinutes(
+            minutes.clamp(0, 100000000).toInt(), rate, 'up', partialHour,
+          ) +
+          n(row['diesel_amount']);
     }
     final totalAmountBeforeCloud = data.fold<int>(
-      0, (sum, row) => sum + amountBeforeCloud(row),
+      0, (sum, row) => sum + reportAmount(row, beforeCloud: true),
     );
-    final cloudDeductionAmount = (totalAmountBeforeCloud - totalAmount).clamp(0, 1 << 62);
+    final totalAmount = data.fold<int>(
+      0, (sum, row) => sum + reportAmount(row, beforeCloud: false),
+    );
+    final totalWorkBasis = data.fold<int>(
+      0, (sum, row) => sum + amountAtHourlyRate(row, beforeCloud: false),
+    );
+    final cloudDeductionAmount =
+        (totalAmountBeforeCloud - totalAmount).clamp(0, 1 << 62);
     final totalPaid =
         data.fold<int>(0, (sum, row) => sum + n(row['paid_amount']));
     final remaining = totalAmount - totalPaid;
@@ -748,12 +1388,30 @@ class ReportService {
         [
           '${i + 1}',
           display(data[i]['party_name']),
+          if (settings['system_type'] == 'equivalent_hybrid')
+            display(data[i]['hybrid_source'] == 'solar' ? 'شمسي' : data[i]['hybrid_source'] == 'diesel' ? 'ديزل' : 'غير محدد'),
           time(data[i]['start_datetime']),
           time(data[i]['end_datetime']),
           '${invoiceNetMinutes(data[i])}',
-          money(data[i]['total_amount']),
+          if (showInvoiceCloud) data[i]['system_type'] == 'diesel' || (data[i]['system_type'] == 'equivalent_hybrid' && data[i]['hybrid_source'] == 'diesel') ? '—' : '${n(data[i]['cloud_minutes'])}',
+          money(reportAmount(data[i], beforeCloud: false)),
           money(data[i]['paid_amount']),
+          if (dieselInvoices) DieselQuantity.format((data[i]['diesel_consumption_liters'] as num?) ?? 0),
           display(data[i]['notes']),
+        ],
+      for (var i = 0; i < downtimeRows.length; i++)
+        [
+          '${data.length + i + 1}',
+          'طافية',
+          if (settings['system_type'] == 'equivalent_hybrid') '',
+          time(downtimeRows[i]['start_datetime']),
+          time(downtimeRows[i]['end_datetime']),
+          '—',
+          if (showInvoiceCloud) '—',
+          '—',
+          '—',
+          if (dieselInvoices) '—',
+          display(downtimeRows[i]['notes']),
         ],
     ];
 
@@ -763,8 +1421,8 @@ class ReportService {
       rightHeader3: settings['station_name'] ?? 'محطة ساقية',
       date: dateFormat.format(now),
       refNumber: 'INV-${DateFormat('yyyyMMdd-HHmmss').format(now)}',
-      attachments: 'عدد الفواتير: ${data.length}',
-      reportTitle: 'تقرير الفواتير',
+      attachments: 'عدد الفواتير: ${data.length} | فترات طافية: ${downtimeRows.length}',
+      reportTitle: hybridSourceFilter == 'solar' ? 'تقرير فواتير السقايات الشمسية' : hybridSourceFilter == 'diesel' ? 'تقرير فواتير سقايات الديزل' : 'تقرير الفواتير',
       summaryBoxes: [
         StatBoxData(
           number: '1',
@@ -779,67 +1437,79 @@ class ReportService {
         ),
         StatBoxData(
           number: '3',
-          title: 'دقائق الغيم المخصومة',
-          value: duration(totalCloudMinutes),
+          title: dieselInvoices ? 'استهلاك الديزل (لتر)' : 'دقائق الغيم المخصومة',
+          value: dieselInvoices ? DieselQuantity.format(totalFuel) : duration(totalCloudMinutes),
           isBlueTint: true,
         ),
         StatBoxData(
           number: '4',
-          title: 'الإيرادات قبل خصم الغيم',
+          title: dieselInvoices ? 'إجمالي الإيرادات' : 'الإيرادات قبل خصم الغيم',
           value: '${money(totalAmountBeforeCloud)} ريال',
         ),
         StatBoxData(
           number: '5',
-          title: 'قيمة خصم الغيم',
-          value: '${money(cloudDeductionAmount)} ريال',
+          title: dieselInvoices ? 'عدد تسقيات الديزل' : 'قيمة خصم الغيم',
+          value: dieselInvoices ? '${data.length}' : '${money(cloudDeductionAmount)} ريال',
           isBlueTint: true,
         ),
         StatBoxData(
           number: '6',
-          title: 'الإيرادات بعد خصم الغيم',
+          title: dieselInvoices ? 'صافي الإيرادات' : 'الإيرادات بعد خصم الغيم',
           value: '${money(totalAmount)} ريال',
           isBlueTint: true,
         ),
         StatBoxData(
           number: '7',
+          title: 'أساس العمل بسعر الساعة',
+          value: '${money(totalWorkBasis)} ريال',
+        ),
+        StatBoxData(
+          number: '9',
           title: 'إجمالي المدفوع',
           value: '${money(totalPaid)} ريال',
         ),
         StatBoxData(
-          number: '8',
+          number: '10',
           title: 'المتبقي',
           value: '${money(remaining)} ريال',
           isBlueTint: true,
         ),
         StatBoxData(
-          number: '9',
+          number: '11',
           title: 'الفترة',
           value: period,
         ),
       ],
-      columns: const [
+      columns: [
         'م',
         'المستفيد / العامل / الشريك',
+        if (settings['system_type'] == 'equivalent_hybrid') 'مصدر التشغيل',
         'من',
         'إلى',
         'إجمالي الدقائق',
+        if (showInvoiceCloud) 'الغيم (دقيقة)',
         'القيمة الإجمالية',
         'المسلّم',
+        if (dieselInvoices) 'استهلاك الديزل (لتر)',
         'ملاحظات',
       ],
       rows: tableRows,
       footerTotalRow: [
         '',
         'الإجمالي',
+        if (settings['system_type'] == 'equivalent_hybrid') '',
         '',
         '',
         duration(data.fold<int>(0, (sum, row) => sum + invoiceNetMinutes(row))),
+        if (showInvoiceCloud) duration(data.fold<int>(0, (sum, row) =>
+            sum + ((row['system_type'] == 'diesel' || (row['system_type'] == 'equivalent_hybrid' && row['hybrid_source'] == 'diesel')) ? 0 : n(row['cloud_minutes'])))),
         money(totalAmount),
         money(totalPaid),
+        if (dieselInvoices) DieselQuantity.format(totalFuel),
         'المتبقي: ${money(remaining)}',
       ],
       thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
-      fileName: 'تقرير-الفواتير.pdf',
+      fileName: hybridSourceFilter == 'solar' ? 'تقرير-فواتير-شمسي.pdf' : hybridSourceFilter == 'diesel' ? 'تقرير-فواتير-ديزل.pdf' : 'تقرير-الفواتير.pdf',
       minTableRows: 7,
       pageFormat: PdfPageFormat.a4.landscape,
       preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
@@ -851,11 +1521,12 @@ class ReportService {
     List<Map<String, Object?>>? rows,
     DateTime? from,
     DateTime? to,
+    String? hybridSourceFilter,
   }) async {
-    final bytes = await invoicesPdf(rows: rows, from: from, to: to);
-    await Printing.layoutPdf(
-      name: _pdfFileName('تقرير الفواتير'),
-      onLayout: (_) async => bytes,
+    final bytes = await invoicesPdf(rows: rows, from: from, to: to, hybridSourceFilter: hybridSourceFilter);
+    await ReportPdfPreviewService.open(
+      bytes: bytes,
+      suggestedName: 'تقرير الفواتير',
     );
   }
 
@@ -863,9 +1534,13 @@ class ReportService {
     List<Map<String, Object?>>? rows,
     DateTime? from,
     DateTime? to,
+    String? hybridSourceFilter,
   }) async {
-    final bytes = await invoicesPdf(rows: rows, from: from, to: to);
-    await Printing.sharePdf(bytes: bytes, filename: '${_pdfFileName('تقرير الفواتير')}.pdf');
+    final bytes = await invoicesPdf(rows: rows, from: from, to: to, hybridSourceFilter: hybridSourceFilter);
+    await ReportPdfPreviewService.open(
+      bytes: bytes,
+      suggestedName: 'تقرير الفواتير',
+    );
   }
 
   num _workerNum(Object? value) {
@@ -1034,7 +1709,13 @@ class ReportService {
       final movementRows = statementRows.where((row) =>
         !const ['opening_balance', 'carried_balance', 'current_balance'].contains(row['type'])
       ).toList();
-      final due = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['lah']));
+      // "إجمالي المستحق" in the PDF must match the period-income
+      // summary row produced by the worker statement, not a second sum of
+      // the underlying ledger movements (which can count the same wage twice).
+      final periodIncome = statementRows
+          .where((row) => row['type'] == 'worker_income_total')
+          .fold<num>(0, (sum, row) => sum + _workerNum(row['lah']) - _workerNum(row['alayh']));
+      final due = periodIncome;
       final withdrawals = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['alayh']));
       final net = _workerPeriodEndingBalance(
         statementRows: statementRows,
@@ -1063,12 +1744,10 @@ class ReportService {
       ordered.removeWhere((row) => row['type'] == 'opening_balance');
       ordered.insertAll(0, openingRows);
       final movements = ordered.map((row) {
-        final balance = _workerNum(row['balance']);
-        final balanceText = balance > 0
-            ? 'له ${_workerMoney(balance)}'
-            : balance < 0
-                ? 'عليه ${_workerMoney(balance.abs())}'
-                : 'صفر';
+        final balanceText = PartyStatementBalanceDisplay.format(
+          row,
+          money: _workerMoney,
+        );
         return <String>[
           _workerDate(row['date']),
           '${row['description'] ?? ''}',
@@ -1079,12 +1758,10 @@ class ReportService {
       }).toList();
       final incomeSummary = statementRows.where((row) => row['type'] == 'worker_income_total').firstOrNull;
       if (incomeSummary != null) {
-        final balance = _workerNum(incomeSummary['balance']);
-        final balanceText = balance > 0
-            ? 'له ${_workerMoney(balance)}'
-            : balance < 0
-                ? 'عليه ${_workerMoney(balance.abs())}'
-                : 'صفر';
+        final balanceText = PartyStatementBalanceDisplay.format(
+          incomeSummary,
+          money: _workerMoney,
+        );
         movements.add([
           _workerDate(incomeSummary['date']),
           '${incomeSummary['description'] ?? 'إجمالي دخل العامل'}',
@@ -1127,7 +1804,12 @@ class ReportService {
       final movementRows = tx.where((row) =>
         !const ['opening_balance', 'carried_balance', 'current_balance'].contains(row['type'])
       ).toList();
-      final due = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['lah']));
+      // Use the same period-income total shown in the worker statement.
+      // Do not add the summary row to the underlying accrual movements.
+      final periodIncome = tx
+          .where((row) => row['type'] == 'worker_income_total')
+          .fold<num>(0, (sum, row) => sum + _workerNum(row['lah']) - _workerNum(row['alayh']));
+      final due = periodIncome;
       final withdrawals = movementRows.fold<num>(0, (sum, row) => sum + _workerNum(row['alayh']));
       final net = _workerPeriodEndingBalance(
         statementRows: tx,
@@ -1232,7 +1914,7 @@ class ReportService {
       for (var i = 0; i < rows.length; i++)
         [
           '${i + 1}',
-          '${rows[i]['date'] ?? '—'}',
+          PartyStatementDateFormat.format(rows[i]['date']),
           '${rows[i]['description'] ?? '—'}',
           NumberFormat('#,##0').format(number(rows[i]['lah'])),
           NumberFormat('#,##0').format(number(rows[i]['alayh'])),
@@ -1267,14 +1949,8 @@ class ReportService {
 
   /// Removes characters rejected by Android's save/print filename field while
   /// preserving Arabic names and readable report titles.
-  String _pdfFileName(String value) {
-    final cleaned = value
-        .replaceAll(RegExp(r'[\\/:*?"<>|\u0000-\u001F]'), '-')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim()
-        .replaceAll(RegExp(r'[. ]+$'), '');
-    return cleaned.isEmpty ? 'تقرير' : cleaned;
-  }
+  String _pdfFileName(String value) =>
+      ReportFileNameService.normalizeBaseName(value);
 
   Future<String> _reportFileName(
     String key, {
@@ -1309,7 +1985,11 @@ class ReportService {
     int? paymentMethodId,
     String? category,
     String? status,
+    String? expenseSystemType,
     List<Map<String, Object?>>? sourceRows,
+    String? hybridSource,
+    String? reportTitleOverride,
+    String? fileNameOverride,
   }) async {
     if (key == 'beneficiary_statement' && beneficiaryId != null) {
       await printBeneficiaryStatementOfficial(
@@ -1323,8 +2003,16 @@ class ReportService {
       await _printWorkerTransactionsOfficial(workerId: workerId, from: from, to: to);
       return;
     }
-    // Generate the document before opening Android's print UI so exceptions
-    // from fonts, data formatting, or PDF layout surface in the calling screen.
+    // The existing PDF generator keeps the report's data, totals, layout
+    // and filters unchanged. Only the presentation/export UI is unified.
+    final suggestedName = fileNameOverride == null
+        ? await _reportFileName(
+            key,
+            beneficiaryId: beneficiaryId,
+            workerId: workerId,
+            partnerId: partnerId,
+          )
+        : _pdfFileName(fileNameOverride);
     final bytes = await pdf(
       key,
       from: from,
@@ -1337,32 +2025,17 @@ class ReportService {
       paymentMethodId: paymentMethodId,
       category: category,
       status: status,
+      expenseSystemType: expenseSystemType,
       sourceRows: sourceRows,
+      hybridSource: hybridSource,
+      reportTitleOverride: reportTitleOverride,
     );
     if (bytes.isEmpty) {
       throw StateError('تعذر إنشاء ملف PDF: المستند الناتج فارغ');
     }
-    try {
-      await Printing.layoutPdf(
-        // Give Android's print/save dialog the actual report name instead of
-        // its generic default filename, "document".
-        name: await _reportFileName(key, beneficiaryId: beneficiaryId, workerId: workerId, partnerId: partnerId),
-        onLayout: (_) async => bytes,
-      );
-    } catch (printError) {
-      // Keep a usable PDF delivery path if Android's native print dialog fails
-      // for any reason, not only the known "No value" bridge error.
-      try {
-        await Printing.sharePdf(
-          bytes: bytes,
-          filename: '${await _reportFileName(key, beneficiaryId: beneficiaryId, workerId: workerId, partnerId: partnerId)}.pdf',
-        );
-      } catch (shareError) {
-        throw StateError(
-          'تم إنشاء ملف PDF لكن تعذّر فتح الطباعة أو المشاركة. '
-          'خطأ الطباعة: $printError؛ خطأ المشاركة/الحفظ: $shareError',
-        );
-      }
-    }
+    await ReportPdfPreviewService.open(
+      bytes: bytes,
+      suggestedName: suggestedName,
+    );
   }
 }

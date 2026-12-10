@@ -80,14 +80,17 @@ class AccountingCalculations {
     bool allowMidnightCrossing = false,
     String rounding = 'nearest',
     bool partialHour = true,
+    int? dieselRuntimeMinutes,
   }) {
     final minutes = minutesBetween(
       start,
       end,
       allowMidnightCrossing: allowMidnightCrossing,
     );
-    final cloud = cloudMinutes.clamp(0, minutes);
-    final charge = minutes - cloud;
+    // محرك الديزل يعمل طوال زمن السقاية: لا خصم للغيم إطلاقًا.
+    // dieselPrice/rounding kept as API parameters for historic callers only.
+    const cloud = 0;
+    final charge = minutes;
     // سياسة محطة المياه: قيمة الماء تُقرّب للأعلى إلى أقرب ريال دائمًا.
     // لا نقرّب سعر الدقيقة منفردًا؛ نحسب من سعر الساعة والدقائق مباشرة.
     final water = amountForMinutes(
@@ -98,15 +101,17 @@ class AccountingCalculations {
     );
     // لترات/ساعة بدقة 3 خانات عشرية، والحساب بأعداد صحيحة.
     final lphMilli = (litersPerHour * 1000).round();
-    final liters = charge * lphMilli / 60000;
-    final fuel = divRound(charge * lphMilli * dieselPrice, 60000, rounding);
+    final fuelRuntime = (dieselRuntimeMinutes ?? charge).clamp(0, 100000000);
+    final liters = fuelRuntime * lphMilli / 60000;
+    // الوقود عهدة عينية باللترات، وليس بند دخل أو مديونية مالية للسقاية.
+    const fuel = 0;
     return IrrigationResult(
       minutes: minutes,
       cloudMinutes: cloud,
       chargeableMinutes: charge,
       waterAmount: water,
       dieselAmount: fuel,
-      totalAmount: water + fuel,
+      totalAmount: water,
       dieselLiters: liters,
     );
   }
@@ -251,6 +256,14 @@ class AccountingCalculations {
         return (hours * hourlyRate).round();
       case 'percentage':
         return (percentageBase * percentageRate / 100).round();
+      case 'hourly_percentage':
+        return (hours * hourlyRate).round() + (percentageBase * percentageRate / 100).round();
+      case 'hourly_fixed':
+        return (hours * hourlyRate).round();
+      case 'percentage_fixed':
+        return (percentageBase * percentageRate / 100).round();
+      case 'hybrid_fixed':
+        return 0;
       default:
         throw ArgumentError('نوع أجر العامل غير معروف');
     }
@@ -278,6 +291,73 @@ class AccountingCalculations {
   /// يوزع المتبقي دون تجاوز المبلغ المتاح حتى عند خلط النسب والأسهم.
   /// النسب تُحتسب أولاً من المتبقي؛ وحملة الأسهم يقتسمون الرصيد بعد النسب.
   /// إذا تجاوز مجموع نسب الملكية 100% تُرفض البيانات بدل ترحيل توزيع غير صحيح.
+  /// Proportionally distributes a required reduction across accrued rows,
+  /// independent of chronology. Largest-remainder rounding is deterministic.
+  static Map<int, int> proportionalReductions({
+    required int target,
+    required List<Map<String, Object?>> rows,
+  }) {
+    final availableRows = rows
+        .map((row) => (id: (row['id'] as num).toInt(),
+            amount: ((row['amount'] as num?) ?? 0).toInt().clamp(0, 1 << 62).toInt()))
+        .where((row) => row.amount > 0)
+        .toList();
+    final total = availableRows.fold<int>(0, (sum, row) => sum + row.amount);
+    if (target < 0 || target > total) {
+      throw ArgumentError('مبلغ التسوية خارج نطاق الاستحقاقات المتاحة');
+    }
+    if (target == 0 || total == 0) return {for (final row in availableRows) row.id: 0};
+    final result = <int, int>{};
+    final fractions = <({int id, double remainder})>[];
+    var allocated = 0;
+    for (final row in availableRows) {
+      final exact = target * row.amount / total;
+      final base = exact.floor();
+      result[row.id] = base;
+      allocated += base;
+      fractions.add((id: row.id, remainder: exact - base));
+    }
+    fractions.sort((a, b) {
+      final order = b.remainder.compareTo(a.remainder);
+      return order != 0 ? order : a.id.compareTo(b.id);
+    });
+    var remaining = target - allocated;
+    for (final item in fractions) {
+      if (remaining == 0) break;
+      final row = availableRows.firstWhere((row) => row.id == item.id);
+      if ((result[item.id] ?? 0) < row.amount) {
+        result[item.id] = (result[item.id] ?? 0) + 1;
+        remaining--;
+      }
+    }
+    if (remaining != 0) throw StateError('تعذر توزيع فرق التقريب في التسوية');
+    return result;
+  }
+
+  /// Scale partner amounts proportionally to a capped pool without depending on
+  /// transaction chronology. Integer division rounds every partner down, so the
+  /// result never exceeds the target and equal amounts remain exactly equal.
+  static Map<int, int> scaleAmountsToTotal({
+    required Map<int, int> amounts,
+    required int target,
+  }) {
+    if (target < 0) throw ArgumentError('المبلغ المستهدف لا يمكن أن يكون سالبًا');
+    final positive = <int, int>{
+      for (final entry in amounts.entries)
+        entry.key: entry.value.clamp(0, 1 << 62).toInt(),
+    };
+    final total = positive.values.fold<BigInt>(
+      BigInt.zero,
+      (sum, amount) => sum + BigInt.from(amount),
+    );
+    if (total == BigInt.zero || total <= BigInt.from(target)) return positive;
+    final targetBig = BigInt.from(target);
+    return {
+      for (final entry in positive.entries)
+        entry.key: ((BigInt.from(entry.value) * targetBig) ~/ total).toInt(),
+    };
+  }
+
   static Map<int, int> partnerDistributionAmounts({
     required int distributable,
     required List<Map<String, Object?>> partners,

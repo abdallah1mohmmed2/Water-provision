@@ -1,63 +1,111 @@
-name: Build Flutter APK
+name: Flutter Tests Only
 
 on:
   push:
-    branches: [ "test/all-open-prs", "experiment/main-based-2026-11-02" ]
+    branches:
+      - feature/ai-development
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build:
+  tests:
+    name: Analyze and test (no APK build)
     runs-on: ubuntu-latest
+    timeout-minutes: 35
     steps:
-      - name: جلب الكود المصدري
+      - name: Checkout source
         uses: actions/checkout@v4
 
-      - name: إعداد بيئة Java مع التخزين المؤقت
-        uses: actions/setup-java@v3
-        with:
-          distribution: 'zulu'
-          java-version: '17'
-          cache: 'gradle' # يحفظ أدوات بناء الأندرويد لتسريعها في المرات القادمة
+      - name: Install Linux SQLite development library and audio tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsqlite3-dev ffmpeg
 
-      - name: إعداد بيئة Flutter مع التخزين المؤقت
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: zulu
+          java-version: '17'
+          cache: gradle
+
+      - name: Cache Gradle wrapper and dependencies
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: 'stable'
-          cache: true # يحفظ بيئة فلاتر بالكامل لتجنب إعادة تحميلها
+          channel: stable
+          flutter-version: '3.47.9'
+          cache: true
 
-      - name: جلب الحزم والمكتبات
+      - name: Install Flutter dependencies
         run: flutter pub get
 
-      - name: تحليل Flutter
-        run: flutter analyze
-
-      - name: اختبارات Flutter
-        run: flutter test
-
-      - name: تجهيز Android NDK مع إعادة المحاولة عند تلف التنزيل
+      - name: Verify unified Saqia audio bundle
         shell: bash
         run: |
           set -euo pipefail
-          NDK_VERSION="28.2.13676358"
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          for attempt in 1 2 3; do
-            echo "Installing Android NDK $NDK_VERSION (attempt $attempt/3)"
-            rm -rf "$ANDROID_HOME/ndk/$NDK_VERSION"
-            if "$SDKMANAGER" --install "ndk;$NDK_VERSION" && test -f "$ANDROID_HOME/ndk/$NDK_VERSION/source.properties"; then
-              echo "NDK $NDK_VERSION is installed and verified."
-              exit 0
-            fi
-            echo "NDK installation attempt $attempt failed; retrying with a clean package directory."
-            sleep 5
+          ZIP="assets/audio/irrigation_time/saqia_audio_bundle.zip"
+          MANIFEST="assets/audio/saqia_audio_manifest.json"
+          test -s "$ZIP"; test -s "$MANIFEST"
+          EXPECTED_SHA="$(python3 -c 'import json; print(json.load(open("'"$MANIFEST"'"))["bundleSha256"])')"
+          EXPECTED_COUNT="$(python3 -c 'import json; print(json.load(open("'"$MANIFEST"'"))["expectedMp3Count"])')"
+          ACTUAL_SHA="$(sha256sum "$ZIP" | cut -d" " -f1)"
+          test "$ACTUAL_SHA" = "$EXPECTED_SHA"
+          test "$EXPECTED_COUNT" -eq 201
+          mkdir -p "$RUNNER_TEMP/saqia_audio_bundle"
+          unzip -q "$ZIP" -d "$RUNNER_TEMP/saqia_audio_bundle"
+          AUDIO_DIR="$RUNNER_TEMP/saqia_audio_bundle/saqia_audio_bundle"
+          test -d "$AUDIO_DIR"
+          MP3_COUNT="$(find "$AUDIO_DIR" -type f -iname '*.mp3' | wc -l)"
+          test "$MP3_COUNT" -eq "$EXPECTED_COUNT"
+          required=(from to and am pm)
+          for h in $(seq 1 12); do required+=("h_$h"); done
+          for n in $(seq 1 59); do required+=("n_$n"); done
+          for n in $(seq 1 99); do required+=("num_$n"); done
+          for n in $(seq 1 9); do required+=("hundred_$n"); done
+          required+=(thousand_1 thousand_2 thousand_unit riyal liter hour_unit minute_unit)
+          required+=(conflict_owner diesel_rem_prefix end_before_start expense_prefix oil_change_alert partner_share_required receipt_prefix total_duration_prefix welcome_promo worker_salary_required)
+          for clip in "${required[@]}"; do
+            test -s "$AUDIO_DIR/$clip.mp3" || { echo "::error::Missing audio clip $clip.mp3"; exit 1; }
           done
-          echo "ERROR: NDK $NDK_VERSION could not be installed after 3 attempts."
-          exit 1
+          while IFS= read -r file; do
+            ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$file" >/dev/null
+          done < <(find "$AUDIO_DIR" -type f -iname '*.mp3')
+          echo "Audio bundle verified."
 
-      - name: بناء تطبيق الأندرويد (النسخة النهائية)
-        run: flutter build apk --release
+      - name: Test synchronization server
+        working-directory: ./server
+        run: |
+          dart pub get
+          dart analyze
+          dart test
 
-      - name: حفظ ملف الـ APK لتمكين تحميله
-        uses: actions/upload-artifact@v4
-        with:
-          name: Saqia-App-Release
-          path: build/app/outputs/flutter-apk/app-release.apk
+      - name: Test station Firebase configuration tooling
+        run: python3 -m unittest discover -s tooling -p 'test_*.py'
+
+      - name: Prepare station Firebase configuration
+        run: python3 tooling/prepare_firebase_dart_defines.py
+
+      - name: Flutter analyze
+        run: flutter analyze --no-fatal-infos
+
+      - name: Test Google Drive backup service independently
+        run: flutter test test/personal_drive_backup_service_test.dart --timeout 20s --reporter expanded
+
+      - name: Isolated real uploaded-database migration regression
+        run: flutter test test/database_uploaded_station_upgrade_test.dart --timeout 3m --reporter expanded
+
+      - name: Isolated database close and restore-lock lifecycle regressions
+        run: flutter test test/database_maintenance_lock_test.dart --timeout 2m --reporter expanded
+
+      - name: Isolated restore under concurrent SQLite reads and writes
+        run: flutter test test/restore_concurrent_access_test.dart --timeout 3m --reporter expanded
+
+      - name: Isolated two-device stale-write conflict regression
+        working-directory: ./server
+        run: dart test test/sync_protocol_test.dart --timeout 3m
+      - name: Flutter tests
+        run: timeout 20m flutter test --timeout 90s --reporter expanded
