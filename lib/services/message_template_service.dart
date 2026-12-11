@@ -96,11 +96,11 @@ class MessageTemplateService {
     final hideAccountRows = partyType == 'worker' || partyType == 'partner';
     if (hideAccountRows && template.trim().isNotEmpty) {
       const hiddenPartyFields = {'الرصيد السابق', 'الرصيد الحالي', 'المتبقي من السقاية'};
-      template = template.split('\\n').where((line) {
-        final tokens = RegExp(r'\\{([^{}]+)\\}').allMatches(line)
+      template = template.split('\n').where((line) {
+        final tokens = RegExp(r'\{([^{}]+)\\}').allMatches(line)
             .map((match) => match.group(1)!.trim());
         return !tokens.any(hiddenPartyFields.contains);
-      }).join('\\n');
+      }).join('\n');
     }
     final fuelSelected = dieselSourceSelected ?? systemType == 'diesel';
     // Remove fuel-specific rows for solar-only operation and hybrid solar source.
