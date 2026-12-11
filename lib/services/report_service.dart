@@ -1138,7 +1138,7 @@ class ReportService {
           display(x['reference_number']),
         ],
       ],
-      thirdSignatureLabel: 'توقيع المستلم / المسلّم: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: '${isReceipt ? 'سند-قبض' : 'سند-صرف'}-$paymentId.pdf',
       minTableRows: 1,
       pageFormat: PdfPageFormat.a4,
@@ -1780,7 +1780,7 @@ class ReportService {
         date: DateFormat('yyyy/MM/dd').format(now),
         refNumber: 'WST-${DateFormat('yyMMdd-HHmm').format(now)}',
         attachments: 'الفترة: ${_workerPeriod(from)} إلى ${_workerPeriod(to)}',
-        thirdSignatureLabel: 'إقرار العامل وتوقيعه: ....................',
+        thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
         fileName: _pdfFileName('كشف حساب وتسوية مستحقات عامل ${worker['name'] ?? 'غير محدد'}'),
         reportTitle: 'كشف حساب وتسوية مستحقات عامل — ${worker['name'] ?? 'غير محدد'}',
         summaryBoxes: [
