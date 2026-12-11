@@ -184,10 +184,10 @@ void main() {
 
     test('hides account balance and irrigation remaining rows for workers and partners only', () {
       const irrigation = MessageTemplateService.irrigationKey;
-      const custom = 'السقاية: {اسم العميل}\\n'
-          'الرصيد السابق: {الرصيد السابق}\\n'
-          'الرصيد الحالي: {الرصيد الحالي}\\n'
-          'المتبقي من السقاية: {المتبقي من السقاية}\\n'
+      const custom = 'السقاية: {اسم العميل}\n'
+          'الرصيد السابق: {الرصيد السابق}\n'
+          'الرصيد الحالي: {الرصيد الحالي}\n'
+          'المتبقي من السقاية: {المتبقي من السقاية}\n'
           'قيمة السقاية: {قيمة السقاية}';
       final values = const {
         'اسم العميل': 'سالم',
@@ -200,7 +200,7 @@ void main() {
         final message = MessageTemplateService.render(
           custom, irrigation, values, partyType: partyType,
         );
-        expect(message, 'السقاية: سالم\\nقيمة السقاية: 2000 ريال');
+        expect(message, 'السقاية: سالم\nقيمة السقاية: 2000 ريال');
         final receipt = MessageTemplateService.render(
           MessageTemplateService.defaultFor(MessageTemplateService.paymentKey),
           MessageTemplateService.paymentKey,
