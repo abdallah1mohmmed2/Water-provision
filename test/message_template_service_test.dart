@@ -200,7 +200,7 @@ void main() {
         final message = MessageTemplateService.render(
           custom, irrigation, values, partyType: partyType,
         );
-        expect(message, 'السقاية: سالم\nقيمة السقاية: 2000 ريال');
+        expect(message, 'السقاية: سالم\nقيمة السقاية: 2000 ريال\nمدة خصم الغيم: —');
         final receipt = MessageTemplateService.render(
           MessageTemplateService.defaultFor(MessageTemplateService.paymentKey),
           MessageTemplateService.paymentKey,
