@@ -43,6 +43,11 @@ class OfficialReportTemplate {
   static const PdfColor tableHeaderBg = PdfColor.fromInt(0xFFC5D5E4);
   static const PdfColor innerBoxBg = PdfColor.fromInt(0xFFF5F5F5);
 
+  // Shared typography baseline: every PDF report uses the same readable
+  // table size as the Global Financial Report.
+  static const double standardTableFontSize = 11.5;
+  static const double standardTableVerticalPadding = 6.0;
+
   static Future<pw.Font> _loadFont(String assetPath) async {
     final data = await rootBundle.load(assetPath);
     return pw.Font.ttf(data);
@@ -70,7 +75,7 @@ class OfficialReportTemplate {
     int preferredRowsPerPage = 30,
     bool printAfterGenerate = true,
     bool cardsOnly = false,
-    bool largeText = false,
+    bool largeText = true,
   }) async {
     if (columns.isEmpty && !cardsOnly) {
       throw ArgumentError.value(columns, 'columns', 'يجب توفير عمود واحد على الأقل.');
@@ -85,9 +90,10 @@ class OfficialReportTemplate {
     while (normalizedRows.length < minTableRows) {
       normalizedRows.add(List<String>.filled(columns.length, ''));
     }
-    final density = preferredRowsPerPage.clamp(1, 40).toInt();
-    final cellFontSize = density >= 26 ? 8.5 : density >= 16 ? 9.2 : 11.5;
-    final cellVerticalPadding = density >= 26 ? 2.5 : density >= 16 ? 3.5 : 6.0;
+    // Retain preferredRowsPerPage for existing callers, but never let a
+    // report-specific density setting shrink its font below the shared size.
+    final cellFontSize = standardTableFontSize;
+    final cellVerticalPadding = standardTableVerticalPadding;
 
     final arabicFont = await _loadFont(
       'assets/fonts/NotoNaskhArabic-Regular.ttf',
