@@ -181,6 +181,43 @@ void main() {
       expect(payment, contains('رصيد الحساب بعد الدفع:'));
     });
 
+
+    test('hides account balance and irrigation remaining rows for workers and partners only', () {
+      const irrigation = MessageTemplateService.irrigationKey;
+      const custom = 'السقاية: {اسم العميل}\\n'
+          'الرصيد السابق: {الرصيد السابق}\\n'
+          'الرصيد الحالي: {الرصيد الحالي}\\n'
+          'المتبقي من السقاية: {المتبقي من السقاية}\\n'
+          'قيمة السقاية: {قيمة السقاية}';
+      final values = const {
+        'اسم العميل': 'سالم',
+        'الرصيد السابق': 'له 1000 ريال',
+        'الرصيد الحالي': 'له 1500 ريال',
+        'المتبقي من السقاية': '500 ريال',
+        'قيمة السقاية': '2000 ريال',
+      };
+      for (final partyType in ['worker', 'partner']) {
+        final message = MessageTemplateService.render(
+          custom, irrigation, values, partyType: partyType,
+        );
+        expect(message, 'السقاية: سالم\\nقيمة السقاية: 2000 ريال');
+        final receipt = MessageTemplateService.render(
+          MessageTemplateService.defaultFor(MessageTemplateService.paymentKey),
+          MessageTemplateService.paymentKey,
+          values,
+          partyType: partyType,
+        );
+        expect(receipt, isNot(contains('الرصيد السابق')));
+        expect(receipt, isNot(contains('الرصيد الحالي')));
+      }
+      final beneficiary = MessageTemplateService.render(
+        custom, irrigation, values, partyType: 'beneficiary',
+      );
+      expect(beneficiary, contains('الرصيد السابق: له 1000 ريال'));
+      expect(beneficiary, contains('الرصيد الحالي: له 1500 ريال'));
+      expect(beneficiary, contains('المتبقي من السقاية: 500 ريال'));
+    });
+
     test('legacy diesel templates do not duplicate fuel rows when backfilled', () {
       const key = MessageTemplateService.irrigationKey;
       const saved = 'السقاية: {اسم العميل}\n'
