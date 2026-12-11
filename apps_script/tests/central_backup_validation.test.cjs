@@ -156,7 +156,10 @@ test('archive retention keeps the newest ten and never deletes a base file', () 
   assert.equal(base.trashed, false);
 });
 
-test('new account folder layout is UID and system type, with legacy folder fallback', () => {
-  assert.match(source, /getOrCreateFolder_\(userFolder, systemType\)/);
-  assert.match(source, /Read existing uid/);
+test('central account folders display station names and retain UID lookup metadata', () => {
+  assert.match(source, /accountFolderDisplayName_\\(stationName, uid\\)/);
+  assert.match(source, /saqia-firebase-uid:/);
+  assert.match(source, /findAccountFolderByUid_/);
+  assert.match(source, /findFolder_\\(root, 'uid_' \\+ uid\\)/);
+  assert.match(source, /getOrCreateFolder_\\(userFolder, systemType\\)/);
 });
