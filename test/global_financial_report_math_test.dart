@@ -52,10 +52,10 @@ void main() {
       expect(GlobalFinancialReportService.beneficiaryBalanceLabel(0, money), 'متوازن');
     });
 
-    test('consumed irrigation minutes are displayed as decimal hours', () {
-      expect(GlobalFinancialReportService.hoursFromMinutes(60), '1.00');
-      expect(GlobalFinancialReportService.hoursFromMinutes(125), '2.08');
-      expect(GlobalFinancialReportService.hoursFromMinutes(0), '0.00');
+    test('consumed irrigation minutes are displayed as readable hours and minutes', () {
+      expect(GlobalFinancialReportService.hoursFromMinutes(60), '1 ساعة');
+      expect(GlobalFinancialReportService.hoursFromMinutes(125), '2 ساعة و 5 دقيقة');
+      expect(GlobalFinancialReportService.hoursFromMinutes(0), '0 دقيقة');
     });
 
     test('previous-debt estimate never allocates collections to parties with no prior debt', () {
