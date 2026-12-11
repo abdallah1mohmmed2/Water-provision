@@ -20,11 +20,6 @@ import 'station_backup_identity.dart';
 /// content) and creates a consistent snapshot while the sqflite connection
 /// remains open. The web implementation keeps using its supported SQL engine.
 Future<void> createConsistentSnapshot(Database database, String targetPath) async {
-  // Android devices may ship SQLite older than 3.27, so use the pinned
-  // sqlite3 amalgamation there. Desktop/iOS and web use their platform SQL
-  // engine; this also keeps FFI integration tests on the same VACUUM INTO path
-  // that is independently verified by CI instead of opening a second native
-  // SQLite connection against the test database.
   if (kIsWeb) {
     throw UnsupportedError('إنشاء نسخة SQLite من هذا المسار غير مدعوم على الويب');
   }
@@ -32,6 +27,18 @@ Future<void> createConsistentSnapshot(Database database, String targetPath) asyn
     final escapedTargetPath = targetPath.replaceAll("'", "''");
     await database.execute("VACUUM INTO '$escapedTargetPath'");
     return;
+  }
+  await createSqlite3ConsistentSnapshot(database, targetPath);
+}
+
+/// Checkpoint committed WAL pages before opening a second SQLite connection.
+/// Verify the Online Backup API copied the source schema rather than accepting
+/// an empty or incomplete destination file.
+Future<void> createSqlite3ConsistentSnapshot(Database database, String targetPath) async {
+  final checkpoint = await database.rawQuery('PRAGMA wal_checkpoint(TRUNCATE)');
+  if (checkpoint.isNotEmpty &&
+      ((checkpoint.first['busy'] as num?)?.toInt() ?? 0) != 0) {
+    throw StateError('قاعدة البيانات مشغولة؛ تعذر تثبيت سجل WAL قبل النسخ');
   }
 
   bundled_sqlite.Database? source;
@@ -41,11 +48,28 @@ Future<void> createConsistentSnapshot(Database database, String targetPath) asyn
       database.path,
       mode: bundled_sqlite.OpenMode.readOnly,
     );
+    final sourceTables = source
+        .select("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        .map((row) => '${row['name']}')
+        .toSet();
+    if (sourceTables.isEmpty) {
+      throw StateError('قاعدة البيانات الأصلية لا تحتوي جداول؛ أُلغي النسخ لحماية البيانات');
+    }
+
     destination = bundled_sqlite.sqlite3.open(
       targetPath,
       mode: bundled_sqlite.OpenMode.readWriteCreate,
     );
     await source.backup(destination).drain<void>();
+
+    final destinationTables = destination
+        .select("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")
+        .map((row) => '${row['name']}')
+        .toSet();
+    final missing = sourceTables.difference(destinationTables);
+    if (missing.isNotEmpty) {
+      throw StateError('فشل نسخ قاعدة البيانات؛ الجداول غير المنقولة: ${missing.join(', ')}');
+    }
   } finally {
     destination?.close();
     source?.close();
