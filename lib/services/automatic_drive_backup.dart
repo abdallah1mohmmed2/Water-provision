@@ -19,6 +19,7 @@ const automaticDriveBackupTask = 'saqia.automatic_personal_drive_backup';
 const automaticDriveBackupUniqueName = 'saqia-personal-drive-backup-every-3h';
 const _secureStorage = FlutterSecureStorage();
 const _enabledKey = 'saqia.auto_drive_backup.enabled';
+const _centralEnabledKey = 'saqia.auto_central_backup.enabled';
 const _lastSuccessKey = 'saqia.auto_drive_backup.last_success_utc';
 const _lastErrorKey = 'saqia.auto_drive_backup.last_error';
 const _lastCentralSuccessKey = 'saqia.auto_central_backup.last_success_utc';
@@ -33,13 +34,18 @@ class AutomaticDriveBackupScheduler {
   /// Re-queues a due check from the persisted first-dirty time. This one-off
   /// task is unique, survives reboot, and waits for connectivity.
   static Future<void> register() async {
-    if (await _secureStorage.read(key: _enabledKey) != 'true') return;
+    final personalEnabled = await _secureStorage.read(key: _enabledKey) == 'true';
+    final centralEnabled = await _secureStorage.read(key: _centralEnabledKey) == 'true';
+    if (!personalEnabled && !centralEnabled) return;
     final rows = await AppDatabase.instance.query(
       'settings', columns: ['key', 'value'],
       where: "key IN ('backup_dirty_since_utc','central_backup_dirty_since_utc')",
     );
     if (rows.isEmpty) return;
     final dirtyDates = rows
+        .where((row) =>
+            (personalEnabled && row['key'] == 'backup_dirty_since_utc') ||
+            (centralEnabled && row['key'] == 'central_backup_dirty_since_utc'))
         .map((row) => DateTime.tryParse('${row['value'] ?? ''}'))
         .whereType<DateTime>()
         .toList();
@@ -57,22 +63,9 @@ class AutomaticDriveBackupScheduler {
       backoffPolicyDelay: const Duration(minutes: 1),
     );
   }
-  static Future<void> enable() async {
+  static Future<void> enablePersonal() async {
     await _secureStorage.delete(key: 'saqia.auto_drive_backup.encryption_password');
     await _secureStorage.write(key: _enabledKey, value: 'true');
-    // First activation creates a central snapshot even when this station
-    // has no pending local dirty marker yet.
-    final centralPending = await AppDatabase.instance.query(
-      'settings', columns: ['value'], where: 'key=?',
-      whereArgs: ['central_backup_dirty_since_utc'], limit: 1,
-    );
-    if (centralPending.isEmpty) {
-      final now = DateTime.now().toUtc().toIso8601String();
-      await (await AppDatabase.instance.db).rawInsert(
-        'INSERT OR IGNORE INTO settings (key,value,updated_at) VALUES (?,?,?)',
-        ['central_backup_dirty_since_utc', now, now],
-      );
-    }
     await register();
     await Workmanager().registerOneOffTask(
       automaticDriveBackupUniqueName, automaticDriveBackupTask,
@@ -82,11 +75,34 @@ class AutomaticDriveBackupScheduler {
       backoffPolicyDelay: const Duration(minutes: 1),
     );
   }
+  static Future<void> enableCentral() async {
+    await _secureStorage.write(key: _centralEnabledKey, value: 'true');
+    final pending = await AppDatabase.instance.query(
+      'settings', columns: ['value'], where: 'key=?',
+      whereArgs: ['central_backup_dirty_since_utc'], limit: 1,
+    );
+    if (pending.isEmpty) {
+      final now = DateTime.now().toUtc().toIso8601String();
+      await (await AppDatabase.instance.db).rawInsert(
+        'INSERT OR IGNORE INTO settings (key,value,updated_at) VALUES (?,?,?)',
+        ['central_backup_dirty_since_utc', now, now],
+      );
+    }
+    await register();
+    await Workmanager().registerOneOffTask(
+      'saqia-central-drive-backup-initial', automaticDriveBackupTask,
+      inputData: const {'forceCentral': true},
+      constraints: Constraints(networkType: NetworkType.connected),
+      existingWorkPolicy: ExistingWorkPolicy.replace,
+      backoffPolicy: BackoffPolicy.exponential,
+      backoffPolicyDelay: const Duration(minutes: 1),
+    );
+  }
   /// Queues an immediate central-only upload for diagnostics/manual verification.
   /// It preserves the existing dirty marker and does not force a personal Drive upload.
   static Future<void> requestCentralBackupNow() async {
-    if (await _secureStorage.read(key: _enabledKey) != 'true') {
-      throw StateError('فعّل النسخ التلقائي أولًا قبل طلب الرفع المركزي');
+    if (await _secureStorage.read(key: _centralEnabledKey) != 'true') {
+      throw StateError('فعّل النسخ المركزي التلقائي أولًا قبل طلب الرفع المركزي');
     }
     final database = AppDatabase.instance;
     final pending = await database.query(
@@ -125,8 +141,14 @@ class AutomaticDriveBackupScheduler {
   static Future<String?> centralRequestError() =>
       _secureStorage.read(key: _centralRequestErrorKey);
 
-  static Future<void> disable() async => _secureStorage.write(key: _enabledKey, value: 'false');
-  static Future<bool> isEnabled() async => await _secureStorage.read(key: _enabledKey) == 'true';
+  static Future<void> disablePersonal() async => _secureStorage.write(key: _enabledKey, value: 'false');
+  static Future<void> disableCentral() async => _secureStorage.write(key: _centralEnabledKey, value: 'false');
+  static Future<bool> isPersonalEnabled() async => await _secureStorage.read(key: _enabledKey) == 'true';
+  static Future<bool> isCentralEnabled() async => await _secureStorage.read(key: _centralEnabledKey) == 'true';
+  // Backward-compatible aliases for older call sites.
+  static Future<void> enable() => enablePersonal();
+  static Future<void> disable() => disablePersonal();
+  static Future<bool> isEnabled() => isPersonalEnabled();
   static Future<String?> lastSuccess() => _secureStorage.read(key: _lastSuccessKey);
   static Future<String?> lastCentralSuccess() => _secureStorage.read(key: _lastCentralSuccessKey);
   static Future<String?> lastError() => _secureStorage.read(key: _lastErrorKey);
@@ -179,7 +201,9 @@ void automaticDriveBackupDispatcher() {
 
 Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
   if (!Platform.isAndroid) return true;
-  if (await _secureStorage.read(key: _enabledKey) != 'true') return true;
+  final personalEnabled = await _secureStorage.read(key: _enabledKey) == 'true';
+  final centralEnabled = await _secureStorage.read(key: _centralEnabledKey) == 'true';
+  if (!personalEnabled && !centralEnabled && !forceCentral) return true;
   await _secureStorage.delete(key: 'saqia.auto_drive_backup.encryption_password');
 
   final database = AppDatabase.instance;
@@ -213,11 +237,11 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
       ? null
       : '${refreshedCentralRows.first['value'] ?? ''}';
   final nowUtc = DateTime.now().toUtc();
-  final personalDue = !forceCentral && capturedPersonal != null &&
+  final personalDue = personalEnabled && !forceCentral && capturedPersonal != null &&
       const AutomaticBackupPolicy().isDue(
         dirtySinceUtc: DateTime.tryParse(capturedPersonal), nowUtc: nowUtc,
       );
-  final centralDue = capturedCentral != null &&
+  final centralDue = (centralEnabled || forceCentral) && capturedCentral != null &&
       (forceCentral || const AutomaticBackupPolicy().isDue(
         dirtySinceUtc: DateTime.tryParse(capturedCentral), nowUtc: nowUtc,
       ));
