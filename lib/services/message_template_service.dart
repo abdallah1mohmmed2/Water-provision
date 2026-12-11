@@ -97,7 +97,7 @@ class MessageTemplateService {
     if (hideAccountRows && template.trim().isNotEmpty) {
       const hiddenPartyFields = {'الرصيد السابق', 'الرصيد الحالي', 'المتبقي من السقاية'};
       template = template.split('\n').where((line) {
-        final tokens = RegExp(r'\{([^{}]+)\\}').allMatches(line)
+        final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line)
             .map((match) => match.group(1)!.trim());
         return !tokens.any(hiddenPartyFields.contains);
       }).join('\n');
