@@ -129,6 +129,7 @@ Future<String> _renderSavedMessageTemplate(
   String key,
   Map<String, Object?> values, {
   bool? dieselSourceSelected,
+  String? partyType,
 }) async {
   final savedSettings = await repository.settings();
   return MessageTemplateService.render(
@@ -137,6 +138,7 @@ Future<String> _renderSavedMessageTemplate(
     values,
     systemType: savedSettings['system_type'],
     dieselSourceSelected: dieselSourceSelected,
+    partyType: partyType,
   );
 }
 
@@ -7090,6 +7092,7 @@ int? parseClock(String raw) {
             'رقم العملية': '$irrigationId',
             ...fuelFields,
           },
+          partyType: partyType,
           dieselSourceSelected: irrigationRow['system_type'] == 'diesel' ||
               (irrigationRow['system_type'] == 'equivalent_hybrid' &&
                   irrigationRow['hybrid_source'] == 'diesel'),
@@ -9881,6 +9884,7 @@ class _PaymentsState extends State<PaymentsPage> {
             'الرصيد السابق': _messageBalanceLabel(previousBalance, partyType: target),
             'الرصيد الحالي': _messageBalanceLabel(currentBalance, partyType: target),
           },
+          partyType: target,
         );
         if (!mounted) return;
         await ManualMessageService.offerChoices(
