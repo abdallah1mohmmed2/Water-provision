@@ -2,9 +2,11 @@
  * منظومة السقيا — Central Backup Bridge (Google Apps Script)
  *
  * Account-first Drive layout:
- * App_Central_Backups/uid_<Firebase UID>/<system type>/
+ * App_Central_Backups/<station name> — uid_<short UID>/<system type>/
  *   base_<station name>.saqia
  *   archives/archive_<station name>_<timestamp>.saqia
+ * The full Firebase UID is retained in the account folder description for lookup.
+ * Legacy uid_<Firebase UID> folders remain readable and are renamed in place on upload.
  * Legacy base_snapshot.saqia files remain readable.
  *
  * Required Script Property: CENTRAL_ROOT_FOLDER_ID
@@ -216,15 +218,50 @@ function findFolder_(parent, name) {
   return matches.hasNext() ? matches.next() : null;
 }
 
-function getOrCreateStationTypeFolder_(rootFolderId, uid, systemType) {
+const ACCOUNT_UID_DESCRIPTION_PREFIX = 'saqia-firebase-uid:';
+
+function stationDisplayNameFromFileName_(fileName) {
+  const slug = stationSlugFromBaseFileName_(fileName);
+  return slug.replace(/_/g, ' ').trim() || 'المحطة';
+}
+
+function accountFolderDisplayName_(stationName, uid) {
+  const displayName = String(stationName || 'المحطة').trim().slice(0, 80) || 'المحطة';
+  return displayName + ' — uid_' + uid.slice(0, 8);
+}
+
+function findAccountFolderByUid_(root, uid) {
+  const marker = ACCOUNT_UID_DESCRIPTION_PREFIX + uid;
+  const folders = root.getFolders();
+  while (folders.hasNext()) {
+    const folder = folders.next();
+    if (String(folder.getDescription() || '') === marker) return folder;
+  }
+  // Backward compatibility: locate account folders created by older releases.
+  return findFolder_(root, 'uid_' + uid);
+}
+
+function getOrCreateAccountFolder_(root, uid, stationName) {
+  let accountFolder = findAccountFolderByUid_(root, uid);
+  if (!accountFolder) {
+    accountFolder = root.createFolder(accountFolderDisplayName_(stationName, uid));
+  } else if (stationName) {
+    // Rename the existing UID folder in place; its contents and file IDs remain intact.
+    accountFolder.setName(accountFolderDisplayName_(stationName, uid));
+  }
+  accountFolder.setDescription(ACCOUNT_UID_DESCRIPTION_PREFIX + uid);
+  return accountFolder;
+}
+
+function getOrCreateStationTypeFolder_(rootFolderId, uid, systemType, stationName) {
   const root = getRootFolder_(rootFolderId);
-  const userFolder = getOrCreateFolder_(root, 'uid_' + uid);
+  const userFolder = getOrCreateAccountFolder_(root, uid, stationName);
   return getOrCreateFolder_(userFolder, systemType);
 }
 
 function findStationTypeFolder_(rootFolderId, uid, systemType) {
   const root = getRootFolder_(rootFolderId);
-  const userFolder = findFolder_(root, 'uid_' + uid);
+  const userFolder = findAccountFolderByUid_(root, uid);
   if (!userFolder) return null;
   const direct = findFolder_(userFolder, systemType);
   if (direct) return direct;
@@ -267,7 +304,8 @@ function handleUpload_(
   const actualSha256 = computeSha256Hex_(bytes);
   if (actualSha256 !== expectedSha256) throw new Error('CHECKSUM_MISMATCH');
 
-  const stationFolder = getOrCreateStationTypeFolder_(rootId, uid, systemType);
+  const stationName = stationDisplayNameFromFileName_(fileName);
+  const stationFolder = getOrCreateStationTypeFolder_(rootId, uid, systemType, stationName);
   const isArchive = isArchiveFileName_(fileName);
   const archiveFolder = getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName);
   let baseFile = null;
