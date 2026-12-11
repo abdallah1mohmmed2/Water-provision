@@ -70,6 +70,7 @@ import 'general_accounts_page.dart';
 import 'reconciliation_page.dart';
 
 const MethodChannel _floatingBubbleChannel = MethodChannel('saqia/floating_bubble');
+const MethodChannel _appShortcutChannel = MethodChannel('saqia/app_shortcut');
 
 Color get _blue => SaqiaTheme.accent(AppPrefs.current.themeKey);
 Color get _cyan => SaqiaTheme.secondary(AppPrefs.current.themeKey);
@@ -16968,6 +16969,68 @@ class _SettingsState extends State<SettingsPage> {
   Map<String, String> s = {};
   bool _bubbleEnabled = false;
   bool _bubbleBusy = false;
+  String _shortcutLabel = 'منظومة';
+  bool _shortcutBusy = false;
+
+  Future<void> _loadShortcutLabel() async {
+    try {
+      final value = await _appShortcutChannel.invokeMethod<String>('getShortcutLabel');
+      if (mounted && value != null && value.trim().isNotEmpty) {
+        setState(() => _shortcutLabel = value);
+      }
+    } catch (_) {
+      // Home-screen shortcut names are supported only by Android launchers
+      // that expose the pinned-shortcut API.
+    }
+  }
+
+  Future<void> _saveShortcutLabel(String value) async {
+    final label = value.trim();
+    if (label.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اكتب اسمًا للأيقونة أولاً.')),
+      );
+      return;
+    }
+    if (label.length > 40) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اسم الأيقونة يجب ألا يتجاوز 40 حرفًا.')),
+      );
+      return;
+    }
+    if (_shortcutBusy) return;
+    setState(() => _shortcutBusy = true);
+    try {
+      final accepted = await _appShortcutChannel.invokeMethod<bool>(
+        'setShortcutLabel',
+        {'label': label},
+      );
+      if (accepted == true && mounted) {
+        setState(() => _shortcutLabel = label);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم إرسال طلب تحديث اختصار الشاشة الرئيسية. وافق على الإضافة إذا ظهرت رسالة Android.')),
+        );
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('هذا المشغّل لا يدعم تثبيت اختصارات الشاشة الرئيسية.')),
+        );
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message ?? 'تعذر تحديث اسم الأيقونة.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تغيير اسم اختصار الشاشة الرئيسية متاح على Android 8 أو أحدث.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _shortcutBusy = false);
+    }
+  }
 
   Future<void> _loadBubbleState() async {
     try {
@@ -17039,6 +17102,7 @@ class _SettingsState extends State<SettingsPage> {
     super.initState();
     load();
     _loadBubbleState();
+    _loadShortcutLabel();
   }
 
   Future<void> edit(
@@ -17974,6 +18038,55 @@ class _SettingsState extends State<SettingsPage> {
       child: ListView(
         children: [
           _settingsHero(),
+          SettingGroup(
+            title: 'اسم أيقونة الشاشة الرئيسية',
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Text(
+                  'غيّر اسم الاختصار الذي تضيفه إلى الشاشة الرئيسية لهذه النسخة فقط. قد يعرض Android طلب تأكيد لإضافة الاختصار، ويعتمد ظهوره على دعم مشغّل الهاتف.',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 12,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: TextFormField(
+                  key: ValueKey('home-shortcut-$_shortcutLabel'),
+                  initialValue: _shortcutLabel,
+                  maxLength: 40,
+                  decoration: const InputDecoration(
+                    labelText: 'الاسم الظاهر تحت الأيقونة',
+                    hintText: 'مثال: منظومة المحطة الثانية',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (value) => _shortcutLabel = value,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    onPressed: _shortcutBusy
+                        ? null
+                        : () => _saveShortcutLabel(_shortcutLabel),
+                    icon: _shortcutBusy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.add_to_home_screen_rounded),
+                    label: const Text('تحديث اسم أيقونة الشاشة الرئيسية'),
+                  ),
+                ),
+              ),
+            ],
+          ),
           _appearanceSettings(),
           SettingGroup(
             title: 'قوالب الرسائل',
