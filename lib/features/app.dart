@@ -18305,7 +18305,7 @@ class _BackupState extends State<BackupPage> {
   String? centralRequestStatus;
   String? centralRequestError;
   Timer? _centralStatusTimer;
-  static const schemaVersion = 15;
+  int schemaVersion = 0;
   BackupService get service => BackupService(widget.r.accounting);
   final PersonalDriveAuthorization driveAuthorization = PersonalDriveAuthorization();
   final PersonalDriveApi driveApi = PersonalDriveApi();
@@ -18316,7 +18316,13 @@ class _BackupState extends State<BackupPage> {
     try {
       final h = await service.history();
       final cfg = await widget.r.settings();
-      if (mounted) setState(() { history = h; settings = cfg; });
+      final database = await widget.r.accounting.database.db;
+      final actualSchemaVersion = await database.getVersion();
+      if (mounted) setState(() {
+        history = h;
+        settings = cfg;
+        schemaVersion = actualSchemaVersion;
+      });
     } catch (e) { if (mounted) msg(friendlyError(e)); }
   }
 
