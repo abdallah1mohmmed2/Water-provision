@@ -18292,7 +18292,7 @@ class BackupPage extends StatefulWidget {
   @override
   State<BackupPage> createState() => _BackupState();
 }
-class _BackupState extends State<BackupPage> {
+class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
   List<Map<String, Object?>> history = [];
   Map<String, String> settings = {};
   bool busy = false;
@@ -18329,12 +18329,40 @@ class _BackupState extends State<BackupPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     load();
     _loadAutomaticBackupState();
     _centralStatusTimer = Timer.periodic(
       const Duration(seconds: 4),
-      (_) => _loadAutomaticBackupState(),
+      (_) {
+        _loadAutomaticBackupState();
+        _refreshSchemaVersion();
+      },
     );
+  }
+
+  // The backup page can remain mounted inside the app's tab stack. Refresh
+  // SQLite user_version while visible/app-active so migrations performed by
+  // another screen are reflected without requiring the user to reopen it.
+  Future<void> _refreshSchemaVersion() async {
+    try {
+      final database = await widget.r.accounting.database.db;
+      final actualSchemaVersion = await database.getVersion();
+      if (mounted && actualSchemaVersion != schemaVersion) {
+        setState(() => schemaVersion = actualSchemaVersion);
+      }
+    } catch (_) {
+      // A transient database close during restore/reopen must not break the
+      // backup status polling; the next refresh will read the new version.
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      load();
+      _refreshSchemaVersion();
+    }
   }
 
   Future<void> _loadAutomaticBackupState() async {
@@ -18356,6 +18384,7 @@ class _BackupState extends State<BackupPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _centralStatusTimer?.cancel();
     driveApi.close();
     centralBackupApi.close();
