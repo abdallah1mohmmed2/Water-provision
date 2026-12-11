@@ -18321,7 +18321,8 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
       final h = await service.history();
       final cfg = await widget.r.settings();
       final database = await widget.r.accounting.database.db;
-      final actualSchemaVersion = await database.getVersion();
+      final versionRows = await database.rawQuery('PRAGMA user_version');
+      final actualSchemaVersion = (versionRows.first['user_version'] as num?)?.toInt() ?? 0;
       if (mounted) setState(() {
         history = h;
         settings = cfg;
@@ -18351,7 +18352,8 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
   Future<void> _refreshSchemaVersion() async {
     try {
       final database = await widget.r.accounting.database.db;
-      final actualSchemaVersion = await database.getVersion();
+      final versionRows = await database.rawQuery('PRAGMA user_version');
+      final actualSchemaVersion = (versionRows.first['user_version'] as num?)?.toInt() ?? 0;
       if (mounted && actualSchemaVersion != schemaVersion) {
         setState(() => schemaVersion = actualSchemaVersion);
       }
