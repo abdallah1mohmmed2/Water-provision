@@ -334,7 +334,7 @@ class ReportService {
         '',
       ],
       minTableRows: 1,
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
     );
   }
@@ -451,7 +451,7 @@ class ReportService {
         liters(statement.consumed), balanceLabel(statement.closing),
       ],
       minTableRows: 1,
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
     );
   }
@@ -852,7 +852,7 @@ class ReportService {
             _ => '',
           },
       ],
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: _pdfFileName(reportTitle),
       minTableRows: 7,
       pageFormat: hybridBeneficiaryStats || sourceHeaders.length >= 5 ||
@@ -1508,7 +1508,7 @@ class ReportService {
         if (dieselInvoices) DieselQuantity.format(totalFuel),
         'المتبقي: ${money(remaining)}',
       ],
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: hybridSourceFilter == 'solar' ? 'تقرير-فواتير-شمسي.pdf' : hybridSourceFilter == 'diesel' ? 'تقرير-فواتير-ديزل.pdf' : 'تقرير-الفواتير.pdf',
       minTableRows: 7,
       pageFormat: PdfPageFormat.a4.landscape,
@@ -1941,7 +1941,7 @@ class ReportService {
       columns: const ['م', 'التاريخ', 'البيان', 'له (ريال)', 'عليه (ريال)', 'الرصيد المتراكم (ريال)'],
       rows: tableRows,
       footerTotalRow: ['', 'الإجمالي', '', NumberFormat('#,##0').format(totalCredit), NumberFormat('#,##0').format(totalDebit), NumberFormat('#,##0').format(balance)],
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: _pdfFileName('كشف حساب المستفيد $name'),
       minTableRows: 7,
 
