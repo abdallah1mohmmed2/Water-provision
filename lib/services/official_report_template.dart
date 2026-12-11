@@ -199,6 +199,7 @@ class OfficialReportTemplate {
             attachments: localizeCurrency(attachments),
             emblemBytes: defaultEmblemBytes,
             boldFont: arabicBold,
+            largeText: largeText,
           ),
           pw.SizedBox(height: 14),
           pw.Center(
@@ -214,7 +215,7 @@ class OfficialReportTemplate {
           ),
           pw.SizedBox(height: 14),
           if (localizedBoxes.isNotEmpty) ...[
-            _buildStatsGrid(localizedBoxes, arabicFont, arabicBold),
+            _buildStatsGrid(localizedBoxes, arabicFont, arabicBold, largeText: largeText),
             pw.SizedBox(height: 18),
           ],          if (!cardsOnly) _buildOfficialTable(
               columns: localizedColumns,
@@ -233,7 +234,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
           ]),
           if (!cardsOnly) pw.SizedBox(height: 35),
           if (!cardsOnly)
-            _buildOfficialSignatures(arabicBold, thirdLabel: localizeCurrency(thirdSignatureLabel)),
+            _buildOfficialSignatures(arabicBold, thirdLabel: localizeCurrency(thirdSignatureLabel), largeText: largeText),
         ],
       ),
     );
@@ -268,6 +269,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     required String attachments,
     required Uint8List? emblemBytes,
     required pw.Font boldFont,
+    required bool largeText,
   }) {
     final headerTextStyle = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: largeText ? 12 : 11);
 
@@ -331,8 +333,9 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
   static pw.Widget _buildStatsGrid(
     List<StatBoxData> boxes,
     pw.Font font,
-    pw.Font boldFont,
-  ) {
+    pw.Font boldFont, {
+    required bool largeText,
+  }) {
     final widgets = <pw.Widget>[];
     for (var i = 0; i < boxes.length; i += 3) {
       final chunk = boxes.skip(i).take(3).toList();
@@ -346,7 +349,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                 if (j > 0) pw.SizedBox(width: 12),
                 pw.Expanded(
                   child: j < chunk.length
-                      ? _buildSingleStatCard(chunk[j], font, boldFont)
+                      ? _buildSingleStatCard(chunk[j], font, boldFont, largeText: largeText)
                       : pw.SizedBox(),
                 ),
               ],
@@ -361,8 +364,9 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
   static pw.Widget _buildSingleStatCard(
     StatBoxData data,
     pw.Font font,
-    pw.Font boldFont,
-  ) {
+    pw.Font boldFont, {
+    required bool largeText,
+  }) {
     final bgColor = data.isBlueTint ? blueCardBg : greyCardBg;
     final borderColor = data.isBlueTint ? blueBorder : greyBorder;
     final cardHeight = data.isLarge ? 76.0 : 60.0;
@@ -559,6 +563,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
   static pw.Widget _buildOfficialSignatures(
     pw.Font boldFont, {
     required String thirdLabel,
+    required bool largeText,
   }) {
     final style = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: largeText ? 12.5 : 11.5);
     return pw.Row(
