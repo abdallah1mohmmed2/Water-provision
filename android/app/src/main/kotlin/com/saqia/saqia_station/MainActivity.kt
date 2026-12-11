@@ -912,6 +912,54 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saqia/app_shortcut")
+            .setMethodCallHandler { call, result ->
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    result.error("SHORTCUT_UNSUPPORTED", "تتطلب اختصارات الشاشة الرئيسية Android 8 أو أحدث", null)
+                    return@setMethodCallHandler
+                }
+                val preferences = getSharedPreferences("saqia_home_shortcut", MODE_PRIVATE)
+                val shortcutId = "saqia_custom_home_shortcut"
+                when (call.method) {
+                    "getShortcutLabel" -> {
+                        val defaultLabel = applicationInfo.loadLabel(packageManager).toString()
+                        result.success(preferences.getString("label", defaultLabel) ?: defaultLabel)
+                    }
+                    "setShortcutLabel" -> {
+                        val label = call.argument<String>("label")?.trim()
+                        if (label.isNullOrEmpty() || label.length > 40) {
+                            result.error("INVALID_SHORTCUT_LABEL", "اسم الاختصار يجب أن يكون بين حرف واحد و40 حرفًا", null)
+                            return@setMethodCallHandler
+                        }
+                        val shortcutManager = getSystemService(android.content.pm.ShortcutManager::class.java)
+                        if (shortcutManager == null || !shortcutManager.isRequestPinShortcutSupported) {
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
+                        val launchIntent = Intent(this, MainActivity::class.java).apply {
+                            action = Intent.ACTION_MAIN
+                            addCategory(Intent.CATEGORY_LAUNCHER)
+                            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                        }
+                        val shortcut = android.content.pm.ShortcutInfo.Builder(this, shortcutId)
+                            .setShortLabel(label.take(10))
+                            .setLongLabel(label)
+                            .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher))
+                            .setIntent(launchIntent)
+                            .build()
+                        val accepted = if (shortcutManager.pinnedShortcutIds.contains(shortcutId)) {
+                            shortcutManager.updateShortcuts(listOf(shortcut))
+                        } else {
+                            shortcutManager.requestPinShortcut(shortcut, null)
+                        }
+                        if (accepted) {
+                            preferences.edit().putString("label", label).apply()
+                        }
+                        result.success(accepted)
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             if (call.method == "openNotificationSettings") {
                 val settingsIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
