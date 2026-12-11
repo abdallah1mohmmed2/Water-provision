@@ -69,7 +69,7 @@ class OfficialReportTemplate {
     List<String>? footerTotalRow,
     List<OfficialReportTableSection> additionalSections = const [],
     Uint8List? emblemImageBytes,
-    String thirdSignatureLabel = 'الاعتماد والختم: ....................',
+    String thirdSignatureLabel = 'اعتماد وتوقيع مدير المحطة: ....................',
     String? fileName,
     int minTableRows = 7,
     PdfPageFormat pageFormat = PdfPageFormat.a4,
@@ -168,17 +168,6 @@ class OfficialReportTemplate {
           child: pw.Column(
             mainAxisSize: pw.MainAxisSize.min,
             children: [
-              if ((stationSettings['manager_name'] ?? '').trim().isNotEmpty)
-                pw.Text(
-                  'مدير المنظومة: ${stationSettings['manager_name']!.trim()}',
-                  textDirection: pw.TextDirection.rtl,
-                  textAlign: pw.TextAlign.center,
-                  style: pw.TextStyle(
-                    font: arabicBold,
-                    fontSize: largeText ? 10.5 : 9,
-                    color: PdfColors.grey800,
-                  ),
-                ),
               pw.Text(
                 'صفحة ${context.pageNumber} / ${context.pagesCount}',
                 style: pw.TextStyle(
@@ -241,7 +230,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
           ]),
           if (!cardsOnly) pw.SizedBox(height: 35),
           if (!cardsOnly)
-            _buildOfficialSignatures(arabicBold, thirdLabel: localizeCurrency(thirdSignatureLabel), largeText: largeText),
+            _buildOfficialSignatures(arabicBold, managerName: stationSettings['manager_name'] ?? '', thirdLabel: localizeCurrency(thirdSignatureLabel), largeText: largeText),
         ],
       ),
     );
@@ -569,18 +558,30 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
 
   static pw.Widget _buildOfficialSignatures(
     pw.Font boldFont, {
+    required String managerName,
     required String thirdLabel,
     required bool largeText,
   }) {
-    final style = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: largeText ? 12.5 : 11.5);
+    final style = pw.TextStyle(
+      fontFallback: [pw.Font.helvetica()],
+      font: boldFont,
+      fontSize: largeText ? 12.5 : 11.5,
+    );
+    final reviewer = managerName.trim().isEmpty
+        ? 'مراجعة المدير: ....................'
+        : 'مراجعة المدير: ${managerName.trim()}';
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
         pw.Expanded(
-          child: pw.Text('إعداد: ....................', style: style),
+          child: pw.Text('إعداد تطبيق منظومة.', style: style),
         ),
         pw.Expanded(
-          child: pw.Text('المراجعة: ....................', style: style),
+          child: pw.Text(
+            reviewer,
+            textDirection: pw.TextDirection.rtl,
+            style: style,
+          ),
         ),
         pw.Expanded(
           child: pw.Text(thirdLabel, style: style),
