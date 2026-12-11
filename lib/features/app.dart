@@ -18303,6 +18303,7 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
   String? driveProgressMessage;
   String? driveAccount;
   bool automaticBackupEnabled = false;
+  bool automaticPersonalBackupEnabled = false;
   String? automaticBackupLastSuccess;
   String? automaticCentralBackupLastSuccess;
   String? automaticBackupError;
@@ -18372,7 +18373,8 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
   }
 
   Future<void> _loadAutomaticBackupState() async {
-    final enabled = await AutomaticDriveBackupScheduler.isEnabled();
+    final enabled = await AutomaticDriveBackupScheduler.isCentralEnabled();
+    final personalEnabled = await AutomaticDriveBackupScheduler.isPersonalEnabled();
     final lastSuccess = await AutomaticDriveBackupScheduler.lastSuccess();
     final centralLastSuccess = await AutomaticDriveBackupScheduler.lastCentralSuccess();
     final lastError = await AutomaticDriveBackupScheduler.lastError();
@@ -18380,6 +18382,7 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
     final requestError = await AutomaticDriveBackupScheduler.centralRequestError();
     if (mounted) setState(() {
       automaticBackupEnabled = enabled;
+      automaticPersonalBackupEnabled = personalEnabled;
       automaticBackupLastSuccess = lastSuccess;
       automaticCentralBackupLastSuccess = centralLastSuccess;
       automaticBackupError = lastError;
@@ -18525,9 +18528,9 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
     try {
       final authorization = await driveAuthorization.authorize();
       await driveApi.ensureBackupFolder(authorization.token);
-      await AutomaticDriveBackupScheduler.enable();
-      if (mounted) setState(() { automaticBackupEnabled = true; driveAccount = authorization.email; });
-      msg('تم تفعيل النسخ التلقائي كل 3 ساعات؛ ستبقى المهمة معلّقة عند انقطاع الإنترنت.');
+      await AutomaticDriveBackupScheduler.enablePersonal();
+      if (mounted) setState(() { automaticPersonalBackupEnabled = true; driveAccount = authorization.email; });
+      msg('تم تفعيل الرفع التلقائي كل 3 ساعات إلى Google Drive الشخصي.');
     } catch (e) {
       msg('تعذر تفعيل النسخ التلقائي: ' + e.toString());
     } finally {
@@ -18536,10 +18539,31 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
   }
 
   Future<void> disableAutomaticDriveBackup() async {
-    await AutomaticDriveBackupScheduler.disable();
-    if (mounted) setState(() => automaticBackupEnabled = false);
-    msg('تم إيقاف النسخ التلقائي دون حذف النسخ الموجودة في Drive.');
+    await AutomaticDriveBackupScheduler.disablePersonal();
+    if (mounted) setState(() => automaticPersonalBackupEnabled = false);
+    msg('تم إيقاف الرفع التلقائي إلى Drive الشخصي دون حذف النسخ الموجودة.');
   }
+
+  Future<void> enableAutomaticCentralBackup() async {
+    setState(() => busy = true);
+    try {
+      await AutomaticDriveBackupScheduler.enableCentral();
+      if (mounted) setState(() => automaticBackupEnabled = true);
+      await _loadAutomaticBackupState();
+      msg('تم تفعيل النسخ المركزي التلقائي كل 3 ساعات دون الحاجة إلى ربط حساب Google الشخصي.');
+    } catch (e) {
+      msg('تعذر تفعيل النسخ المركزي التلقائي: ${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> disableAutomaticCentralBackup() async {
+    await AutomaticDriveBackupScheduler.disableCentral();
+    if (mounted) setState(() => automaticBackupEnabled = false);
+    msg('تم إيقاف النسخ المركزي التلقائي دون حذف النسخ الموجودة.');
+  }
+
   /// Restore a selected system type from the signed-in Firebase account folder.
   /// UID selects the account folder; station UUID is descriptive metadata only.
   Future<void> restoreCentralBackupToThisDevice() async {
@@ -18926,8 +18950,8 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             Text(
               driveAccount == null
-                  ? 'النسخ اليدوي يطلب كلمة المرور عند كل رفع. وللرفع التلقائي، يحفظ التطبيق كلمة المرور في التخزين الآمن على الجهاز فقط، ويطلب موافقة Google مرة لتفعيل المهمة الخلفية؛ لا تُخزّن في قاعدة البيانات.'
-                  : 'آخر حساب تم استخدامه: $driveAccount',
+                  ? 'يُطلب ربط حساب Google فقط عند الرفع إلى Drive الشخصي. النسخ المركزي يعمل بحساب Firebase ولا يحتاج إلى ربط Google.'
+                  : 'آخر حساب Google شخصي تم استخدامه: $driveAccount',
               style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 11, height: 1.5),
             ),
             const SizedBox(height: 12),
@@ -18937,17 +18961,29 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
                 icon: const Icon(Icons.cloud_upload_rounded),
                 label: Text(busy && driveProgressMessage != null ? 'جاري الرفع…' : 'رفع نسخة احتياطية إلى Google Drive'),
               ),
-              if (automaticBackupEnabled)
+              if (automaticPersonalBackupEnabled)
                 OutlinedButton.icon(
                   onPressed: busy ? null : disableAutomaticDriveBackup,
                   icon: const Icon(Icons.cloud_off_rounded),
-                  label: const Text('إيقاف النسخ التلقائي'),
+                  label: const Text('إيقاف الرفع التلقائي الشخصي'),
+                )
+              else
+                OutlinedButton.icon(
+                  onPressed: busy ? null : enableAutomaticDriveBackup,
+                  icon: const Icon(Icons.schedule_rounded),
+                  label: const Text('تفعيل الرفع التلقائي إلى Drive الشخصي'),
+                ),
+              if (automaticBackupEnabled)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : disableAutomaticCentralBackup,
+                  icon: const Icon(Icons.cloud_off_rounded),
+                  label: const Text('إيقاف النسخ المركزي التلقائي'),
                 )
               else
                 FilledButton.icon(
-                  onPressed: busy ? null : enableAutomaticDriveBackup,
-                  icon: const Icon(Icons.schedule_rounded),
-                  label: const Text('تفعيل الرفع التلقائي كل 3 ساعات'),
+                  onPressed: busy ? null : enableAutomaticCentralBackup,
+                  icon: const Icon(Icons.cloud_sync_rounded),
+                  label: const Text('تفعيل النسخ المركزي التلقائي كل 3 ساعات'),
                 ),
               if (automaticBackupEnabled)
                 OutlinedButton.icon(
@@ -18972,7 +19008,7 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
                   label: const Text('فصل الحساب'),
                 ),
             ]),
-            if (automaticBackupEnabled)
+            if (automaticBackupEnabled || automaticPersonalBackupEnabled)
               Padding(
                 padding: const EdgeInsets.only(top: 10),
                 child: Column(
@@ -18981,7 +19017,7 @@ class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
                     Text(
                       automaticBackupError != null
                           ? 'حالة النسخ التلقائي: يحتاج إجراء — ${automaticBackupError}'
-                          : 'النسخ التلقائي مفعّل كل 3 ساعات. الشخصي: ${automaticBackupLastSuccess ?? 'لم يرفع بعد'} • المركزي: ${automaticCentralBackupLastSuccess ?? 'لم يرفع بعد'}',
+                          : 'النسخ المركزي: ${automaticBackupEnabled ? 'مفعّل' : 'متوقف'} • آخر رفع: ${automaticCentralBackupLastSuccess ?? 'لم يرفع بعد'}\nDrive الشخصي: ${automaticPersonalBackupEnabled ? 'مفعّل' : 'متوقف'} • آخر رفع: ${automaticBackupLastSuccess ?? 'لم يرفع بعد'}',
                       style: TextStyle(
                         color: automaticBackupError != null ? _reportOrange : _reportOliveDark,
                         fontSize: 11,
