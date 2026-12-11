@@ -47,6 +47,7 @@ class OfficialReportTemplate {
   // table size as the Global Financial Report.
   static const double standardTableFontSize = 11.5;
   static const double standardTableVerticalPadding = 6.0;
+  static const bool standardLargeText = true;
 
   static Future<pw.Font> _loadFont(String assetPath) async {
     final data = await rootBundle.load(assetPath);
@@ -75,7 +76,7 @@ class OfficialReportTemplate {
     int preferredRowsPerPage = 30,
     bool printAfterGenerate = true,
     bool cardsOnly = false,
-    bool largeText = true,
+    bool largeText = standardLargeText,
   }) async {
     if (columns.isEmpty && !cardsOnly) {
       throw ArgumentError.value(columns, 'columns', 'يجب توفير عمود واحد على الأقل.');
