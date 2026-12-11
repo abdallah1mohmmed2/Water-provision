@@ -54,8 +54,10 @@ class AutomaticDriveBackupScheduler {
     final dirty = dirtyDates.first;
     final elapsed = DateTime.now().toUtc().difference(dirty.toUtc());
     final remaining = const AutomaticBackupPolicy().interval - elapsed;
+    final firebaseUid = FirebaseAuth.instance.currentUser?.uid;
     await Workmanager().registerOneOffTask(
       automaticDriveBackupUniqueName, automaticDriveBackupTask,
+      inputData: firebaseUid == null ? null : {'firebaseUid': firebaseUid},
       initialDelay: remaining.isNegative ? Duration.zero : remaining,
       constraints: Constraints(networkType: NetworkType.connected),
       existingWorkPolicy: ExistingWorkPolicy.keep,
@@ -69,6 +71,9 @@ class AutomaticDriveBackupScheduler {
     await register();
     await Workmanager().registerOneOffTask(
       automaticDriveBackupUniqueName, automaticDriveBackupTask,
+      inputData: FirebaseAuth.instance.currentUser?.uid == null
+          ? null
+          : {'firebaseUid': FirebaseAuth.instance.currentUser!.uid},
       constraints: Constraints(networkType: NetworkType.connected),
       existingWorkPolicy: ExistingWorkPolicy.keep,
       backoffPolicy: BackoffPolicy.exponential,
@@ -91,7 +96,10 @@ class AutomaticDriveBackupScheduler {
     await register();
     await Workmanager().registerOneOffTask(
       'saqia-central-drive-backup-initial', automaticDriveBackupTask,
-      inputData: const {'forceCentral': true},
+      inputData: {
+        'forceCentral': true,
+        if (FirebaseAuth.instance.currentUser?.uid case final uid?) 'firebaseUid': uid,
+      },
       constraints: Constraints(networkType: NetworkType.connected),
       existingWorkPolicy: ExistingWorkPolicy.replace,
       backoffPolicy: BackoffPolicy.exponential,
@@ -122,7 +130,10 @@ class AutomaticDriveBackupScheduler {
       await Workmanager().registerOneOffTask(
         'saqia-central-drive-backup-now',
         automaticDriveBackupTask,
-        inputData: const {'forceCentral': true},
+        inputData: {
+          'forceCentral': true,
+          if (FirebaseAuth.instance.currentUser?.uid case final uid?) 'firebaseUid': uid,
+        },
         initialDelay: Duration.zero,
         constraints: Constraints(networkType: NetworkType.connected),
         existingWorkPolicy: ExistingWorkPolicy.replace,
@@ -167,7 +178,11 @@ void automaticDriveBackupDispatcher() {
         await _secureStorage.delete(key: _centralRequestErrorKey);
       }
       final previousCentralSuccess = await _secureStorage.read(key: _lastCentralSuccessKey);
-      final completed = await _runAutomaticDriveBackup(forceCentral: forceCentral);
+      final queuedFirebaseUid = inputData?['firebaseUid'] as String?;
+      final completed = await _runAutomaticDriveBackup(
+        forceCentral: forceCentral,
+        firebaseUidOverride: queuedFirebaseUid,
+      );
       if (forceCentral) {
         final latestCentralSuccess = await _secureStorage.read(key: _lastCentralSuccessKey);
         if (latestCentralSuccess != null && latestCentralSuccess != previousCentralSuccess) {
@@ -199,7 +214,10 @@ void automaticDriveBackupDispatcher() {
   });
 }
 
-Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
+Future<bool> _runAutomaticDriveBackup({
+  bool forceCentral = false,
+  String? firebaseUidOverride,
+}) async {
   if (!Platform.isAndroid) return true;
   final personalEnabled = await _secureStorage.read(key: _enabledKey) == 'true';
   final centralEnabled = await _secureStorage.read(key: _centralEnabledKey) == 'true';
@@ -283,7 +301,7 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
         if (options == null) throw StateError('إعداد Firebase للمحطة غير متوفر');
         await Firebase.initializeApp(options: options);
       }
-      firebaseUid = FirebaseAuth.instance.currentUser?.uid;
+      firebaseUid = firebaseUidOverride ?? FirebaseAuth.instance.currentUser?.uid;
       if (firebaseUid == null || firebaseUid.isEmpty) {
         throw StateError('لا يوجد حساب Firebase مسجل الدخول؛ سجّل الدخول ثم أعد المحاولة');
       }
@@ -296,22 +314,16 @@ Future<bool> _runAutomaticDriveBackup({bool forceCentral = false}) async {
     }
   }
 
-  // A central backup with no signed-in account UID must remain queued.
-  // Returning false asks WorkManager to retry with exponential backoff; the
-  // dirty marker is deliberately left untouched. A personal Drive upload may
-  // still proceed when its own authorization is available.
-  if (centralDue && firebaseUid == null &&
-      (!personalDue || driveToken == null)) {
-    return false;
-  }
+  // Central backup is independent of GoogleSignIn and personal Drive OAuth.
+  // Its only client-side account context is the Firebase UID captured when
+  // the central job was queued (with the current Firebase session as fallback).
+  // Keep the central dirty marker and retry if no Firebase account is available.
+  if (centralDue && firebaseUid == null) return false;
 
-  // Do not create/upload a snapshot unless at least one destination can run.
-  if (!personalDue || driveToken == null) {
-    if (!centralDue || firebaseUid == null) return true;
-  }
-  if (personalDue && driveToken == null && (!centralDue || firebaseUid == null)) {
-    return true;
-  }
+  // Do not create a snapshot unless at least one destination can run.
+  final canUploadPersonal = personalDue && driveToken != null;
+  final canUploadCentral = centralDue && firebaseUid != null;
+  if (!canUploadPersonal && !canUploadCentral) return true;
 
   final accounting = AccountingService(database);
   final backup = BackupService(accounting);
