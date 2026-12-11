@@ -947,7 +947,7 @@ class MainActivity : FlutterFragmentActivity() {
                             .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher))
                             .setIntent(launchIntent)
                             .build()
-                        val accepted = if (shortcutManager.pinnedShortcutIds.contains(shortcutId)) {
+                        val accepted = if (shortcutManager.pinnedShortcuts.any { it.id == shortcutId }) {
                             shortcutManager.updateShortcuts(listOf(shortcut))
                         } else {
                             shortcutManager.requestPinShortcut(shortcut, null)
