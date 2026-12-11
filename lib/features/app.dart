@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 import '../services/beneficiary_irrigation_message_service.dart';
 import 'party_quick_actions.dart';
@@ -16970,6 +16971,7 @@ class _SettingsState extends State<SettingsPage> {
   bool _bubbleEnabled = false;
   bool _bubbleBusy = false;
   String _shortcutLabel = 'منظومة';
+  Uint8List? _shortcutIconBytes;
   bool _shortcutBusy = false;
 
   Future<void> _loadShortcutLabel() async {
@@ -16981,6 +16983,71 @@ class _SettingsState extends State<SettingsPage> {
     } catch (_) {
       // Home-screen shortcut names are supported only by Android launchers
       // that expose the pinned-shortcut API.
+    }
+  }
+
+  Future<void> _loadShortcutIcon() async {
+    try {
+      final bytes = await _appShortcutChannel.invokeMethod<Uint8List>('getShortcutIcon');
+      if (mounted && bytes != null && bytes.isNotEmpty) {
+        setState(() => _shortcutIconBytes = bytes);
+      }
+    } catch (_) {
+      // Older installed builds may not expose custom shortcut icons yet.
+    }
+  }
+
+  Future<void> _chooseShortcutIcon() async {
+    if (_shortcutBusy) return;
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        allowMultiple: false,
+        withData: true,
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final file = picked.files.single;
+      final bytes = file.bytes ??
+          (file.path == null ? null : await File(file.path!).readAsBytes());
+      if (bytes == null || bytes.isEmpty) {
+        throw StateError('تعذر قراءة الصورة المختارة من المعرض.');
+      }
+      if (bytes.length > 8 * 1024 * 1024) {
+        throw StateError('اختر صورة لا يتجاوز حجمها 8 ميجابايت.');
+      }
+      if (!mounted) return;
+      setState(() => _shortcutBusy = true);
+      final accepted = await _appShortcutChannel.invokeMethod<bool>(
+        'setShortcutIcon',
+        {'imageBytes': bytes},
+      );
+      if (!mounted) return;
+      if (accepted == true) {
+        setState(() => _shortcutIconBytes = bytes);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('تم تجهيز صورة الاختصار. أكّد إضافته إلى الشاشة الرئيسية إذا طلب Android ذلك.'),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر تحديث الاختصار؛ قد لا يدعم مشغّل الهاتف تثبيت الاختصارات.')),
+        );
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message ?? 'تعذر تحديث صورة الاختصار.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _shortcutBusy = false);
     }
   }
 
@@ -17103,6 +17170,7 @@ class _SettingsState extends State<SettingsPage> {
     load();
     _loadBubbleState();
     _loadShortcutLabel();
+    _loadShortcutIcon();
   }
 
   Future<void> edit(
@@ -18067,7 +18135,47 @@ class _SettingsState extends State<SettingsPage> {
                 ),
               ),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: _shortcutIconBytes == null
+                          ? Container(
+                              width: 64,
+                              height: 64,
+                              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                              child: const Icon(Icons.apps_rounded, size: 34),
+                            )
+                          : Image.memory(
+                              _shortcutIconBytes!,
+                              width: 64,
+                              height: 64,
+                              fit: BoxFit.cover,
+                            ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        _shortcutIconBytes == null
+                            ? 'الأيقونة الافتراضية'
+                            : 'الصورة المختارة للاختصار',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurface,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _shortcutBusy ? null : _chooseShortcutIcon,
+                      icon: const Icon(Icons.photo_library_outlined),
+                      label: const Text('اختيار صورة'),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: FilledButton.icon(
