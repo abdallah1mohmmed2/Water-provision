@@ -71,7 +71,28 @@ class CentralAppsScriptBackupApi {
         '$operation فشل الاتصال بجسر النسخ المركزي (HTTP ${response.statusCode})',
       );
     }
-    final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    final responseText = utf8.decode(response.bodyBytes, allowMalformed: true).trimLeft();
+    final contentType = (response.headers['content-type'] ?? '').toLowerCase();
+    if (contentType.contains('text/html') ||
+        responseText.toLowerCase().startsWith('<!doctype html') ||
+        responseText.toLowerCase().startsWith('<html')) {
+      throw StateError(
+        '$operation: أعاد رابط جسر النسخ المركزي صفحة HTML بدل JSON. '
+        'تحقق من نشر Apps Script كـ Web App، وأن خيار التنفيذ هو Me '
+        'وأن الوصول Anyone، ثم أعد نشر إصدار جديد. '
+        'لا يمكن اعتبار هذه الاستجابة رفعًا ناجحًا.',
+      );
+    }
+
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(responseText);
+    } on FormatException {
+      throw StateError(
+        'استجابة $operation من جسر النسخ المركزي ليست JSON صالحًا '
+        '(HTTP ${response.statusCode}). تحقق من رابط النشر وإعداداته.',
+      );
+    }
     if (decoded is! Map<String, dynamic>) {
       throw StateError('استجابة $operation من جسر النسخ المركزي غير صالحة');
     }
