@@ -991,12 +991,11 @@ class MainActivity : FlutterFragmentActivity() {
                                 side
                             )
                             val normalized = android.graphics.Bitmap.createScaledBitmap(square, 384, 384, true)
-                            if (square !== source) square.recycle()
-                            if (normalized !== square) normalized.let { /* retained until PNG is written */ }
                             val saved = customIconFile.outputStream().use { output ->
                                 normalized.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
                             }
-                            if (normalized !== source) normalized.recycle()
+                            if (normalized !== square) normalized.recycle()
+                            if (square !== source) square.recycle()
                             if (!saved) {
                                 result.error("ICON_SAVE_FAILED", "تعذر حفظ صورة الأيقونة", null)
                                 return@setMethodCallHandler
