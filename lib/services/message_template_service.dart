@@ -86,12 +86,22 @@ class MessageTemplateService {
     Map<String, Object?> values, {
     String? systemType,
     bool? dieselSourceSelected,
+    String? partyType,
   }) {
     // A saved empty template is an explicit deletion, not a request to restore.
     var template = savedTemplate == null
         ? defaultFor(key, systemType: systemType)
         : savedTemplate.toString();
     final knownFields = availableFields(key, systemType: systemType);
+    final hideAccountRows = partyType == 'worker' || partyType == 'partner';
+    if (hideAccountRows && template.trim().isNotEmpty) {
+      const hiddenPartyFields = {'الرصيد السابق', 'الرصيد الحالي', 'المتبقي من السقاية'};
+      template = template.split('\\n').where((line) {
+        final tokens = RegExp(r'\\{([^{}]+)\\}').allMatches(line)
+            .map((match) => match.group(1)!.trim());
+        return !tokens.any(hiddenPartyFields.contains);
+      }).join('\\n');
+    }
     final fuelSelected = dieselSourceSelected ?? systemType == 'diesel';
     // Remove fuel-specific rows for solar-only operation and hybrid solar source.
     if (key == irrigationKey && !fuelSelected) {
