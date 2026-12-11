@@ -14,19 +14,21 @@ Configure this property in **Apps Script → Project Settings → Script Propert
 | --- | --- |
 | `CENTRAL_ROOT_FOLDER_ID` | ID only of the Google Drive folder that contains central backups. Do not paste the full Drive URL. |
 
-The app sends the UID of the Firebase account currently signed in. The bridge uses that UID only to select `uid_<UID>`; it does not verify Firebase ID tokens, call Identity Toolkit, or use a station-binding spreadsheet. A device signed in to the same Firebase account addresses the same UID folder.
+The app sends the UID of the Firebase account currently signed in. The bridge uses that UID as a stable account key stored in the account folder description; it does not verify Firebase ID tokens, call Identity Toolkit, or use a station-binding spreadsheet. A device signed in to the same Firebase account addresses the same account folder.
 
 ## Drive layout and station filenames
 
 ```
 App_Central_Backups/
-  uid_<UID>/
+  <station name> — uid_<first 8 UID characters>/
     <system type>/
       base_<station name>.saqia
       archives/
         archive_<station name>_<UTC timestamp>.saqia
 ```
 
+- The account folder is displayed using the station name plus a short UID suffix; the full UID is retained in the folder description for stable lookup.
+- Existing `uid_<UID>` folders are renamed in place on the next successful upload; their contents and file IDs are preserved.
 - The base file name includes the station name supplied by the app.
 - Each successful base upload also creates a timestamped archive with the same station name.
 - The bridge retains the newest 10 archives per UID and system type.
