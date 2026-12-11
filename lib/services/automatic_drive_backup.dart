@@ -318,7 +318,9 @@ Future<bool> _runAutomaticDriveBackup({
   // Its only client-side account context is the Firebase UID captured when
   // the central job was queued (with the current Firebase session as fallback).
   // Keep the central dirty marker and retry if no Firebase account is available.
-  if (centralDue && firebaseUid == null) return false;
+  if (centralDue && firebaseUid == null && !(personalDue && driveToken != null)) {
+    return false;
+  }
 
   // Do not create a snapshot unless at least one destination can run.
   final canUploadPersonal = personalDue && driveToken != null;
