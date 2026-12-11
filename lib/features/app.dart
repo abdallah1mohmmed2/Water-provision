@@ -18107,12 +18107,12 @@ class _SettingsState extends State<SettingsPage> {
         children: [
           _settingsHero(),
           SettingGroup(
-            title: 'اسم أيقونة الشاشة الرئيسية',
+            title: 'اسم وصورة اختصار الشاشة الرئيسية',
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
                 child: Text(
-                  'غيّر اسم الاختصار الذي تضيفه إلى الشاشة الرئيسية لهذه النسخة فقط. قد يعرض Android طلب تأكيد لإضافة الاختصار، ويعتمد ظهوره على دعم مشغّل الهاتف.',
+                  'غيّر اسم الاختصار واختر صورته من المعرض لهذه النسخة فقط. تبقى أيقونة التطبيق الأصلية كما هي، وقد يعرض Android طلب تأكيد لإضافة الاختصار.',
                   style: TextStyle(
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                     fontSize: 12,
