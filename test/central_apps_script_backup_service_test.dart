@@ -161,4 +161,29 @@ void main() {
       if (await file.exists()) await file.delete();
     }
   });
+  test('reports an Apps Script HTML page as a deployment configuration error', () async {
+    final api = CentralAppsScriptBackupApi(
+      client: MockClient((_) async => http.Response(
+        '<!DOCTYPE html><html><head></head><body>Sign in</body></html>',
+        200,
+        headers: {'content-type': 'text/html; charset=utf-8'},
+      )),
+    );
+    final file = File('${Directory.systemTemp.path}/central-html-response-test.saqia');
+    await file.writeAsBytes([1, 2, 3]);
+    try {
+      await expectLater(
+        api.uploadBackup(file: file, uid: uid, systemType: 'diesel'),
+        throwsA(isA<StateError>().having(
+          (error) => error.message,
+          'message',
+          contains('صفحة HTML بدل JSON'),
+        )),
+      );
+    } finally {
+      api.close();
+      if (await file.exists()) await file.delete();
+    }
+  });
+
 }
