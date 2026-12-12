@@ -94,6 +94,7 @@ class BeneficiaryIrrigationMessageService {
         ...fuel,
       },
       systemType: '${row['system_type']}',
+      partyType: partyType,
     );
     // Recheck status/ownership/actor after asynchronous reads, before presenting.
     await actions.record();
