@@ -56,7 +56,7 @@ function testCentralBackupUpload() {
 
   // The diagnostic bridge accepts only canonical backup names. Preserve the
   // original Drive filename and bytes; normalize only the request filename.
-  const acceptedName = /^(?:base_snapshot|base_[\\p{L}\\p{N}][\\p{L}\\p{N}._-]{0,80}|archive_[\\p{L}\\p{N}][\\p{L}\\p{N}._-]{0,120})\\.saqia$/u;
+  const acceptedName = /^(?:base_snapshot|base_[\p{L}\p{N}][\p{L}\p{N}._-]{0,80}|archive_[\p{L}\p{N}][\p{L}\p{N}._-]{0,120})\.saqia$/u;
   const fileName = acceptedName.test(sourceFileName)
     ? sourceFileName
     : 'base_diagnostic_' + driveFileId + '.saqia';
