@@ -97,6 +97,84 @@ void main() {
     await database.delete('sync_queue', '1=1', const []);
   });
 
+  test('backup dirty revisions retain edits made while an older snapshot uploads', () async {
+    await database.delete(
+      'settings',
+      "key IN ('backup_dirty_since_utc','backup_dirty_revision_utc','central_backup_dirty_since_utc','central_backup_revision_utc')",
+      const [],
+    );
+    final now = DateTime.now().toIso8601String();
+    final id = await database.insert('beneficiaries', {
+      'name': 'SYNC-TEST-backup-revision',
+      'status': 'active',
+      'created_at': now,
+      'updated_at': now,
+    });
+
+    final dirty = await database.query(
+      'settings',
+      columns: ['value'],
+      where: 'key=?',
+      whereArgs: ['backup_dirty_since_utc'],
+      limit: 1,
+    );
+    final firstRevision = await database.query(
+      'settings',
+      columns: ['value'],
+      where: 'key=?',
+      whereArgs: ['backup_dirty_revision_utc'],
+      limit: 1,
+    );
+    expect(dirty, isNotEmpty);
+    expect(firstRevision, isNotEmpty);
+
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+    await database.update(
+      'beneficiaries',
+      {'phone': '777000222', 'updated_at': DateTime.now().toIso8601String()},
+      'id=?',
+      [id],
+    );
+
+    final latestRevision = await database.query(
+      'settings',
+      columns: ['value'],
+      where: 'key=?',
+      whereArgs: ['backup_dirty_revision_utc'],
+      limit: 1,
+    );
+    expect(latestRevision, isNotEmpty);
+    expect(latestRevision.single['value'], isNot(firstRevision.single['value']));
+
+    final clearedOldSnapshot = await database.clearBackupDirtyIfUnchanged(
+      dirty.single['value'] as String,
+      capturedRevisionUtc: firstRevision.single['value'] as String,
+    );
+    expect(clearedOldSnapshot, isFalse);
+    expect(
+      await database.query(
+        'settings',
+        where: 'key=?',
+        whereArgs: ['backup_dirty_since_utc'],
+      ),
+      isNotEmpty,
+    );
+
+    final clearedLatestSnapshot = await database.clearBackupDirtyIfUnchanged(
+      dirty.single['value'] as String,
+      capturedRevisionUtc: latestRevision.single['value'] as String,
+    );
+    expect(clearedLatestSnapshot, isTrue);
+    expect(
+      await database.query(
+        'settings',
+        where: 'key=?',
+        whereArgs: ['backup_dirty_since_utc'],
+      ),
+      isEmpty,
+    );
+  });
+
   test('create, update and delete writes each create an atomic outbox event', () async {
     final now = DateTime.now().toIso8601String();
     final id = await database.insert('beneficiaries', {
