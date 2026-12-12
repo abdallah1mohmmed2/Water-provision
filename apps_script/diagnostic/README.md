@@ -27,3 +27,8 @@ It accepts the same JSON upload contract as the central bridge, performs the sam
 ## Important limitation
 
 The diagnostic endpoint is deliberately not connected to the installed application. Do not change the production endpoint in the app merely to run this test. To diagnose the failing file itself, the alternative is to attach a copy of that `.saqia` file here so its exact byte size, SHA-256, SQLite integrity and file header can be checked without touching Drive.
+
+
+## Automated test client
+
+A separate Apps Script client is available in [client/](./client/). It reads a selected backup copy from Google Drive, computes SHA-256, and sends the exact `upload` JSON contract to the diagnostic URL. Follow [client setup instructions](./client/README.md). The client must be deployed as a separate Apps Script project and must never be configured with the production endpoint.
