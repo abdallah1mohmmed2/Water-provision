@@ -9977,8 +9977,14 @@ class _PaymentsState extends State<PaymentsPage> {
             'المبلغ': money(a),
             'طريقة الدفع': paymentMethodName,
             'البيان': note.text.trim().isEmpty ? '—' : note.text.trim(),
-            'الرصيد السابق': _messageBalanceLabel(previousBalance, partyType: target),
-            'الرصيد الحالي': _messageBalanceLabel(currentBalance, partyType: target),
+            'الرصيد السابق': _messageBalanceLabel(
+              target == 'beneficiary' ? previousBalance : -previousBalance,
+              partyType: target,
+            ),
+            'الرصيد الحالي': _messageBalanceLabel(
+              target == 'beneficiary' ? currentBalance : -currentBalance,
+              partyType: target,
+            ),
           },
           partyType: target,
         );
