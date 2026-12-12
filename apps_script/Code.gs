@@ -82,11 +82,27 @@ function doPost(e) {
     throw new Error('UNSUPPORTED_ACTION');
   } catch (error) {
     const code = safeErrorCode_(error);
-    if (code === 'INTERNAL_ERROR') {
-      const rawMsg = error && error.message ? String(error.message) : String(error);
-      console.error('Central backup INTERNAL_ERROR [uid=' + uidForLog + ']: ' + rawMsg);
-    } else console.error('Central backup rejected [uid=' + uidForLog + ']: ' + code);
-    const response = { status: 'error', code: code, message: publicErrorMessage_(code) };
+    const requestId = Utilities.getUuid();
+    const stage = error && error.backupStage ? String(error.backupStage) : 'request_validation_or_routing';
+    const rawMsg = error && error.message ? String(error.message) : String(error);
+    const stack = error && error.stack ? String(error.stack) : '';
+    // Keep the raw exception and stack in Apps Script logs only; never return them to the app.
+    console.error(JSON.stringify({
+      event: 'central_backup_failure',
+      requestId: requestId,
+      code: code,
+      stage: stage,
+      uidSuffix: uidForLog === 'unknown' ? null : uidForLog.slice(-6),
+      message: rawMsg,
+      stack: stack
+    }));
+    const response = {
+      status: 'error',
+      code: code,
+      message: publicErrorMessage_(code),
+      requestId: requestId,
+      stage: stage
+    };
     if (code === 'STORED_FILE_CORRUPTED' && error && error.fileName) response.fileName = error.fileName;
     return jsonOutput_(response);
   }
@@ -301,55 +317,65 @@ function createVerifiedDriveFile_(folder, fileName, bytes, expectedSha256) {
 function handleUpload_(
   rootId, uid, systemType, fileName, bytes, expectedSha256
 ) {
-  const actualSha256 = computeSha256Hex_(bytes);
-  if (actualSha256 !== expectedSha256) throw new Error('CHECKSUM_MISMATCH');
+  let stage = 'verify_payload_checksum';
+  try {
+    const actualSha256 = computeSha256Hex_(bytes);
+    if (actualSha256 !== expectedSha256) throw new Error('CHECKSUM_MISMATCH');
 
-  const stationName = stationDisplayNameFromFileName_(fileName);
-  const stationFolder = getOrCreateStationTypeFolder_(rootId, uid, systemType, stationName);
-  const isArchive = isArchiveFileName_(fileName);
-  const archiveFolder = getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName);
-  let baseFile = null;
-  let archiveFile = null;
+    stage = 'prepare_station_folders';
+    const stationName = stationDisplayNameFromFileName_(fileName);
+    const stationFolder = getOrCreateStationTypeFolder_(rootId, uid, systemType, stationName);
+    const isArchive = isArchiveFileName_(fileName);
+    const archiveFolder = getOrCreateFolder_(stationFolder, CONFIG.archiveFolderName);
+    let baseFile = null;
+    let archiveFile = null;
 
-  if (isArchive) {
-    archiveFile = createVerifiedDriveFile_(archiveFolder, fileName, bytes, actualSha256);
-    trashOlderSameNameFiles_(archiveFolder, fileName, archiveFile.getId());
-    enforceArchiveRetention_(archiveFolder);
-    baseFile = archiveFile;
-  } else {
-    // Archive first: a failure here leaves the previous base completely untouched.
-    const archiveName = createArchiveFileName_(fileName);
-    archiveFile = createVerifiedDriveFile_(archiveFolder, archiveName, bytes, actualSha256);
+    if (isArchive) {
+      stage = 'create_and_verify_archive';
+      archiveFile = createVerifiedDriveFile_(archiveFolder, fileName, bytes, actualSha256);
+      stage = 'archive_cleanup_and_retention';
+      trashOlderSameNameFiles_(archiveFolder, fileName, archiveFile.getId());
+      enforceArchiveRetention_(archiveFolder);
+      baseFile = archiveFile;
+    } else {
+      stage = 'create_and_verify_archive';
+      const archiveName = createArchiveFileName_(fileName);
+      archiveFile = createVerifiedDriveFile_(archiveFolder, archiveName, bytes, actualSha256);
 
-    // Replace the fixed base only after the new archive has been stored and verified.
-    // If this fails, the previous base and the new archive both remain available.
-    baseFile = createVerifiedDriveFile_(stationFolder, fileName, bytes, actualSha256);
+      stage = 'create_and_verify_base';
+      baseFile = createVerifiedDriveFile_(stationFolder, fileName, bytes, actualSha256);
 
-    try {
-      trashOlderSameNameFiles_(stationFolder, fileName, baseFile.getId());
-    } catch (cleanupError) {
-      console.error('Base duplicate cleanup warning [uid=' + uid + ']: ' +
-        (cleanupError && cleanupError.message ? cleanupError.message : cleanupError));
+      stage = 'base_duplicate_cleanup';
+      try {
+        trashOlderSameNameFiles_(stationFolder, fileName, baseFile.getId());
+      } catch (cleanupError) {
+        console.error('Base duplicate cleanup warning [uidSuffix=' + uid.slice(-6) + ']: ' +
+          (cleanupError && cleanupError.message ? cleanupError.message : cleanupError));
+      }
+
+      stage = 'archive_retention';
+      enforceArchiveRetention_(archiveFolder);
     }
 
-    // Retention is deliberately last: never prune history before both new files verify.
-    enforceArchiveRetention_(archiveFolder);
+    stage = 'build_success_response';
+    return jsonOutput_({
+      status: 'success',
+      fileId: baseFile.getId(),
+      fileName: baseFile.getName(),
+      sizeBytes: baseFile.getSize(),
+      sha256: actualSha256,
+      verified: true,
+      systemType: systemType,
+      updatedAt: baseFile.getLastUpdated().toISOString(),
+      archived: isArchive,
+      archiveFileId: archiveFile.getId(),
+      archiveFileName: archiveFile.getName(),
+      archiveCountLimit: CONFIG.maxArchiveCount,
+    });
+  } catch (error) {
+    try { error.backupStage = stage; } catch (_) {}
+    throw error;
   }
-
-  return jsonOutput_({
-    status: 'success',
-    fileId: baseFile.getId(),
-    fileName: baseFile.getName(),
-    sizeBytes: baseFile.getSize(),
-    sha256: actualSha256,
-    verified: true,
-    systemType: systemType,
-    updatedAt: baseFile.getLastUpdated().toISOString(),
-    archived: isArchive,
-    archiveFileId: archiveFile.getId(),
-    archiveFileName: archiveFile.getName(),
-    archiveCountLimit: CONFIG.maxArchiveCount,
-  });
 }
 
 function trashOlderSameNameFiles_(folder, fileName, keepId) {
