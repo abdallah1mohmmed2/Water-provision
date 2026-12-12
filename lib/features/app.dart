@@ -1151,12 +1151,10 @@ class _ShellState extends State<AdminShell> {
     if (_exitBackupInProgress || !mounted) return;
     _exitBackupInProgress = true;
     try {
-      final pending = await repo.db.rawQuery(
-        "SELECT key FROM settings WHERE key IN "
-        "('backup_dirty_since_utc','central_backup_dirty_since_utc')",
-      );
+      final hasPendingBackup =
+          await AutomaticDriveBackupScheduler.hasPendingBackup();
       if (!mounted) return;
-      if (pending.isEmpty) {
+      if (!hasPendingBackup) {
         SystemNavigator.pop();
         return;
       }
