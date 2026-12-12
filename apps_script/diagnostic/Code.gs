@@ -89,26 +89,48 @@ function doPost(e) {
     const stage = error && error.backupStage ? String(error.backupStage) : 'request_validation_or_routing';
     const rawMsg = error && error.message ? String(error.message) : String(error);
     const stack = error && error.stack ? String(error.stack) : '';
-    // Keep the raw exception and stack in Apps Script logs only; never return them to the app.
+    // This is an isolated diagnostic deployment: return sanitized exception details
+    // so the client execution log can reveal failures when Web App logs are inaccessible.
+    const diagnosticMessage = sanitizeDiagnosticDetail_(rawMsg, uidForLog, 600);
+    const diagnosticStack = sanitizeDiagnosticDetail_(stack, uidForLog, 1400);
     console.error(JSON.stringify({
       event: 'central_backup_failure',
       requestId: requestId,
       code: code,
       stage: stage,
       uidSuffix: uidForLog === 'unknown' ? null : uidForLog.slice(-6),
-      message: rawMsg,
-      stack: stack
+      message: diagnosticMessage,
+      stack: diagnosticStack
     }));
     const response = {
       status: 'error',
       code: code,
       message: publicErrorMessage_(code),
       requestId: requestId,
-      stage: stage
+      stage: stage,
+      diagnosticDetails: {
+        errorName: error && error.name ? String(error.name) : 'Error',
+        message: diagnosticMessage,
+        stack: diagnosticStack
+      }
     };
     if (code === 'STORED_FILE_CORRUPTED' && error && error.fileName) response.fileName = error.fileName;
     return jsonOutput_(response);
   }
+}
+
+function sanitizeDiagnosticDetail_(value, uid, maxLength) {
+  let text = String(value || '');
+  if (uid && uid !== 'unknown') {
+    text = text.split(uid).join('[REDACTED_UID]');
+  }
+  // Remove common credential-like values and long opaque IDs from diagnostic output.
+  text = text
+    .replace(/Bearer\\s+[^\\s"'<>]+/gi, 'Bearer [REDACTED]')
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
+    .replace(/[A-Za-z0-9_-]{40,}/g, '[REDACTED_TOKEN_OR_ID]')
+    .replace(/https?:\\/\\/[^\\s"'<>]+/g, '[REDACTED_URL]');
+  return text.slice(0, maxLength);
 }
 
 /* -------------------- Account Namespace & Rate Limiting ---------------- */
