@@ -667,9 +667,17 @@ class _LocalSecurityGateState extends State<AdminLoginPage> {
     if (needsSetup) {
       return SecuritySettingsPage(firstTime: true, onSaved: _load);
     }
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
+    final canPopRoute = Navigator.of(c).canPop();
+    return PopScope<Object?>(
+      canPop: canPopRoute,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && !Navigator.of(c).canPop()) {
+          unawaited(_requestExitWithBackup());
+        }
+      },
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
         body: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -1137,6 +1145,93 @@ class _ShellState extends State<AdminShell> {
   StreamSubscription<void>? _oilSub;
   OverlayEntry? _alertOverlay;
   Timer? _alertTimer;
+  bool _exitBackupInProgress = false;
+
+  Future<void> _requestExitWithBackup() async {
+    if (_exitBackupInProgress || !mounted) return;
+    _exitBackupInProgress = true;
+    try {
+      final pending = await repo.db.rawQuery(
+        "SELECT key FROM settings WHERE key IN "
+        "('backup_dirty_since_utc','central_backup_dirty_since_utc')",
+      );
+      if (!mounted) return;
+      if (pending.isEmpty) {
+        SystemNavigator.pop();
+        return;
+      }
+      final save = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('حفظ التعديلات قبل الخروج؟'),
+          content: const Text(
+            'تم تسجيل تغييرات منذ آخر نسخة احتياطية. هل تريد حفظها ورفع نسخة من قاعدة البيانات إلى النسخ المركزي وGoogle Drive الشخصي إذا كان مرتبطًا؟',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('لا، خروج'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('نعم، احفظ واخرج'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || save == null) return;
+      if (!save) {
+        SystemNavigator.pop();
+        return;
+      }
+
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const PopScope(
+          canPop: false,
+          child: AlertDialog(
+            content: Row(
+              children: [
+                SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(width: 16),
+                Expanded(child: Text('جارٍ تجهيز قاعدة البيانات ورفع النسخ الاحتياطية…')),
+              ],
+            ),
+          ),
+        ),
+      );
+      bool uploaded;
+      try {
+        uploaded = await AutomaticDriveBackupScheduler.backupNow();
+      } finally {
+        if (mounted) Navigator.of(context, rootNavigator: true).pop();
+      }
+      if (!mounted) return;
+      if (uploaded) {
+        SystemNavigator.pop();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('لم يكتمل رفع النسخة الاحتياطية. بقيت التعديلات محفوظة داخل الهاتف؛ أعد المحاولة قبل الخروج.'),
+            duration: Duration(seconds: 6),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('تعذر حفظ النسخة الاحتياطية؛ لم يتم إغلاق التطبيق: ${friendlyError(error)}'),
+            duration: const Duration(seconds: 7),
+          ),
+        );
+      }
+    } finally {
+      _exitBackupInProgress = false;
+    }
+  }
 
   void _showAlertOverlay(AppAlert alert) {
     if (!mounted) return;
@@ -1653,6 +1748,7 @@ class _ShellState extends State<AdminShell> {
               canAddExpense: visible.contains(9),
             ),
           ],
+        ),
         ),
       ),
     );
