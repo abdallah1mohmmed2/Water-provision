@@ -118,7 +118,10 @@ function testCentralBackupUpload() {
     fileName: result.fileName || fileName,
     sizeBytes: result.sizeBytes || bytes.length,
     verified: result.verified === true,
-    sha256: result.sha256 || sha256
+    sha256: result.sha256 || sha256,
+    diagnosticErrorName: result.diagnosticDetails && result.diagnosticDetails.errorName || null,
+    diagnosticMessage: result.diagnosticDetails && result.diagnosticDetails.message || null,
+    diagnosticStack: result.diagnosticDetails && result.diagnosticDetails.stack || null
   }));
 
   if (result.status !== 'success') {
@@ -126,7 +129,8 @@ function testCentralBackupUpload() {
       'Diagnostic upload failed: stage=' + (result.stage || 'unknown') +
       ', code=' + (result.code || 'unknown') +
       ', requestId=' + (result.requestId || 'not provided') +
-      '. Open the separate diagnostic Apps Script project → Executions for the matching central_backup_failure log.'
+      ', serverMessage=' + (result.diagnosticDetails && result.diagnosticDetails.message || 'not provided') +
+      '. See diagnosticStack in this client execution log.'
     );
   }
 
