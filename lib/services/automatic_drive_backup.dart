@@ -515,8 +515,9 @@ Future<bool> _runAutomaticDriveBackup({
     }
 
     if (personalDue && driveToken == null) {
-      // Keep personal dirty state to retry when the user reconnects Drive.
-      return true;
+      // Keep personal dirty state. An exit-confirmed save must not report
+      // completion while a previously linked personal destination is pending.
+      return !forcePersonal;
     }
     if (centralDue && firebaseUid == null) {
       // Keep central dirty state; a later WorkManager retry/app resume will
