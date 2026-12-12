@@ -126,10 +126,10 @@ function sanitizeDiagnosticDetail_(value, uid, maxLength) {
   }
   // Remove common credential-like values and long opaque IDs from diagnostic output.
   text = text
-    .replace(/Bearer\\s+[^\\s"'<>]+/gi, 'Bearer [REDACTED]')
+    .replace(/Bearer\s+[^\s"'<>]+/gi, 'Bearer [REDACTED]')
     .replace(/AIza[0-9A-Za-z_-]{20,}/g, '[REDACTED_KEY]')
     .replace(/[A-Za-z0-9_-]{40,}/g, '[REDACTED_TOKEN_OR_ID]')
-    .replace(/https?:\\/\\/[^\\s"'<>]+/g, '[REDACTED_URL]');
+    .replace(/https?:\/\/[^\s"'<>]+/g, '[REDACTED_URL]');
   return text.slice(0, maxLength);
 }
 
