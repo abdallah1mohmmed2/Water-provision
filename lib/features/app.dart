@@ -752,6 +752,7 @@ class _LocalSecurityGateState extends State<AdminLoginPage> {
             ),
           ),
         ),
+      ),
     );
   }
 }
