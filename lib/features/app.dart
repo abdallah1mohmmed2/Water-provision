@@ -667,17 +667,9 @@ class _LocalSecurityGateState extends State<AdminLoginPage> {
     if (needsSetup) {
       return SecuritySettingsPage(firstTime: true, onSaved: _load);
     }
-    final canPopRoute = Navigator.of(c).canPop();
-    return PopScope<Object?>(
-      canPop: canPopRoute,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && !Navigator.of(c).canPop()) {
-          unawaited(_requestExitWithBackup());
-        }
-      },
-      child: Directionality(
-        textDirection: TextDirection.rtl,
-        child: Scaffold(
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: Scaffold(
         body: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
@@ -760,7 +752,6 @@ class _LocalSecurityGateState extends State<AdminLoginPage> {
             ),
           ),
         ),
-      ),
     );
   }
 }
@@ -1490,10 +1481,15 @@ class _ShellState extends State<AdminShell> {
     final filter = menuSearch.text.trim();
     final menu = visible.where((i) => pages[i].contains(filter)).toList();
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        key: _shellScaffoldKey,
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) unawaited(_requestExitWithBackup());
+      },
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          key: _shellScaffoldKey,
         appBar: AppBar(
           backgroundColor: index == 0 ? SaqiaTheme.accent(AppPrefs.current.themeKey) : null,
           foregroundColor: index == 0 ? Colors.white : null,
@@ -1747,9 +1743,9 @@ class _ShellState extends State<AdminShell> {
             ),
           ],
         ),
-        ),
       ),
-    );
+    ),
+  );
   }
 
   Widget _badge(String a, String b, Color color) => Chip(
