@@ -17,6 +17,8 @@ import '../firebase/station_firebase_config.dart';
 
 const automaticDriveBackupTask = 'saqia.automatic_personal_drive_backup';
 const automaticDriveBackupUniqueName = 'saqia-personal-drive-backup-every-3h';
+const automaticDriveBackupPeriodicUniqueName = 'saqia-automatic-backup-periodic-safety-net';
+const automaticDriveBackupFollowUpUniqueName = 'saqia-automatic-backup-follow-up';
 const _secureStorage = FlutterSecureStorage();
 const _enabledKey = 'saqia.auto_drive_backup.enabled';
 const _centralEnabledKey = 'saqia.auto_central_backup.enabled';
@@ -37,6 +39,22 @@ class AutomaticDriveBackupScheduler {
     final personalEnabled = await _secureStorage.read(key: _enabledKey) == 'true';
     final centralEnabled = await _secureStorage.read(key: _centralEnabledKey) == 'true';
     if (!personalEnabled && !centralEnabled) return;
+
+    // Durable periodic safety net: a completed one-off task cannot strand a
+    // dirty marker if another edit arrives while its snapshot is uploading.
+    // The worker still checks the first-dirty timestamp, so this does NOT
+    // upload every three hours when there are no changes.
+    await Workmanager().registerPeriodicTask(
+      automaticDriveBackupPeriodicUniqueName,
+      automaticDriveBackupTask,
+      frequency: const Duration(hours: 3),
+      initialDelay: const Duration(hours: 3),
+      constraints: Constraints(networkType: NetworkType.connected),
+      existingPeriodicWorkPolicy: ExistingPeriodicWorkPolicy.update,
+      backoffPolicy: BackoffPolicy.exponential,
+      backoffPolicyDelay: const Duration(minutes: 1),
+    );
+
     final rows = await AppDatabase.instance.query(
       'settings', columns: ['key', 'value'],
       where: "key IN ('backup_dirty_since_utc','central_backup_dirty_since_utc')",
@@ -65,6 +83,46 @@ class AutomaticDriveBackupScheduler {
       backoffPolicyDelay: const Duration(minutes: 1),
     );
   }
+  /// Schedules a follow-up check after a worker finishes. A distinct
+  /// unique chain avoids WorkManager KEEP ignoring a task registered by the
+  /// currently-running one-off task. APPEND serializes repeated follow-ups.
+  static Future<void> schedulePendingFollowUp() async {
+    final personalEnabled = await _secureStorage.read(key: _enabledKey) == 'true';
+    final centralEnabled = await _secureStorage.read(key: _centralEnabledKey) == 'true';
+    if (!personalEnabled && !centralEnabled) return;
+    final rows = await AppDatabase.instance.query(
+      'settings', columns: ['key', 'value'],
+      where: "key IN ('backup_dirty_since_utc','central_backup_dirty_since_utc')",
+    );
+    final dates = rows
+        .where((row) =>
+            (personalEnabled && row['key'] == 'backup_dirty_since_utc') ||
+            (centralEnabled && row['key'] == 'central_backup_dirty_since_utc'))
+        .map((row) => DateTime.tryParse('${row['value'] ?? ''}'))
+        .whereType<DateTime>()
+        .toList();
+    if (dates.isEmpty) return;
+    dates.sort((a, b) => a.compareTo(b));
+    final remaining = const AutomaticBackupPolicy().interval -
+        DateTime.now().toUtc().difference(dates.first.toUtc());
+    // If a revision changed during upload, retry shortly. If authorization
+    // needs user interaction, the connected periodic safety net remains.
+    final delay = remaining.isNegative
+        ? const Duration(minutes: 15)
+        : remaining;
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+    await Workmanager().registerOneOffTask(
+      automaticDriveBackupFollowUpUniqueName,
+      automaticDriveBackupTask,
+      inputData: uid == null ? null : {'firebaseUid': uid},
+      initialDelay: delay,
+      constraints: Constraints(networkType: NetworkType.connected),
+      existingWorkPolicy: ExistingWorkPolicy.append,
+      backoffPolicy: BackoffPolicy.exponential,
+      backoffPolicyDelay: const Duration(minutes: 1),
+    );
+  }
+
   static Future<void> enablePersonal() async {
     await _secureStorage.delete(key: 'saqia.auto_drive_backup.encryption_password');
     await _secureStorage.write(key: _enabledKey, value: 'true');
@@ -183,6 +241,13 @@ void automaticDriveBackupDispatcher() {
         forceCentral: forceCentral,
         firebaseUidOverride: queuedFirebaseUid,
       );
+      if (completed) {
+        try {
+          await AutomaticDriveBackupScheduler.schedulePendingFollowUp();
+        } catch (_) {
+          // The durable dirty marker and periodic safety net remain available.
+        }
+      }
       if (forceCentral) {
         final latestCentralSuccess = await _secureStorage.read(key: _lastCentralSuccessKey);
         if (latestCentralSuccess != null && latestCentralSuccess != previousCentralSuccess) {
@@ -212,6 +277,36 @@ void automaticDriveBackupDispatcher() {
       return false;
     }
   });
+}
+
+Future<String?> _captureBackupRevision(
+  AppDatabase database, {
+  required String? dirtySinceUtc,
+  required String revisionKey,
+}) async {
+  if (dirtySinceUtc == null) return null;
+  var rows = await database.query(
+    'settings',
+    columns: ['value'],
+    where: 'key=?',
+    whereArgs: [revisionKey],
+    limit: 1,
+  );
+  if (rows.isEmpty) {
+    final now = DateTime.now().toUtc().toIso8601String();
+    await (await database.db).rawInsert(
+      'INSERT OR IGNORE INTO settings (key,value,updated_at) VALUES (?,?,?)',
+      [revisionKey, dirtySinceUtc, now],
+    );
+    rows = await database.query(
+      'settings',
+      columns: ['value'],
+      where: 'key=?',
+      whereArgs: [revisionKey],
+      limit: 1,
+    );
+  }
+  return rows.isEmpty ? null : '${rows.first['value'] ?? ''}';
 }
 
 Future<bool> _runAutomaticDriveBackup({
@@ -254,6 +349,19 @@ Future<bool> _runAutomaticDriveBackup({
   final capturedCentral = refreshedCentralRows.isEmpty
       ? null
       : '${refreshedCentralRows.first['value'] ?? ''}';
+
+  // Backfill revision markers for installations upgraded with an older
+  // pending dirty marker. Future mutations advance the revision every time.
+  final capturedPersonalRevision = await _captureBackupRevision(
+    database,
+    dirtySinceUtc: capturedPersonal,
+    revisionKey: 'backup_dirty_revision_utc',
+  );
+  final capturedCentralRevision = await _captureBackupRevision(
+    database,
+    dirtySinceUtc: capturedCentral,
+    revisionKey: 'central_backup_revision_utc',
+  );
   final nowUtc = DateTime.now().toUtc();
   final personalDue = personalEnabled && !forceCentral && capturedPersonal != null &&
       const AutomaticBackupPolicy().isDue(
@@ -352,7 +460,10 @@ Future<bool> _runAutomaticDriveBackup({
         token: driveToken, file: snapshot, systemType: systemType,
         stationName: stationName, stationUuid: stationUuid,
       );
-      await database.clearBackupDirtyIfUnchanged(capturedPersonal);
+      await database.clearBackupDirtyIfUnchanged(
+        capturedPersonal,
+        capturedRevisionUtc: capturedPersonalRevision,
+      );
       await database.insert('backup_records', {
         'path': 'Google Drive personal: ${uploaded['id']}',
         'created_at': DateTime.now().toUtc().toIso8601String(),
@@ -372,7 +483,10 @@ Future<bool> _runAutomaticDriveBackup({
         systemType: systemType,
         stationName: stationName,
       );
-      await database.clearCentralBackupDirtyIfUnchanged(capturedCentral);
+      await database.clearCentralBackupDirtyIfUnchanged(
+        capturedCentral,
+        capturedRevisionUtc: capturedCentralRevision,
+      );
       await database.insert('backup_records', {
         'path': 'Google Drive central Apps Script: ${uploaded['fileId']}',
         'created_at': DateTime.now().toUtc().toIso8601String(),
