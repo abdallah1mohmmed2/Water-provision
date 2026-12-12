@@ -40,12 +40,29 @@ class AutomaticDriveBackupScheduler {
     await register();
   }
 
-  /// Runs both configured destinations immediately after the user confirms
-  /// saving on exit. The normal three-hour eligibility window is bypassed.
-  static Future<bool> backupNow() => _runAutomaticDriveBackup(
-        forceCentral: true,
-        forcePersonal: true,
+  /// Runs the central backup and, when a Google account is already linked,
+  /// the personal Drive backup after the user confirms saving on exit.
+  /// This is independent of the personal three-hour toggle: linking Drive is
+  /// sufficient for the one-time exit backup, but no account is requested.
+  static Future<bool> backupNow() async {
+    var personalLinked = false;
+    try {
+      final google = GoogleSignIn.instance;
+      await google.initialize(
+        serverClientId: PersonalDriveAuthorization.webClientId,
       );
+      final lightweight = google.attemptLightweightAuthentication();
+      final account = lightweight == null ? null : await lightweight;
+      personalLinked = account != null;
+    } catch (_) {
+      // No existing lightweight Google session: central backup can still run.
+    }
+    final personalEnabled = await isPersonalEnabled();
+    return _runAutomaticDriveBackup(
+      forceCentral: true,
+      forcePersonal: personalEnabled || personalLinked,
+    );
+  }
   /// Re-queues a due check from the persisted first-dirty time. This one-off
   /// task is unique, survives reboot, and waits for connectivity.
   static Future<void> register() async {
@@ -377,7 +394,8 @@ Future<bool> _runAutomaticDriveBackup({
     revisionKey: 'central_backup_revision_utc',
   );
   final nowUtc = DateTime.now().toUtc();
-  final personalDue = personalEnabled && capturedPersonal != null &&
+  final personalDue = (personalEnabled || forcePersonal) &&
+      capturedPersonal != null &&
       (forcePersonal || (!forceCentral &&
           const AutomaticBackupPolicy().isDue(
             dirtySinceUtc: DateTime.tryParse(capturedPersonal), nowUtc: nowUtc,
