@@ -31,8 +31,21 @@ const _centralRequestErrorKey = 'saqia.auto_central_backup.request_error';
 class AutomaticDriveBackupScheduler {
   static Future<void> initializeAndSchedule() async {
     await Workmanager().initialize(automaticDriveBackupDispatcher);
+    // Central backup is enabled by default on new and upgraded installs.
+    // An explicit user opt-out ('false') is always respected.
+    final centralPreference = await _secureStorage.read(key: _centralEnabledKey);
+    if (centralPreference == null) {
+      await _secureStorage.write(key: _centralEnabledKey, value: 'true');
+    }
     await register();
   }
+
+  /// Runs both configured destinations immediately after the user confirms
+  /// saving on exit. The normal three-hour eligibility window is bypassed.
+  static Future<bool> backupNow() => _runAutomaticDriveBackup(
+        forceCentral: true,
+        forcePersonal: true,
+      );
   /// Re-queues a due check from the persisted first-dirty time. This one-off
   /// task is unique, survives reboot, and waits for connectivity.
   static Future<void> register() async {
@@ -311,6 +324,7 @@ Future<String?> _captureBackupRevision(
 
 Future<bool> _runAutomaticDriveBackup({
   bool forceCentral = false,
+  bool forcePersonal = false,
   String? firebaseUidOverride,
 }) async {
   if (!Platform.isAndroid) return true;
@@ -363,10 +377,11 @@ Future<bool> _runAutomaticDriveBackup({
     revisionKey: 'central_backup_revision_utc',
   );
   final nowUtc = DateTime.now().toUtc();
-  final personalDue = personalEnabled && !forceCentral && capturedPersonal != null &&
-      const AutomaticBackupPolicy().isDue(
-        dirtySinceUtc: DateTime.tryParse(capturedPersonal), nowUtc: nowUtc,
-      );
+  final personalDue = personalEnabled && capturedPersonal != null &&
+      (forcePersonal || (!forceCentral &&
+          const AutomaticBackupPolicy().isDue(
+            dirtySinceUtc: DateTime.tryParse(capturedPersonal), nowUtc: nowUtc,
+          )));
   final centralDue = (centralEnabled || forceCentral) && capturedCentral != null &&
       (forceCentral || const AutomaticBackupPolicy().isDue(
         dirtySinceUtc: DateTime.tryParse(capturedCentral), nowUtc: nowUtc,
