@@ -40,12 +40,8 @@ class AutomaticDriveBackupScheduler {
     await register();
   }
 
-  /// Runs the central backup and, when a Google account is already linked,
-  /// the personal Drive backup after the user confirms saving on exit.
-  /// This is independent of the personal three-hour toggle: linking Drive is
-  /// sufficient for the one-time exit backup, but no account is requested.
-  static Future<bool> backupNow() async {
-    var personalLinked = false;
+  /// Detects an already-linked Google account without showing an account picker.
+  static Future<bool> isPersonalDriveLinked() async {
     try {
       final google = GoogleSignIn.instance;
       await google.initialize(
@@ -53,11 +49,37 @@ class AutomaticDriveBackupScheduler {
       );
       final lightweight = google.attemptLightweightAuthentication();
       final account = lightweight == null ? null : await lightweight;
-      personalLinked = account != null;
+      return account != null;
     } catch (_) {
-      // No existing lightweight Google session: central backup can still run.
+      return false;
     }
+  }
+
+  /// A personal dirty marker is relevant at exit only when personal Drive is
+  /// enabled or already linked. The central marker always counts because
+  /// central backup is the app's default destination.
+  static Future<bool> hasPendingBackup() async {
+    final rows = await AppDatabase.instance.query(
+      'settings',
+      columns: ['key'],
+      where: "key IN ('backup_dirty_since_utc','central_backup_dirty_since_utc')",
+    );
+    final centralPending = rows.any(
+      (row) => row['key'] == 'central_backup_dirty_since_utc',
+    );
+    if (centralPending) return true;
+    final personalPending = rows.any(
+      (row) => row['key'] == 'backup_dirty_since_utc',
+    );
+    if (!personalPending) return false;
+    return await isPersonalEnabled() || await isPersonalDriveLinked();
+  }
+
+  /// Runs the central backup and, when Google Drive is already linked, the
+  /// personal backup after the user confirms. No account picker is shown.
+  static Future<bool> backupNow() async {
     final personalEnabled = await isPersonalEnabled();
+    final personalLinked = await isPersonalDriveLinked();
     return _runAutomaticDriveBackup(
       forceCentral: true,
       forcePersonal: personalEnabled || personalLinked,
