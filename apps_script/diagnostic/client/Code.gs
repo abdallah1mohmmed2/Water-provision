@@ -49,12 +49,17 @@ function testCentralBackupUpload() {
   }
 
   const configuredName = props.getProperty('DIAGNOSTIC_FILE_NAME');
-  const fileName = String(configuredName || file.getName()).trim();
-  if (!/^(?:base_snapshot|base_[\p{L}\p{N}][\p{L}\p{N}._-]{0,80}|archive_[\p{L}\p{N}][\p{L}\p{N}._-]{0,120})\.saqia$/u.test(fileName)) {
-    throw new Error(
-      'The bridge accepts .saqia names only (base_snapshot.saqia, base_<station>.saqia, or archive_<name>.saqia). The file was not renamed or modified.'
-    );
+  const sourceFileName = String(configuredName || file.getName()).trim();
+  if (!sourceFileName.toLowerCase().endsWith('.saqia')) {
+    throw new Error('The selected Drive file must have a .saqia extension. The file was not renamed or modified.');
   }
+
+  // The diagnostic bridge accepts only canonical backup names. Preserve the
+  // original Drive filename and bytes; normalize only the request filename.
+  const acceptedName = /^(?:base_snapshot|base_[\\p{L}\\p{N}][\\p{L}\\p{N}._-]{0,80}|archive_[\\p{L}\\p{N}][\\p{L}\\p{N}._-]{0,120})\\.saqia$/u;
+  const fileName = acceptedName.test(sourceFileName)
+    ? sourceFileName
+    : 'base_diagnostic_' + driveFileId + '.saqia';
 
   const digest = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, bytes);
   const sha256 = digest.map(function (b) {
@@ -73,7 +78,8 @@ function testCentralBackupUpload() {
 
   console.log(JSON.stringify({
     event: 'diagnostic_upload_started',
-    fileName: fileName,
+    sourceFileName: sourceFileName,
+    bridgeFileName: fileName,
     sizeBytes: bytes.length,
     sha256: sha256,
     systemType: systemType
@@ -108,6 +114,7 @@ function testCentralBackupUpload() {
     code: result.code || null,
     stage: result.stage || null,
     requestId: result.requestId || null,
+    sourceFileName: sourceFileName,
     fileName: result.fileName || fileName,
     sizeBytes: result.sizeBytes || bytes.length,
     verified: result.verified === true,
