@@ -95,11 +95,30 @@ class MessageTemplateService {
     final knownFields = availableFields(key, systemType: systemType);
     final hideAccountRows = partyType == 'worker' || partyType == 'partner';
     if (hideAccountRows && template.trim().isNotEmpty) {
-      const hiddenPartyFields = {'الرصيد السابق', 'الرصيد الحالي', 'المتبقي من السقاية'};
+      const hiddenPartyFields = {
+        'الرصيد السابق',
+        'الرصيد الحالي',
+        'المتبقي من السقاية',
+        'السعر السابق',
+        'السعر الحالي',
+        'المبلغ المتبقي',
+        'الرصيد المتبقي',
+        'المتبقي',
+      };
+      const hiddenPartyLabels = [
+        'الرصيد السابق',
+        'الرصيد الحالي',
+        'المتبقي من السقاية',
+        'السعر السابق',
+        'السعر الحالي',
+        'المبلغ المتبقي',
+        'الرصيد المتبقي',
+      ];
       template = template.split('\n').where((line) {
         final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line)
             .map((match) => match.group(1)!.trim());
-        return !tokens.any(hiddenPartyFields.contains);
+        return !tokens.any(hiddenPartyFields.contains) &&
+            !hiddenPartyLabels.any(line.contains);
       }).join('\n');
     }
     final fuelSelected = dieselSourceSelected ?? systemType == 'diesel';
