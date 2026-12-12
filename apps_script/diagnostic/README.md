@@ -32,3 +32,27 @@ The diagnostic endpoint is deliberately not connected to the installed applicati
 ## Automated test client
 
 A separate Apps Script client is available in [client/](./client/). It reads a selected backup copy from Google Drive, computes SHA-256, and sends the exact `upload` JSON contract to the diagnostic URL. Follow [client setup instructions](./client/README.md). The client must be deployed as a separate Apps Script project and must never be configured with the production endpoint.
+
+## Reading server-side failures without opening Web App execution details
+
+The diagnostic bridge is isolated from production. Its error response includes a
+sanitized `diagnosticDetails` object (error name, message, and a shortened stack)
+so the separate diagnostic client can print the server exception in its own
+`testCentralBackupUpload` execution log. UID values, common API-key patterns,
+long opaque IDs, and URLs are redacted.
+
+After updating from GitHub:
+
+1. Replace the entire contents of `Code.gs` in the separate diagnostic bridge
+   Apps Script project with `apps_script/diagnostic/Code.gs`.
+2. Save, then open **Deploy → Manage deployments**, edit the existing diagnostic
+   Web App deployment, select **New version**, and deploy. Keep the same /exec URL.
+3. Replace the entire contents of `Code.gs` in the separate diagnostic client
+   project with `apps_script/diagnostic/client/Code.gs`, then save. The client
+   project does not need a Web App deployment.
+4. Run `testCentralBackupUpload` once. Read the `diagnostic_upload_result`
+   console entry in the client execution log; inspect `diagnosticMessage` and
+   `diagnosticStack`.
+
+This diagnostic response detail must never be copied into or enabled on the
+production backup bridge.
