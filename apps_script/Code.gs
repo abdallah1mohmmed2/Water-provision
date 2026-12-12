@@ -188,14 +188,18 @@ function decodeBackup_(value) {
   const maxBase64Length = Math.ceil(CONFIG.maxUploadBytes / 3) * 4;
   if (value.length > maxBase64Length) throw new Error('BACKUP_TOO_LARGE');
 
-  // Accept canonical RFC 4648 Base64 only: no whitespace, URL-safe alphabet,
-  // misplaced padding, omitted padding, or trailing garbage.
-  if (value.length % 4 !== 0 ||
-      !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
+  // Validate Base64 in linear time. Avoid a nested/repeated regex here:
+  // Apps Script's regex engine can overflow its call stack on multi-megabyte payloads.
+  if (value.length % 4 !== 0 || /[^A-Za-z0-9+/=]/.test(value)) {
     throw new Error('INVALID_BASE64');
   }
 
+  const firstPadding = value.indexOf('=');
   const padding = value.endsWith('==') ? 2 : (value.endsWith('=') ? 1 : 0);
+  if ((padding === 0 && firstPadding !== -1) ||
+      (padding > 0 && firstPadding !== value.length - padding)) {
+    throw new Error('INVALID_BASE64');
+  }
   const estimatedBytes = (value.length / 4) * 3 - padding;
   if (estimatedBytes <= 0) throw new Error('EMPTY_BACKUP');
   if (estimatedBytes > CONFIG.maxUploadBytes) throw new Error('BACKUP_TOO_LARGE');
