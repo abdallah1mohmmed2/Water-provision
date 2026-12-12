@@ -1434,17 +1434,32 @@ class AccountingService {
           set['third_type_cross_source_overlap_enabled'] == 'true';
       final overlap = crossSourceOverlapEnabled
           ? await tx.rawQuery(
-              "SELECT id FROM irrigations WHERE pump_id=? AND status!='cancelled' AND system_type='equivalent_hybrid' AND (hybrid_source=? OR hybrid_source IS NULL) AND start_datetime<? AND end_datetime>? LIMIT 1",
+              "SELECT i.id,COALESCE(b.name,w.name,p.name,'غير محدد') party_name "
+              "FROM irrigations i "
+              "LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id "
+              "LEFT JOIN workers w ON w.id=i.worker_id "
+              "LEFT JOIN partners p ON p.id=i.partner_id "
+              "WHERE i.pump_id=? AND i.status!='cancelled' AND i.system_type='equivalent_hybrid' "
+              "AND (i.hybrid_source=? OR i.hybrid_source IS NULL) "
+              "AND i.start_datetime<? AND i.end_datetime>? LIMIT 1",
               [pumpId, hybridSource, endDt.toIso8601String(), start.toIso8601String()],
             )
           : await tx.rawQuery(
-              "SELECT id FROM irrigations WHERE pump_id=? AND status!='cancelled' AND start_datetime<? AND end_datetime>? LIMIT 1",
+              "SELECT i.id,COALESCE(b.name,w.name,p.name,'غير محدد') party_name "
+              "FROM irrigations i "
+              "LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id "
+              "LEFT JOIN workers w ON w.id=i.worker_id "
+              "LEFT JOIN partners p ON p.id=i.partner_id "
+              "WHERE i.pump_id=? AND i.status!='cancelled' "
+              "AND i.start_datetime<? AND i.end_datetime>? LIMIT 1",
               [pumpId, runtimeEndDt.toIso8601String(), start.toIso8601String()],
             );
       if (overlap.isNotEmpty) {
-        throw StateError(crossSourceOverlapEnabled
-            ? 'يوجد تعارض زمني مع سقاية من المصدر نفسه'
-            : 'يوجد تعارض زمني على المضخة');
+        final conflict = overlap.first;
+        throw StateError(
+          'لا يمكن تسجيل السقاية؛ يوجد تداخل مع سقاية ${conflict['party_name']} '
+          '(رقم ${conflict['id']}). راجع وقت السقاية السابقة.',
+        );
       }
       final minDays = int.tryParse(set['min_wait_days'] ?? '3') ?? 3;
       final override = partyType == 'beneficiary'
@@ -3594,18 +3609,33 @@ class AccountingService {
       final hybridSource = '${old['hybrid_source'] ?? ''}';
       final overlap = crossSourceOverlapEnabled
           ? await tx.rawQuery(
-              "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND system_type='equivalent_hybrid' AND (hybrid_source=? OR hybrid_source IS NULL) AND start_datetime<? AND end_datetime>? LIMIT 1",
+              "SELECT i.id,i.start_datetime,i.end_datetime,COALESCE(b.name,w.name,p.name,'غير محدد') party_name "
+              "FROM irrigations i "
+              "LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id "
+              "LEFT JOIN workers w ON w.id=i.worker_id "
+              "LEFT JOIN partners p ON p.id=i.partner_id "
+              "WHERE i.id<>? AND i.pump_id=? AND i.status!='cancelled' "
+              "AND i.system_type='equivalent_hybrid' AND (i.hybrid_source=? OR i.hybrid_source IS NULL) "
+              "AND i.start_datetime<? AND i.end_datetime>? LIMIT 1",
               [id, old['pump_id'], hybridSource, end.toIso8601String(), start.toIso8601String()],
             )
           : await tx.rawQuery(
-              "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND start_datetime<? AND end_datetime>? LIMIT 1",
+              "SELECT i.id,i.start_datetime,i.end_datetime,COALESCE(b.name,w.name,p.name,'غير محدد') party_name "
+              "FROM irrigations i "
+              "LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id "
+              "LEFT JOIN workers w ON w.id=i.worker_id "
+              "LEFT JOIN partners p ON p.id=i.partner_id "
+              "WHERE i.id<>? AND i.pump_id=? AND i.status!='cancelled' "
+              "AND i.start_datetime<? AND i.end_datetime>? LIMIT 1",
               [id, old['pump_id'], end.toIso8601String(), start.toIso8601String()],
             );
       if (overlap.isNotEmpty) {
         final conflict = overlap.first;
-        throw StateError(crossSourceOverlapEnabled
-            ? 'يتعارض الوقت المحدد مع سقاية من المصدر نفسه رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}.'
-            : 'يتعارض الوقت المحدد مع السقاية رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}. اختر وقتًا لا يتداخل معها.');
+        throw StateError(
+          'يتعارض الوقت المحدد مع سقاية ${conflict['party_name']} '
+          '(رقم ${conflict['id']}) من ${conflict['start_datetime']} '
+          'إلى ${conflict['end_datetime']}. اختر وقتًا آخر.',
+        );
       }
       final rounding = cfg['rounding'] ?? 'nearest';
       final partialHour = cfg['partial_hour'] != 'false';
