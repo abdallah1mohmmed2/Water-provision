@@ -1159,9 +1159,14 @@ class AppDatabase {
   Future<int> delete(String table, String where, List<Object?> args) async =>
       transaction((tx) => tx.delete(table, where: where, whereArgs: args));
 
-  /// Clears the pending backup marker only if it still matches the snapshot
-  /// captured before upload. A concurrent business edit therefore stays queued.
-  Future<bool> clearBackupDirtyIfUnchanged(String capturedUtc) async {
+  /// Clears a backup marker only when both the first-dirty timestamp and
+  /// the latest-mutation revision still match the values captured for upload.
+  /// The revision changes on every business edit without postponing the
+  /// three-hour window, so edits during snapshot/upload cannot be lost.
+  Future<bool> clearBackupDirtyIfUnchanged(
+    String capturedUtc, {
+    String? capturedRevisionUtc,
+  }) async {
     final database = await db;
     return database.transaction((tx) async {
       final rows = await tx.query(
@@ -1172,18 +1177,40 @@ class AppDatabase {
         limit: 1,
       );
       if (rows.isEmpty || rows.first['value'] != capturedUtc) return false;
-      final removed = await tx.delete(
+      if (capturedRevisionUtc != null) {
+        final revisions = await tx.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: ['backup_dirty_revision_utc'],
+          limit: 1,
+        );
+        if (revisions.isEmpty || revisions.first['value'] != capturedRevisionUtc) {
+          return false;
+        }
+      }
+      await tx.delete(
         'settings',
         where: 'key=? AND value=?',
         whereArgs: ['backup_dirty_since_utc', capturedUtc],
       );
-      return removed == 1;
+      if (capturedRevisionUtc != null) {
+        await tx.delete(
+          'settings',
+          where: 'key=? AND value=?',
+          whereArgs: ['backup_dirty_revision_utc', capturedRevisionUtc],
+        );
+      }
+      return true;
     });
   }
 
-  /// Clears the central backup marker only after the central bridge confirms
-  /// the uploaded encrypted file and only if no newer business change occurred.
-  Future<bool> clearCentralBackupDirtyIfUnchanged(String capturedUtc) async {
+  /// The central destination has its own revision so a personal Drive success
+  /// can never clear central work, or vice versa.
+  Future<bool> clearCentralBackupDirtyIfUnchanged(
+    String capturedUtc, {
+    String? capturedRevisionUtc,
+  }) async {
     final database = await db;
     return database.transaction((tx) async {
       final rows = await tx.query(
@@ -1194,12 +1221,31 @@ class AppDatabase {
         limit: 1,
       );
       if (rows.isEmpty || rows.first['value'] != capturedUtc) return false;
-      final removed = await tx.delete(
+      if (capturedRevisionUtc != null) {
+        final revisions = await tx.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: ['central_backup_revision_utc'],
+          limit: 1,
+        );
+        if (revisions.isEmpty || revisions.first['value'] != capturedRevisionUtc) {
+          return false;
+        }
+      }
+      await tx.delete(
         'settings',
         where: 'key=? AND value=?',
         whereArgs: ['central_backup_dirty_since_utc', capturedUtc],
       );
-      return removed == 1;
+      if (capturedRevisionUtc != null) {
+        await tx.delete(
+          'settings',
+          where: 'key=? AND value=?',
+          whereArgs: ['central_backup_revision_utc', capturedRevisionUtc],
+        );
+      }
+      return true;
     });
   }
 
@@ -1259,6 +1305,20 @@ class AppDatabase {
             'updated_at': changedAt,
           }, conflictAlgorithm: ConflictAlgorithm.ignore);
         }
+
+        // Revisions advance on EVERY business mutation while first-dirty
+        // timestamps remain stable. This closes the race where an edit during
+        // upload used to be cleared together with the older snapshot.
+        await tx.insert('settings', {
+          'key': 'backup_dirty_revision_utc',
+          'value': changedAt,
+          'updated_at': changedAt,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        await tx.insert('settings', {
+          'key': 'central_backup_revision_utc',
+          'value': changedAt,
+          'updated_at': changedAt,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
       }
       irrigationChanged = (await tx.rawQuery(
         "SELECT 1 FROM sync_change_log WHERE table_name='irrigations' AND operation!='noop' LIMIT 1",
