@@ -50,7 +50,7 @@ class AutomaticDriveBackupScheduler {
       frequency: const Duration(hours: 3),
       initialDelay: const Duration(hours: 3),
       constraints: Constraints(networkType: NetworkType.connected),
-      existingPeriodicWorkPolicy: ExistingPeriodicWorkPolicy.update,
+      existingWorkPolicy: ExistingPeriodicWorkPolicy.update,
       backoffPolicy: BackoffPolicy.exponential,
       backoffPolicyDelay: const Duration(minutes: 1),
     );
