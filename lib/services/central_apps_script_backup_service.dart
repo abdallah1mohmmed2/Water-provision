@@ -130,9 +130,16 @@ class CentralAppsScriptBackupApi {
       operation: 'رفع النسخة',
     );
     if (decoded['status'] != 'success') {
+      final stage = decoded['stage'] is String ? decoded['stage'] as String : null;
+      final requestId = decoded['requestId'] is String ? decoded['requestId'] as String : null;
+      final diagnostic = [
+        if (stage != null && stage.isNotEmpty) 'المرحلة: $stage',
+        if (requestId != null && requestId.isNotEmpty) 'رقم التشخيص: $requestId',
+      ].join(' — ');
       throw CentralAppsScriptBackupException(
         '${decoded['code'] ?? 'UPLOAD_FAILED'}',
-        'رفض جسر النسخ المركزي الطلب: ${decoded['message'] ?? 'استجابة غير صالحة'}',
+        'رفض جسر النسخ المركزي الطلب: ${decoded['message'] ?? 'استجابة غير صالحة'}'
+            '${diagnostic.isEmpty ? '' : ' ($diagnostic)'}',
       );
     }
     final fileId = decoded['fileId'];
