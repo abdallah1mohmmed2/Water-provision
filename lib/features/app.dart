@@ -4785,6 +4785,9 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
       return;
     }
     final fuelRate = TextEditingController(text: '');
+    final partnerHourlyRate = TextEditingController();
+    final partnerHourlyRate = TextEditingController();
+    final partnerHourlyRate = TextEditingController();
     final customHourly = TextEditingController();
     final customSolarHourly = TextEditingController();
     final customDieselHourly = TextEditingController();
@@ -4815,6 +4818,9 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
             hintText: 'رقم التواصل',
           ),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)')),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)')),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يحل محل سعر الساعة العادي عند احتساب قيمة السقاية')),
           const ListTile(title: Text('السعر الخاص بالمستفيد (اختياري)')),
           if (hybridEnabled) ...[
             TextField(controller: customSolarHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — شمسي (ريال)')),
@@ -4868,9 +4874,12 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.createBeneficiary(
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
+          partnerHourlyRate: int.tryParse(partnerHourlyRate.text.trim()),
+          partnerHourlyRate: int.tryParse(partnerHourlyRate.text.trim()),
           customHourlyRate: hybridEnabled ? null : int.tryParse(customHourly.text.trim()),
           customSolarHourlyRate: hybridEnabled ? int.tryParse(customSolarHourly.text.trim()) : null,
           customDieselHourlyRate: hybridEnabled ? int.tryParse(customDieselHourly.text.trim()) : null,
+          partnerHourlyRate: int.tryParse(partnerHourlyRate.text.trim()),
           name: n.text,
           phone: p.text,
           jerba: j.text,
@@ -4904,6 +4913,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
     final legacyRate = x['custom_hourly_rate'];
     final customSolarHourly = TextEditingController(text: x['custom_solar_hourly_rate'] == null ? '${legacyRate ?? ''}' : '${x['custom_solar_hourly_rate']}');
     final customDieselHourly = TextEditingController(text: x['custom_diesel_hourly_rate'] == null ? '${legacyRate ?? ''}' : '${x['custom_diesel_hourly_rate']}');
+    final partnerHourlyRate = TextEditingController(text: x['partner_hourly_rate'] == null ? '' : '${x['partner_hourly_rate']}');
     final n = TextEditingController(text: '${x['name']}'),
         p = TextEditingController(text: '${x['phone'] ?? ''}'),
         j = TextEditingController(text: '${x['jerba_number'] ?? ''}'),
@@ -4923,6 +4933,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           ),
           ContactPhoneField(controller: p, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
+          TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يحل محل سعر الساعة العادي عند احتساب قيمة السقاية')),
           const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
           if (hybridEnabled) ...[
             TextField(controller: customSolarHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — شمسي (ريال)')),
@@ -4968,6 +4979,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           'custom_hourly_rate': hybridEnabled ? null : int.tryParse(customHourly.text.trim()),
           'custom_solar_hourly_rate': hybridEnabled ? int.tryParse(customSolarHourly.text.trim()) : null,
           'custom_diesel_hourly_rate': hybridEnabled ? int.tryParse(customDieselHourly.text.trim()) : null,
+          'partner_hourly_rate': int.tryParse(partnerHourlyRate.text.trim()),
           'name': n.text.trim(),
           'phone': p.text,
           'jerba_number': j.text,
@@ -11368,6 +11380,7 @@ class _WorkersState extends State<WorkersPage> {
       return;
     }
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
+    final partnerHourlyRate = TextEditingController(text: x['partner_hourly_rate'] == null ? '' : '${x['partner_hourly_rate']}');
     final n = TextEditingController(text: '${x['name'] ?? ''}'),
         phone = TextEditingController(text: '${x['phone'] ?? ''}'),
         j = TextEditingController(text: '${x['jerba_number'] ?? ''}');
@@ -11393,6 +11406,7 @@ class _WorkersState extends State<WorkersPage> {
                 decoration: const InputDecoration(labelText: 'الاسم'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)')),
               JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               if (hybridSystem) ...[
@@ -11459,6 +11473,7 @@ class _WorkersState extends State<WorkersPage> {
       if (!mounted) return;
       if (!await runGuarded(context, () => widget.r.updateWorker(x['id'] as int, {
         if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
+        'partner_hourly_rate': int.tryParse(partnerHourlyRate.text.trim()),
         'name': n.text.trim(),
         'phone': phone.text,
         'jerba_number': j.text,
@@ -12236,6 +12251,7 @@ class _PartnersState extends State<PartnersPage> {
       return;
     }
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
+    final partnerHourlyRate = TextEditingController(text: x['partner_hourly_rate'] == null ? '' : '${x['partner_hourly_rate']}');
     final n = TextEditingController(text: '${x['name'] ?? ''}'),
         phone = TextEditingController(text: '${x['phone'] ?? ''}'),
         j = TextEditingController(text: '${x['jerba_number'] ?? ''}'),
@@ -12258,6 +12274,7 @@ class _PartnersState extends State<PartnersPage> {
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
               JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)')),
               DropdownButtonFormField<String>(
                 initialValue: mode,
                 items: const [
@@ -12307,6 +12324,7 @@ class _PartnersState extends State<PartnersPage> {
       if (!mounted) return;
       if (!await runGuarded(context, () => widget.r.updatePartner(x['id'] as int, {
         if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
+        'partner_hourly_rate': int.tryParse(partnerHourlyRate.text.trim()),
         'name': n.text.trim(),
         'phone': phone.text,
         'jerba_number': j.text,
