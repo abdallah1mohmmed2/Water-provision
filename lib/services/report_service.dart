@@ -1321,6 +1321,7 @@ class ReportService {
         settings['work_price_report_display_special_rate'] == 'true';
     final partialHour = settings['partial_hour'] != 'false';
     int hourlyRate(Map<String, Object?> row) {
+      if (row['beneficiary_price_mode_snapshot'] == 'partner_hourly') return n(row['beneficiary_price_value_snapshot']);
       final type = '${row['system_type'] ?? ''}';
       if (type == 'solar' || (type == 'equivalent_hybrid' && row['hybrid_source'] == 'solar')) {
         return n(row['solar_hourly_rate_snapshot']);
@@ -1343,7 +1344,7 @@ class ReportService {
           : (row['chargeable_minutes'] ?? (n(row['minutes']) - n(row['cloud_minutes']))))
           .clamp(0, 100000000)
           .toInt();
-      if (useSpecialMinuteRate && row['beneficiary_id'] != null) {
+      if (useSpecialMinuteRate && row['beneficiary_id'] != null && row['beneficiary_price_mode_snapshot'] != 'partner_hourly') {
         final savedMinuteRate = n(row['work_minute_rate_snapshot']);
         final minuteRate = savedMinuteRate;
         if (minuteRate > 0) {
