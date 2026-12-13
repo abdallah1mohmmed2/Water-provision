@@ -33,9 +33,9 @@ class SaqiaServer {
   }
 
   // Keep the personal hourly tariff available on older central-server databases.
-  // The value is master data and must be accepted for both workers and partners.
+  // The value is master data for beneficiaries, workers, and partners.
   void _ensurePartyHourlyRateSchema() {
-    for (final table in const ['workers', 'partners']) {
+    for (final table in const ['beneficiaries', 'workers', 'partners']) {
       if (!_hasTable(table)) continue;
       final columns = db.select('PRAGMA table_info($table)')
           .map((row) => row['name']).toSet();
@@ -4144,7 +4144,7 @@ void _applyPartyDieselReceipt({
     if (payload.containsKey('diesel_liters_per_hour')) {
       PartyDieselRate.validate(payload['diesel_liters_per_hour']);
     }
-    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate']) {
+    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate', 'partner_hourly_rate']) {
       final value = payload[key];
       if (value != null && (value is! num || value < 0 || value != value.roundToDouble())) {
         throw StateError('سعر الساعة الخاص غير صالح: $key');
@@ -4279,6 +4279,7 @@ void _applyPartyDieselReceipt({
       'name', 'phone', 'address', 'location', 'jerba_number',
       'area', 'is_needy', 'notes', 'diesel_liters_per_hour',
       'custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate',
+      'partner_hourly_rate',
     };
     for (final financialField in const {
       'opening_balance', 'carried_balance', 'opening_diesel_liters',

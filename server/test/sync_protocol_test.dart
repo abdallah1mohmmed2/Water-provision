@@ -3133,7 +3133,13 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     expect(database.select('SELECT source_affiliation FROM workers WHERE station_id=1').single['source_affiliation'], 'diesel');
   });
 
-  test('personal hourly rate is migrated and synchronized for workers and partners', () async {
+  test('personal hourly rate is migrated and synchronized for beneficiaries, workers and partners', () async {
+    database.execute('''CREATE TABLE IF NOT EXISTS beneficiaries(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      station_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'active'
+    )''');
     database.execute('''CREATE TABLE workers(
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       station_id INTEGER NOT NULL,
@@ -3149,6 +3155,18 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     )''');
 
     final result = await postEvents(stationOneToken, [
+      {
+        'event_id':'c1c1c1c1-1111-4111-8111-c1c1c1c1c1c1',
+        'entity_type':'beneficiaries',
+        'entity_key':'beneficiaries:c2c2c2c2-2222-4222-8222-c2c2c2c2c2c2',
+        'operation':'create',
+        'base_version':0,
+        'payload':{
+          '_global_id':'c2c2c2c2-2222-4222-8222-c2c2c2c2c2c2',
+          'name':'Beneficiary with personal rate',
+          'partner_hourly_rate':750,
+        },
+      },
       {
         'event_id':'a1a1a1a1-1111-4111-8111-a1a1a1a1a1a1',
         'entity_type':'workers',
@@ -3184,6 +3202,8 @@ test('legacy beneficiary rows receive a stable global identity on first API read
       everyElement('accepted'),
       reason: 'مزامنة السعر الشخصي رُفضت: ${result['results']}',
     );
+    expect(database.select(
+      'SELECT partner_hourly_rate FROM beneficiaries WHERE station_id=1').single['partner_hourly_rate'], 750);
     expect(database.select(
       'SELECT partner_hourly_rate FROM workers WHERE station_id=1').single['partner_hourly_rate'], 650);
     expect(database.select(
