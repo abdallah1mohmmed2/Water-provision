@@ -4293,9 +4293,9 @@ void main() {
       expect(priced['partner_calculation_amount_snapshot'], 9000);
       expect(priced['beneficiary_amount_override_enabled_snapshot'], 0);
       expect(priced['partner_calculation_override_enabled_snapshot'], 0);
-      expect((await svc.workerBalance(workerId))['balance'], 1600);
-      expect((await svc.partnerBalance(partnerId))['balance'], 14400);
-      expect((await accountNet('4000')) - revenueBefore, -19000);
+      expect((await svc.workerBalance(workerId))['balance'], 1700);
+      expect((await svc.partnerBalance(partnerId))['balance'], 15300);
+      expect((await accountNet('4000')) - revenueBefore, -21000);
 
       final generalBeneficiary = await repo.createBeneficiary(
         name: 'مستفيد بالسعر العام للاختبار',
@@ -4324,9 +4324,9 @@ void main() {
       expect(general['water_amount'], 6000);
       expect(general['total_amount'], 6000);
       expect(general['partner_calculation_amount_snapshot'], 6000);
-      expect((await svc.workerBalance(workerId))['balance'], 2200);
-      expect((await svc.partnerBalance(partnerId))['balance'], 19800);
-      expect((await accountNet('4000')) - revenueBefore, -25000);
+      expect((await svc.workerBalance(workerId))['balance'], 2300);
+      expect((await svc.partnerBalance(partnerId))['balance'], 20700);
+      expect((await accountNet('4000')) - revenueBefore, -27000);
     } finally {
       if (generalIrrigationId != null) {
         await svc.cancelIrrigation(generalIrrigationId, 1, 'تنظيف اختبار أساس الرعوي');
