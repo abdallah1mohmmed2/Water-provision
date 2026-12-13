@@ -4089,13 +4089,13 @@ class AccountingService {
       if (partyType == 'worker') {
         await tx.insert('worker_transactions', {
           'worker_id': workerId, 'date': start.toIso8601String(), 'type': 'irrigation',
-          'amount': result.totalAmount, 'reference_type': 'irrigation', 'reference_id': id,
+          'amount': editedTotal, 'reference_type': 'irrigation', 'reference_id': id,
           'notes': 'خصم قيمة سقاية من حساب العامل', 'created_by': userId,
         });
       } else if (partyType == 'partner') {
         await tx.insert('partner_transactions', {
           'partner_id': partnerId, 'date': start.toIso8601String(), 'type': 'irrigation',
-          'amount': result.totalAmount, 'ownership_snapshot': null,
+          'amount': editedTotal, 'ownership_snapshot': null,
           'reference_type': 'irrigation', 'reference_id': id,
           'notes': 'خصم قيمة سقاية من حساب الشريك', 'created_by': userId,
         });

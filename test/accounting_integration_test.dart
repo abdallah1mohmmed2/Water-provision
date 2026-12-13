@@ -4171,6 +4171,12 @@ void main() {
       expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
       expect(special['partner_calculation_override_enabled_snapshot'], 1);
       expect(special['beneficiary_price_mode_snapshot'], 'solar_hourly');
+      final invoiceReport = await StationRepository(db).report('invoices', beneficiaryId: specialBeneficiary, systemType: 'equivalent_hybrid');
+      final invoiceRow = invoiceReport.singleWhere((row) => row['invoice_id'] == specialIrrigationId);
+      expect(invoiceRow['total_amount'], 10000);
+      expect(invoiceRow['partner_calculation_amount_snapshot'], 7000);
+      expect(invoiceRow['beneficiary_amount_override_enabled_snapshot'], 1);
+      expect(invoiceRow['partner_calculation_override_enabled_snapshot'], 1);
       expect((await accountNet('4000')) - revenueBefore, -10000);
       expect((await svc.workerBalance(workerId))['balance'], 700);
       expect((await svc.partnerBalance(partnerId))['balance'], 6300);

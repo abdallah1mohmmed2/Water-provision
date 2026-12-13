@@ -14969,8 +14969,10 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
   int get totalPaid =>
       visible.fold<int>(0, (sum, row) => sum + _n(row['paid_amount'])) +
       (hybridSourceFilter == 'all' ? standaloneReceiptTotal : 0);
-  int get totalWorkBasis =>
-      visible.fold<int>(0, (sum, row) => sum + _hourlyAmount(row, beforeCloud: false));
+  int get totalWorkBasis => visible.fold<int>(0, (sum, row) =>
+      sum + (_n(row['partner_calculation_override_enabled_snapshot']) == 1
+          ? _n(row['partner_calculation_amount_snapshot'])
+          : _hourlyAmount(row, beforeCloud: false)));
   // The operational surplus is an immutable historical invoice snapshot.
   // A report display switch must never fabricate or erase that surplus.
   int get totalWorkDifference => visible.fold<int>(
