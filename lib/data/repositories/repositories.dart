@@ -253,9 +253,11 @@ class StationRepository {
     int? customHourlyRate,
     int? customSolarHourlyRate,
     int? customDieselHourlyRate,
+    int? partnerHourlyRate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (customHourlyRate != null && customHourlyRate < 0) throw ArgumentError('سعر الساعة الخاص لا يمكن أن يكون سالبًا');
+    if (partnerHourlyRate != null && partnerHourlyRate < 0) throw ArgumentError('سعر الساعة الخاص بالشركاء لا يمكن أن يكون سالبًا');
     if (name.trim().isEmpty) throw ArgumentError('اسم المستفيد مطلوب');
     if (serverSessionActive &&
         (opening != 0 || carried != 0 || openingDiesel != 0)) {
@@ -276,6 +278,7 @@ class StationRepository {
         'custom_hourly_rate': customHourlyRate,
         'custom_solar_hourly_rate': customSolarHourlyRate,
         'custom_diesel_hourly_rate': customDieselHourlyRate,
+        'partner_hourly_rate': partnerHourlyRate,
         'is_needy': needy ? 1 : 0,
         'opening_balance': opening,
         'carried_balance': carried,
@@ -319,6 +322,7 @@ class StationRepository {
     'custom_hourly_rate',
     'custom_solar_hourly_rate',
     'custom_diesel_hourly_rate',
+    'partner_hourly_rate',
     'name',
     'phone',
     'address',
@@ -339,7 +343,7 @@ class StationRepository {
     if (values.containsKey('diesel_liters_per_hour')) {
       PartyDieselRate.validate(values['diesel_liters_per_hour']);
     }
-    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate']) {
+    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate', 'partner_hourly_rate']) {
       final value = values[key];
       if (values.containsKey(key) && value != null && (value is! num || value < 0 || value != value.roundToDouble())) {
         throw ArgumentError('السعر الخاص يجب أن يكون عددًا صحيحًا موجبًا أو صفرًا');
@@ -1736,8 +1740,10 @@ class StationRepository {
     double? dieselPercentageRate,
     String? jerba,
     DateTime? entitlementStartDate,
+    int? partnerHourlyRate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
+    if (partnerHourlyRate != null && partnerHourlyRate < 0) throw ArgumentError('سعر الساعة الخاص بالشركاء لا يمكن أن يكون سالبًا');
     if (name.trim().isEmpty) throw ArgumentError('اسم العامل مطلوب');
     if (!{'fixed', 'hourly', 'percentage'}.contains(payType)) {
       throw ArgumentError('نوع أجر العامل غير صالح');
@@ -1776,6 +1782,7 @@ class StationRepository {
         'station_id': stationId,
         'name': name.trim(),
         'diesel_liters_per_hour': dieselLitersPerHour,
+        'partner_hourly_rate': partnerHourlyRate,
         'phone': phone,
         'jerba_number': jerba,
         'job_title': title,
@@ -1812,12 +1819,14 @@ class StationRepository {
 
   static const Set<String> _workerEditable = {
     'diesel_liters_per_hour',
+    'partner_hourly_rate',
     'jerba_number',
     'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate',
     'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'notes',
   };
   static const Set<String> _partnerEditable = {
     'diesel_liters_per_hour',
+    'partner_hourly_rate',
     'jerba_number',
     'name', 'phone', 'ownership_mode', 'shares_count', 'ownership_percentage',
     'notes',
@@ -1827,6 +1836,8 @@ class StationRepository {
     if (values.containsKey('diesel_liters_per_hour')) {
       PartyDieselRate.validate(values['diesel_liters_per_hour']);
     }
+    final partnerRate = values['partner_hourly_rate'];
+    if (values.containsKey('partner_hourly_rate') && partnerRate != null && (partnerRate is! num || partnerRate < 0 || partnerRate != partnerRate.roundToDouble())) throw ArgumentError('سعر الساعة الخاص بالشركاء غير صالح');
     final unknown = values.keys.where((k) => !_workerEditable.contains(k));
     if (unknown.isNotEmpty) throw ArgumentError('حقول غير قابلة للتعديل: ${unknown.join('، ')}');
     if (values.containsKey('name') && '${values['name']}'.trim().isEmpty) {
@@ -2002,8 +2013,10 @@ class StationRepository {
     double? dieselLitersPerHour,
     String? jerba,
     DateTime? entitlementStartDate,
+    int? partnerHourlyRate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
+    if (partnerHourlyRate != null && partnerHourlyRate < 0) throw ArgumentError('سعر الساعة الخاص بالشركاء لا يمكن أن يكون سالبًا');
     if (name.trim().isEmpty) throw ArgumentError('اسم الشريك مطلوب');
     if (!{'shares','percentage'}.contains(mode)) throw ArgumentError('طريقة توزيع الشريك غير صالحة');
     if (mode == 'shares' &&
@@ -2027,6 +2040,7 @@ class StationRepository {
         'station_id': stationId,
         'name': name.trim(),
         'diesel_liters_per_hour': dieselLitersPerHour,
+        'partner_hourly_rate': partnerHourlyRate,
         'phone': phone,
         'jerba_number': jerba,
         'ownership_mode': mode,
@@ -2060,6 +2074,8 @@ class StationRepository {
     if (values.containsKey('diesel_liters_per_hour')) {
       PartyDieselRate.validate(values['diesel_liters_per_hour']);
     }
+    final partnerRate = values['partner_hourly_rate'];
+    if (values.containsKey('partner_hourly_rate') && partnerRate != null && (partnerRate is! num || partnerRate < 0 || partnerRate != partnerRate.roundToDouble())) throw ArgumentError('سعر الساعة الخاص بالشركاء غير صالح');
     final unknown = values.keys.where((k) => !_partnerEditable.contains(k));
     if (unknown.isNotEmpty) throw ArgumentError('حقول غير قابلة للتعديل: ${unknown.join('، ')}');
     if (values.containsKey('name') && '${values['name']}'.trim().isEmpty) {
