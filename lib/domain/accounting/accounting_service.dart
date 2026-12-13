@@ -1536,10 +1536,9 @@ class AccountingService {
               : calc.waterAmount;
       final billedWater = beneficiaryAmountOverride ?? standardBilledWater;
       final totalCharged = billedWater;
-      // Partner and worker entitlements always use the main system tariff
-      // captured for this irrigation, never a manually entered partner amount
-      // or the beneficiary's individual tariff. Cap the basis at the amount
-      // actually billed so distributions cannot exceed irrigation revenue.
+      // Partner/worker entitlements use the station tariff by default. The
+      // per-party partner hourly rate overrides only this calculation basis;
+      // beneficiary-specific tariffs and the amount billed remain independent.
       // The per-party partner hourly rate changes only the revenue basis used
       // for worker/partner entitlements. It must never reprice the amount billed
       // to the beneficiary/worker/partner for this irrigation.

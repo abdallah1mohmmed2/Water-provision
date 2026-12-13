@@ -4359,5 +4359,210 @@ void main() {
   });
 
 
+  test('سعر الساعة الخاص بالشركاء يستبدل أساس الإيرادات فقط للأطراف الثلاثة ويحفظ تاريخيًا', () async {
+    final stationId = await svc.currentStationId();
+    final settings = await svc.settings();
+    final pumpId = int.parse(settings['selected_pump_id']!);
+    final previous = <String, String>{
+      for (final key in ['system_type', 'solar_hourly_rate', 'partial_hour', 'rounding'])
+        key: settings[key] ?? '',
+    };
+    final repo = StationRepository(db);
+    final start = DateTime(2055, 2, 3, 8);
+    int? beneficiaryId;
+    int? workerId;
+    int? partnerId;
+    int? beneficiaryIrrigationId;
+    int? workerIrrigationId;
+    int? partnerIrrigationId;
+    int? defaultIrrigationId;
+    try {
+      await db.update('settings', {'value': 'solar'}, 'key=?', ['system_type']);
+      await db.update('settings', {'value': '7000'}, 'key=?', ['solar_hourly_rate']);
+      await db.update('settings', {'value': 'true'}, 'key=?', ['partial_hour']);
+      await db.update('settings', {'value': 'nearest'}, 'key=?', ['rounding']);
+
+      beneficiaryId = await repo.createBeneficiary(
+        name: 'مستفيد بسعر أساس خاص للاختبار',
+        partnerHourlyRate: 8000,
+      );
+      workerId = await repo.createWorker(
+        name: 'عامل بسعر أساس خاص للاختبار',
+        payType: 'fixed',
+        fixedSalary: 1000,
+        partnerHourlyRate: 9000,
+      );
+      partnerId = await repo.createPartner(
+        name: 'شريك بسعر أساس خاص للاختبار',
+        mode: 'shares',
+        shares: 1,
+        partnerHourlyRate: 8500,
+      );
+
+      beneficiaryIrrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: beneficiaryId,
+        start: start,
+        end: start.add(const Duration(hours: 1)),
+        systemType: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      );
+      var row = (await db.query(
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,partner_hourly_rate_snapshot,partner_calculation_override_enabled_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [beneficiaryIrrigationId],
+      )).single;
+      expect(row['water_amount'], 7000);
+      expect(row['total_amount'], 7000);
+      expect(row['partner_calculation_amount_snapshot'], 8000);
+      expect(row['partner_hourly_rate_snapshot'], 8000);
+      expect(row['partner_calculation_override_enabled_snapshot'], 1);
+
+      final invoice = (await repo.report(
+        'invoices',
+        beneficiaryId: beneficiaryId,
+        systemType: 'solar',
+      )).singleWhere((item) => item['invoice_id'] == beneficiaryIrrigationId);
+      expect(invoice['total_amount'], 7000);
+      expect(invoice['partner_calculation_amount_snapshot'], 8000);
+      expect(invoice['partner_calculation_override_enabled_snapshot'], 1);
+
+      final initialPartnerSummary = await repo.partnerProfitSummary(from: start, to: start);
+      expect(initialPartnerSummary['hourly_base_revenue'], 8000);
+
+      // Changing the party's current rate must not reprice the saved irrigation.
+      await repo.updateBeneficiary(beneficiaryId, {'partner_hourly_rate': 10000}, 1);
+      await svc.updateIrrigationBasic(
+        id: beneficiaryIrrigationId,
+        start: start,
+        end: start.add(const Duration(hours: 2)),
+        userId: 1,
+      );
+      row = (await db.query(
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,partner_hourly_rate_snapshot,partner_calculation_override_enabled_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [beneficiaryIrrigationId],
+      )).single;
+      expect(row['water_amount'], 14000);
+      expect(row['total_amount'], 14000);
+      expect(row['partner_calculation_amount_snapshot'], 16000);
+      expect(row['partner_hourly_rate_snapshot'], 8000);
+      expect(row['partner_calculation_override_enabled_snapshot'], 1);
+      final editedInvoice = (await repo.report(
+        'invoices',
+        beneficiaryId: beneficiaryId,
+        systemType: 'solar',
+      )).singleWhere((item) => item['invoice_id'] == beneficiaryIrrigationId);
+      expect(editedInvoice['total_amount'], 14000);
+      expect(editedInvoice['partner_calculation_amount_snapshot'], 16000);
+      expect((await repo.partnerProfitSummary(from: start, to: start))['hourly_base_revenue'], 16000);
+
+      workerIrrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        workerId: workerId,
+        partyType: 'worker',
+        start: start.add(const Duration(hours: 3)),
+        end: start.add(const Duration(hours: 4)),
+        systemType: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      );
+      final workerRow = (await db.query(
+        'SELECT total_amount,partner_calculation_amount_snapshot,partner_hourly_rate_snapshot,partner_calculation_override_enabled_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [workerIrrigationId],
+      )).single;
+      expect(workerRow['total_amount'], 7000);
+      expect(workerRow['partner_calculation_amount_snapshot'], 9000);
+      expect(workerRow['partner_hourly_rate_snapshot'], 9000);
+      expect(workerRow['partner_calculation_override_enabled_snapshot'], 1);
+
+      partnerIrrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        partnerId: partnerId,
+        partyType: 'partner',
+        start: start.add(const Duration(hours: 5)),
+        end: start.add(const Duration(hours: 6)),
+        systemType: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      );
+      final partnerRow = (await db.query(
+        'SELECT total_amount,partner_calculation_amount_snapshot,partner_hourly_rate_snapshot,partner_calculation_override_enabled_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [partnerIrrigationId],
+      )).single;
+      expect(partnerRow['total_amount'], 7000);
+      expect(partnerRow['partner_calculation_amount_snapshot'], 8500);
+      expect(partnerRow['partner_hourly_rate_snapshot'], 8500);
+      expect(partnerRow['partner_calculation_override_enabled_snapshot'], 1);
+
+      final defaultBeneficiary = await repo.createBeneficiary(
+        name: 'مستفيد بالسعر العام دون سعر خاص للاختبار',
+      );
+      defaultIrrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: defaultBeneficiary,
+        start: start.add(const Duration(hours: 7)),
+        end: start.add(const Duration(hours: 8)),
+        systemType: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      );
+      final defaultRow = (await db.query(
+        'SELECT total_amount,partner_calculation_amount_snapshot,partner_hourly_rate_snapshot,partner_calculation_override_enabled_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [defaultIrrigationId],
+      )).single;
+      expect(defaultRow['total_amount'], 7000);
+      expect(defaultRow['partner_calculation_amount_snapshot'], 7000);
+      expect(defaultRow['partner_hourly_rate_snapshot'], 0);
+      expect(defaultRow['partner_calculation_override_enabled_snapshot'], 0);
+    } finally {
+      for (final id in [
+        defaultIrrigationId,
+        partnerIrrigationId,
+        workerIrrigationId,
+        beneficiaryIrrigationId,
+      ]) {
+        if (id != null) {
+          await svc.cancelIrrigation(id, 1, 'تنظيف اختبار سعر الساعة الخاص بالشركاء');
+        }
+      }
+      if (workerId != null) await db.update('workers', {'active': 0}, 'id=?', [workerId]);
+      if (partnerId != null) await db.update('partners', {'active': 0}, 'id=?', [partnerId]);
+      for (final entry in previous.entries) {
+        if (entry.value.isNotEmpty) {
+          await db.update('settings', {'value': entry.value}, 'key=?', [entry.key]);
+        }
+      }
+    }
+  });
+
 
 }

@@ -4927,7 +4927,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           ),
           ContactPhoneField(controller: p, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-          TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يحل محل سعر الساعة العادي عند احتساب قيمة السقاية')),
+          TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يستبدل السعر العام عند احتساب أساس إيرادات هذا الشخص واستحقاقات الشركاء فقط، ولا يغيّر مبلغ السقاية عليه')),
           const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
           if (hybridEnabled) ...[
             TextField(controller: customSolarHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — شمسي (ريال)')),
@@ -11223,6 +11223,7 @@ class _WorkersState extends State<WorkersPage> {
       return;
     }
     final fuelRate = TextEditingController(text: '');
+    final partnerHourlyRate = TextEditingController();
     final n = TextEditingController(), phone = TextEditingController(), j = TextEditingController();
     final open = TextEditingController(text: '0');
     final rate = TextEditingController(),
@@ -11258,6 +11259,7 @@ class _WorkersState extends State<WorkersPage> {
                   }),
                 ]),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يستبدل السعر العام عند احتساب أساس إيرادات هذا الشخص واستحقاقات الشركاء فقط، ولا يغيّر مبلغ السقاية عليه')),
               if (hybridSystem) ...[
                 const ListTile(title:Text('أجر العامل — الشمس')),
                 DropdownButtonFormField<String>(initialValue:solarType,items:const [DropdownMenuItem(value:'fixed',child:Text('راتب ثابت')),DropdownMenuItem(value:'hourly',child:Text('بالساعة')),DropdownMenuItem(value:'percentage',child:Text('بالنسبة')),DropdownMenuItem(value:'hourly_percentage',child:Text('ساعة + نسبة')),DropdownMenuItem(value:'hourly_fixed',child:Text('ساعة + ثابت')),DropdownMenuItem(value:'percentage_fixed',child:Text('نسبة + ثابت'))],onChanged:(v)=>s(()=>solarType=v??'hourly'),decoration:const InputDecoration(labelText:'طريقة أجر الشمس')),
@@ -11343,6 +11345,7 @@ class _WorkersState extends State<WorkersPage> {
         context,
         () => widget.r.createWorker(
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
+          partnerHourlyRate: int.tryParse(partnerHourlyRate.text.trim()),
           name: n.text,
           phone: phone.text,
           jerba: j.text,
@@ -12006,6 +12009,7 @@ class _PartnersState extends State<PartnersPage> {
       return;
     }
     final fuelRate = TextEditingController(text: '');
+    final partnerHourlyRate = TextEditingController();
     final n = TextEditingController(), phone = TextEditingController(), j = TextEditingController();
     final open = TextEditingController(text: '0');
     final sh = TextEditingController(), pc = TextEditingController();
@@ -12036,6 +12040,7 @@ class _PartnersState extends State<PartnersPage> {
                 }),
               ]),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يستبدل السعر العام عند احتساب أساس إيرادات هذا الشخص واستحقاقات الشركاء فقط، ولا يغيّر مبلغ السقاية عليه')),
               TextField(
                 controller: open,
                 keyboardType: TextInputType.number,
@@ -12116,6 +12121,7 @@ class _PartnersState extends State<PartnersPage> {
         context,
         () => widget.r.createPartner(
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
+          partnerHourlyRate: int.tryParse(partnerHourlyRate.text.trim()),
           name: n.text,
           mode: mode,
           shares: double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0,
@@ -12268,7 +12274,7 @@ class _PartnersState extends State<PartnersPage> {
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
               JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)')),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يستبدل السعر العام عند احتساب أساس إيرادات هذا الشخص واستحقاقات الشركاء فقط، ولا يغيّر مبلغ السقاية عليه')),
               DropdownButtonFormField<String>(
                 initialValue: mode,
                 items: const [
