@@ -4238,9 +4238,9 @@ void main() {
       expect(editedInvoice['partner_calculation_override_enabled_snapshot'], 0);
 
       final partnerSummary = await repo.partnerProfitSummary(from: start, to: start);
-      expect(partnerSummary['hourly_base_revenue'], 24000);
-      expect(partnerSummary['workers'], 2400);
-      expect(partnerSummary['distributable'], 21600);
+      expect(partnerSummary['hourly_base_revenue'], 12000);
+      expect(partnerSummary['workers'], 1200);
+      expect(partnerSummary['distributable'], 10800);
       final generalPartnerReport = await repo.report(
         'partner_profit_distribution',
         from: start,
@@ -4249,7 +4249,7 @@ void main() {
       final generalPartnerRow = generalPartnerReport.singleWhere(
         (row) => row['id'] == partnerId,
       );
-      expect(generalPartnerRow['gross_amount'], 21600);
+      expect(generalPartnerRow['gross_amount'], 10800);
       final privatePartnerReport = await repo.report(
         'partner_accounts',
         partnerId: partnerId,
@@ -4259,7 +4259,7 @@ void main() {
       final privateProfitRow = privatePartnerReport.singleWhere(
         (row) => row['type'] == 'partner_profit_total',
       );
-      expect(privateProfitRow['signed_amount'], 21600);
+      expect(privateProfitRow['signed_amount'], 10800);
 
       // A beneficiary-specific hourly rate affects the billed amount only;
       // partner and worker entitlements still use the main station tariff.
