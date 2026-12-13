@@ -3144,6 +3144,7 @@ test('legacy beneficiary rows receive a stable global identity on first API read
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       station_id INTEGER NOT NULL,
       name TEXT NOT NULL,
+      ownership_mode TEXT NOT NULL DEFAULT 'shares',
       active INTEGER NOT NULL DEFAULT 1
     )''');
 
