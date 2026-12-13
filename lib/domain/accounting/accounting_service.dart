@@ -1234,8 +1234,8 @@ class AccountingService {
     final partyTable = const {'beneficiary':'beneficiaries', 'worker':'workers', 'partner':'partners'}[partyType]!;
     final ownerId = partyType == 'beneficiary' ? beneficiaryId : partyType == 'worker' ? workerId : partnerId;
     final ownerColumns = partyType == 'beneficiary'
-        ? 'diesel_liters_per_hour,custom_hourly_rate,custom_solar_hourly_rate,custom_diesel_hourly_rate'
-        : 'diesel_liters_per_hour';
+        ? 'diesel_liters_per_hour,custom_hourly_rate,custom_solar_hourly_rate,custom_diesel_hourly_rate,partner_hourly_rate'
+        : 'diesel_liters_per_hour,partner_hourly_rate';
     final owner = await database.query('SELECT $ownerColumns FROM $partyTable WHERE id=? AND station_id=?', args: [ownerId, stationId]);
     if (owner.isEmpty) {
       throw StateError('صاحب السقاية لا يتبع المحطة');
@@ -1498,20 +1498,21 @@ class AccountingService {
                   ? owner.first['custom_diesel_hourly_rate']
                   : owner.first['custom_solar_hourly_rate']) as num?)?.toInt() ?? legacyCustomHourly
           : legacyCustomHourly;
-      final customHourly = sourceCustomHourly;
+      final partnerCustomHourly = (owner.first['partner_hourly_rate'] as num?)?.toInt();
+      final customHourly = partnerCustomHourly ?? sourceCustomHourly;
       final configuredQuickHourlyRate = effectiveType == 'diesel'
           ? effectiveWaterRate
           : effectiveType == 'solar' || hybridSource == 'solar'
               ? effectiveSolarRate
               : effectiveHybridDieselRate;
-      final quickRate = agreedHourlyRate ?? configuredQuickHourlyRate;
+      final quickRate = partnerCustomHourly ?? agreedHourlyRate ?? configuredQuickHourlyRate;
       if (isQuick && (quickRate < 0 || quickRate > 100000000)) {
         throw ArgumentError('سعر الساعة المتفق عليه غير صالح');
       }
       if (customHourly != null && customHourly < 0) {
         throw StateError('السعر الخاص المحفوظ للمستفيد غير صالح');
       }
-      final customPriceMode = customHourly == null ? 'station' : effectiveType == 'equivalent_hybrid' ? (hybridSource == 'diesel' ? 'diesel_hourly' : 'solar_hourly') : 'hourly';
+      final customPriceMode = customHourly == null ? 'station' : partnerCustomHourly != null ? 'partner_hourly' : effectiveType == 'equivalent_hybrid' ? (hybridSource == 'diesel' ? 'diesel_hourly' : 'solar_hourly') : 'hourly';
       final customPriceValue = customHourly ?? 0;
       int amountAtHourlyRate(int rate) {
         if (rate <= 0 || calc.chargeableMinutes <= 0) return 0;
@@ -1575,8 +1576,8 @@ class AccountingService {
         'beneficiary_amount_override_enabled_snapshot':
             beneficiaryAmountOverride == null ? 0 : 1,
         'partner_calculation_override_enabled_snapshot': 0,
-        'beneficiary_price_mode_snapshot': isQuick ? 'station' : customPriceMode,
-        'beneficiary_price_value_snapshot': isQuick ? 0 : customPriceValue,
+        'beneficiary_price_mode_snapshot': isQuick && partnerCustomHourly == null ? 'station' : customPriceMode,
+        'beneficiary_price_value_snapshot': isQuick && partnerCustomHourly == null ? 0 : customPriceValue,
         'diesel_liters_per_hour_snapshot': effectiveLiters,
         'diesel_price_snapshot': effectiveDieselPrice,
         'solar_hourly_rate_snapshot': effectiveType == 'solar' || (effectiveType == 'equivalent_hybrid' && hybridSource == 'solar') ? effectiveSolarRate : 0,
@@ -3778,7 +3779,7 @@ class AccountingService {
       }
 
       final customHourlyMode = const {
-        'hourly', 'solar_hourly', 'diesel_hourly',
+        'hourly', 'solar_hourly', 'diesel_hourly', 'partner_hourly',
       }.contains(savedCustomMode);
       final oldChargeableMinutes =
           (old['chargeable_minutes'] as num?)?.toInt() ??
