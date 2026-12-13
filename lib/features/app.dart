@@ -3792,6 +3792,14 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                   ),
                 ),
               ),
+              if (_ownedHistoryIrrigationId(history[i]) != null)
+                IconButton(
+                  tooltip: 'إجراءات السقاية',
+                  onPressed: _irrigationActionBusy
+                      ? null
+                      : () => irrigationActions(_ownedHistoryIrrigationId(history[i])!),
+                  icon: const Icon(Icons.edit_note_rounded),
+                ),
               if ((widget.kind == 'beneficiary' &&
                   history[i]['type'] == 'manual_debt' &&
                   history[i]['status'] == 'posted') ||
@@ -4124,6 +4132,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                   DataColumn(label: Text('المدة')),
                   DataColumn(label: Text('المستحق')),
                   DataColumn(label: Text('المدفوع')),
+                  DataColumn(label: Text('إجراء')),
                 ],
                 rows: [
                   for (final x in rows)
@@ -4151,6 +4160,15 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                         DataCell(Text('${x['minutes'] ?? 0} دقيقة')),
                         DataCell(Text(money(x['total_amount']))),
                         DataCell(Text(money(x['paid_amount']))),
+                        DataCell(
+                          IconButton(
+                            tooltip: 'تعديل السقاية وإجراءاتها',
+                            onPressed: _canOpenIrrigationActions(x)
+                                ? () => irrigationActions((x['id'] as num).toInt())
+                                : null,
+                            icon: const Icon(Icons.edit_note_rounded),
+                          ),
+                        ),
                       ],
                     ),
                 ],
