@@ -3171,7 +3171,6 @@ test('legacy beneficiary rows receive a stable global identity on first API read
         'payload':{
           '_global_id':'b2b2b2b2-2222-4222-8222-b2b2b2b2b2b2',
           'name':'Partner with personal rate',
-          'ownership_mode':'shares',
           'partner_hourly_rate':850,
           'active':1,
         },
