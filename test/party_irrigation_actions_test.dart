@@ -106,9 +106,7 @@ void main() {
       DateTime(start.year, start.month, start.day, 14),
       DateTime(start.year, start.month, start.day, 16),
       beneficiaryAmountOverride: 15000,
-      partnerCalculationAmount: 11000,
       updateBeneficiaryAmount: true,
-      updatePartnerBasis: true,
     );
     expect(total, 15000);
     final edited = (await db.query('SELECT minutes,water_amount,partner_calculation_amount_snapshot,'
@@ -116,9 +114,9 @@ void main() {
       'FROM irrigations WHERE id=?', args: [beneficiaryIrrigationId])).single;
     expect(edited['minutes'], 120);
     expect(edited['water_amount'], 15000);
-    expect(edited['partner_calculation_amount_snapshot'], 11000);
+    expect(edited['partner_calculation_amount_snapshot'], 12000);
     expect(edited['beneficiary_amount_override_enabled_snapshot'], 1);
-    expect(edited['partner_calculation_override_enabled_snapshot'], 1);
+    expect(edited['partner_calculation_override_enabled_snapshot'], 0);
   });
 
   test('worker/partner message regeneration is read-only and owner scoped', () async {
