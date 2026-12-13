@@ -83,18 +83,48 @@ jobs:
           test -s "$KEYSTORE_PATH"
           echo "KEYSTORE_PATH=$KEYSTORE_PATH" >> "$GITHUB_ENV"
 
-      - name: Build signed Android Release APK
+      - name: Build signed Android Release APK (retry transient repository errors)
         env:
           STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          GRADLE_OPTS: -Dorg.gradle.workers.max=2 -Dorg.gradle.parallel=false
+        shell: bash
         run: |
-          flutter build apk --release \
-            --dart-define=SAQIA_FIREBASE_API_KEY="$SAQIA_FIREBASE_API_KEY" \
-            --dart-define=SAQIA_FIREBASE_APP_ID="$SAQIA_FIREBASE_APP_ID" \
-            --dart-define=SAQIA_FIREBASE_MESSAGING_SENDER_ID="$SAQIA_FIREBASE_MESSAGING_SENDER_ID" \
-            --dart-define=SAQIA_FIREBASE_PROJECT_ID="$SAQIA_FIREBASE_PROJECT_ID" \
-            --dart-define=SAQIA_FIREBASE_STORAGE_BUCKET="$SAQIA_FIREBASE_STORAGE_BUCKET"
+          set -uo pipefail
+          BUILD_LOG="$RUNNER_TEMP/saqia-release-build.log"
+          for attempt in 1 2 3 4; do
+            echo "::group::Release build attempt $attempt/4"
+            set +e
+            flutter build apk --release \
+              --dart-define=SAQIA_FIREBASE_API_KEY="$SAQIA_FIREBASE_API_KEY" \
+              --dart-define=SAQIA_FIREBASE_APP_ID="$SAQIA_FIREBASE_APP_ID" \
+              --dart-define=SAQIA_FIREBASE_MESSAGING_SENDER_ID="$SAQIA_FIREBASE_MESSAGING_SENDER_ID" \
+              --dart-define=SAQIA_FIREBASE_PROJECT_ID="$SAQIA_FIREBASE_PROJECT_ID" \
+              --dart-define=SAQIA_FIREBASE_STORAGE_BUCKET="$SAQIA_FIREBASE_STORAGE_BUCKET" \
+              2>&1 | tee "$BUILD_LOG"
+            build_status=${PIPESTATUS[0]}
+            set -e
+            echo "::endgroup::"
+
+            if [[ "$build_status" -eq 0 ]]; then
+              exit 0
+            fi
+
+            if ! grep -Eiq '429|Too Many Requests|HTTP 5[0-9][0-9]|Could not (GET|HEAD)|Read timed out|Connection reset|Temporary failure|UnknownHostException|timed out' "$BUILD_LOG"; then
+              echo "::error::Release build failed for a non-transient reason; not retrying."
+              exit "$build_status"
+            fi
+
+            if [[ "$attempt" -eq 4 ]]; then
+              echo "::error::Release build still cannot download dependencies after 4 attempts."
+              exit "$build_status"
+            fi
+
+            delay=$((20 * (2 ** (attempt - 1))))
+            echo "::warning::Temporary Maven/Gradle repository failure detected. Retrying in ${delay}s; Gradle cache will be reused."
+            sleep "$delay"
+          done
 
       - name: Verify APK signature
         shell: bash
