@@ -4202,8 +4202,8 @@ void main() {
       expect((await svc.partnerBalance(partnerId))['balance'], 9000);
       expect((await accountNet('4000')) - revenueBefore, -10000);
 
-      // Editing the two per-irrigation amounts must replace the old values,
-      // reverse old entitlements, and rebuild worker/partner balances.
+      // Editing the beneficiary amount must replace the old value, reverse
+      // prior entitlements, and rebuild worker/partner balances.
       await svc.updateIrrigationBasic(
         id: specialIrrigationId,
         start: start,
@@ -4261,8 +4261,8 @@ void main() {
       );
       expect(privateProfitRow['signed_amount'], 21600);
 
-      // With no per-irrigation override, the source-specific special rate
-      // itself is billed and becomes the default partner/worker basis.
+      // A beneficiary-specific hourly rate affects the billed amount only;
+      // partner and worker entitlements still use the main station tariff.
       final pricedBeneficiary = await repo.createBeneficiary(
         name: 'مستفيد بالسعر الخاص دون override',
         customSolarHourlyRate: 9000,
