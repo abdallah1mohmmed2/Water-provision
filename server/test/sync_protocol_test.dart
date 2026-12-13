@@ -3133,6 +3133,57 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     expect(database.select('SELECT source_affiliation FROM workers WHERE station_id=1').single['source_affiliation'], 'diesel');
   });
 
+  test('personal hourly rate is migrated and synchronized for workers and partners', () async {
+    database.execute('''CREATE TABLE workers(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      station_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1
+    )''');
+    database.execute('''CREATE TABLE partners(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      station_id INTEGER NOT NULL,
+      name TEXT NOT NULL,
+      active INTEGER NOT NULL DEFAULT 1
+    )''');
+
+    final result = await postEvents(stationOneToken, [
+      {
+        'event_id':'a1a1a1a1-1111-4111-8111-a1a1a1a1a1a1',
+        'entity_type':'workers',
+        'entity_key':'workers:a2a2a2a2-2222-4222-8222-a2a2a2a2a2a2',
+        'operation':'create',
+        'base_version':0,
+        'payload':{
+          '_global_id':'a2a2a2a2-2222-4222-8222-a2a2a2a2a2a2',
+          'name':'Worker with personal rate',
+          'partner_hourly_rate':650,
+          'active':1,
+        },
+      },
+      {
+        'event_id':'b1b1b1b1-1111-4111-8111-b1b1b1b1b1b1',
+        'entity_type':'partners',
+        'entity_key':'partners:b2b2b2b2-2222-4222-8222-b2b2b2b2b2b2',
+        'operation':'create',
+        'base_version':0,
+        'payload':{
+          '_global_id':'b2b2b2b2-2222-4222-8222-b2b2b2b2b2b2',
+          'name':'Partner with personal rate',
+          'partner_hourly_rate':850,
+          'active':1,
+        },
+      },
+    ]);
+
+    expect((result['results'] as List).map((row) => row['status']),
+      everyElement('accepted'));
+    expect(database.select(
+      'SELECT partner_hourly_rate FROM workers WHERE station_id=1').single['partner_hourly_rate'], 650);
+    expect(database.select(
+      'SELECT partner_hourly_rate FROM partners WHERE station_id=1').single['partner_hourly_rate'], 850);
+  });
+
   test('standalone downtime sync is station-scoped and has no accounting links', () async {
     const globalId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
     final now = DateTime.now().toUtc().toIso8601String();
