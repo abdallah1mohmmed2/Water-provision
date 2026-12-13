@@ -155,6 +155,28 @@ class MessageTemplateService {
       template = lines.join(newline);
       template = '$template${newline}رصيد الديزل السابق: {رصيد الديزل السابق}${newline}الديزل المستهلك: {الديزل المستهلك}${newline}رصيد الديزل المتبقي: {رصيد الديزل المتبقي}';
     }
+    // Apply party-row suppression last: legacy-template backfills above can
+    // reintroduce balance rows after the initial filtering pass.
+    if (hideAccountRows && template.trim().isNotEmpty) {
+      const hiddenPartyFields = {
+        'الرصيد السابق', 'الرصيد الحالي', 'المتبقي من السقاية',
+        'السعر السابق', 'السعر الحالي', 'المبلغ المتبقي',
+        'الرصيد المتبقي', 'رصيد الديزل السابق', 'رصيد الديزل المتبقي',
+        'ديزل له', 'ديزل عليه', 'المتبقي',
+      };
+      const hiddenPartyLabels = [
+        'الرصيد السابق', 'الرصيد الحالي', 'المتبقي من السقاية',
+        'السعر السابق', 'السعر الحالي', 'المبلغ المتبقي',
+        'الرصيد المتبقي', 'رصيد الديزل السابق', 'رصيد الديزل المتبقي',
+        'ديزل له', 'ديزل عليه',
+      ];
+      template = template.split('\\n').where((line) {
+        final tokens = RegExp(r'\\{([^{}]+)\\}').allMatches(line)
+            .map((match) => match.group(1)!.trim());
+        return !tokens.any(hiddenPartyFields.contains) &&
+            !hiddenPartyLabels.any(line.contains);
+      }).join('\\n');
+    }
     return template.replaceAllMapped(RegExp(r'\{([^{}]+)\}'), (match) {
       final name = match.group(1)!.trim();
       if (!knownFields.contains(name) || (dieselFields.contains(name) && !fuelSelected)) return '';
