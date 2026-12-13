@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/ai-development
+      - feature/firebase-station-foundation
   workflow_dispatch:
 
 permissions:
