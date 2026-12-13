@@ -100,7 +100,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     return openDatabase(
       path,
-      version: 48,
+      version: 49,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -115,9 +115,19 @@ class AppDatabase {
         await _ensureBeneficiarySourcePriceSchema(d);
         await _ensureQuickIrrigationSchema(d);
         await _ensurePartyEntitlementStartDateSchema(d);
+        await _ensurePartnerHourlyRateSchema(d);
         await GlobalIdentity.ensure(d);
       },
     );
+  }
+
+  Future<void> _ensurePartnerHourlyRateSchema(Database d) async {
+    for (final table in const ['beneficiaries', 'workers', 'partners']) {
+      final columns = await d.rawQuery('PRAGMA table_info($table)');
+      if (!columns.any((row) => row['name'] == 'partner_hourly_rate')) {
+        await d.execute('ALTER TABLE $table ADD COLUMN partner_hourly_rate INTEGER CHECK(partner_hourly_rate IS NULL OR partner_hourly_rate>=0)');
+      }
+    }
   }
 
   Future<void> _ensurePartyEntitlementStartDateSchema(Database d) async {
