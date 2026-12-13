@@ -1196,7 +1196,6 @@ class AccountingService {
     }
     if (paidAmount < 0) throw ArgumentError('المبلغ المدفوع لا يمكن أن يكون سالبًا');
     if (beneficiaryAmountOverride != null && (partyType != 'beneficiary' || beneficiaryAmountOverride < 0)) throw ArgumentError('مبلغ الرعوي المخصص غير صالح');
-    if (partnerCalculationAmount != null && (partyType != 'beneficiary' || partnerCalculationAmount < 0)) throw ArgumentError('أساس حساب الشركاء المخصص غير صالح');
     // الدفعة المرافقة للسقاية تخص المستفيد فقط؛ العامل/الشريك يُسدَّد حسابهما من شاشة الدفع.
     if (paidAmount > 0 && partyType != 'beneficiary') {
       throw ArgumentError('الدفعة المرافقة للسقاية متاحة للمستفيد فقط');
@@ -1536,19 +1535,12 @@ class AccountingService {
               : calc.waterAmount;
       final billedWater = beneficiaryAmountOverride ?? standardBilledWater;
       final totalCharged = billedWater;
-      // Beneficiary custom hourly pricing is actual station revenue and is
-      // included in partner profit. Only the separate work-price policy keeps
-      // its configured difference outside the distribution basis.
-      final workDifference = partnerCalculationAmount != null
-          ? billedWater - partnerCalculationAmount
-          : workPriceEnabled && customHourly == null && !isQuick
-              ? billedWater - calc.waterAmount
-              : 0;
-      // The saved beneficiary calculation basis is the single source for
-      // worker entitlements and partner profit. Preserve the existing work-price
-      // difference policy by subtracting only its explicitly excluded margin.
-      final workBaseTotal =
-          (partnerCalculationAmount ?? (billedWater - workDifference)).toInt();
+      // Partner and worker entitlements always use the main system tariff
+      // captured for this irrigation, never a manually entered partner amount
+      // or the beneficiary's individual tariff. Cap the basis at the amount
+      // actually billed so distributions cannot exceed irrigation revenue.
+      final workBaseTotal = calc.waterAmount.clamp(0, billedWater).toInt();
+      final workDifference = billedWater - workBaseTotal;
       final now = AppClock.now().toIso8601String();
       final id = await tx.insert('irrigations', {
         'station_id': stationId,
@@ -1579,11 +1571,10 @@ class AccountingService {
         'custom_price_profit_margin_snapshot': !isQuick && customHourly != null
             ? (billedWater - calc.waterAmount).clamp(0, 1000000000).toInt()
             : 0,
-        'partner_calculation_amount_snapshot': partnerCalculationAmount ?? (billedWater - workDifference),
+        'partner_calculation_amount_snapshot': workBaseTotal,
         'beneficiary_amount_override_enabled_snapshot':
             beneficiaryAmountOverride == null ? 0 : 1,
-        'partner_calculation_override_enabled_snapshot':
-            partnerCalculationAmount == null ? 0 : 1,
+        'partner_calculation_override_enabled_snapshot': 0,
         'beneficiary_price_mode_snapshot': isQuick ? 'station' : customPriceMode,
         'beneficiary_price_value_snapshot': isQuick ? 0 : customPriceValue,
         'diesel_liters_per_hour_snapshot': effectiveLiters,
@@ -3773,15 +3764,6 @@ class AccountingService {
               (oldBaseWaterSnapshot == 0 && !oldWorkPriceEnabled)
           ? oldBilledWater
           : oldBaseWaterSnapshot;
-      final savedPartnerBasisSnapshot =
-          (old['partner_calculation_amount_snapshot'] as num?)?.toInt() ?? 0;
-      final savedPartnerBasisOverride =
-          (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1;
-      final savedPartnerBasis = savedPartnerBasisOverride ||
-              savedPartnerBasisSnapshot > 0
-          ? savedPartnerBasisSnapshot
-          : (oldWorkPriceEnabled ? oldBaseWater : oldBilledWater);
-
       int amountAtHourlyRate(int rate, int minutes) {
         if (rate <= 0 || minutes <= 0) return 0;
         final hours = partialHour
@@ -3841,26 +3823,11 @@ class AccountingService {
                               ? ReportMinutePricing.amountAtMinuteRate(
                                   result.chargeableMinutes, oldWorkMinuteRate)
                               : result.waterAmount;
-      final defaultOldPartnerBasis =
-          oldWorkPriceEnabled && !customHourlyMode
-              ? oldBaseWater
-              : oldBilledWater;
-      final hasExplicitPartnerBasis = changePartnerBasis
-          ? partnerCalculationAmount != null
-          : (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
-              savedPartnerBasis != defaultOldPartnerBasis;
-      final editedWorkBase = changePartnerBasis && partnerCalculationAmount != null
-          ? partnerCalculationAmount
-          : hasExplicitPartnerBasis
-              ? savedPartnerBasis
-              : oldWorkPriceEnabled && !customHourlyMode
-                  ? result.waterAmount
-                  : editedBilledWater;
-      final editedDifference = hasExplicitPartnerBasis
-          ? editedBilledWater - editedWorkBase
-          : oldWorkPriceEnabled && !customHourlyMode
-              ? editedBilledWater - result.waterAmount
-              : 0;
+      // Use the main system tariff snapshot for the edited duration. The
+      // beneficiary's manually retained amount remains independent; only the
+      // portion above the tariff basis is excluded from partner distribution.
+      final editedWorkBase = result.waterAmount.clamp(0, editedBilledWater).toInt();
+      final editedDifference = editedBilledWater - editedWorkBase;
       final editedTotal = editedBilledWater + result.dieselAmount;
 
       // Reverse linked wage and partner accrual rows without deleting history.
@@ -3974,8 +3941,7 @@ class AccountingService {
         'partner_calculation_amount_snapshot': editedWorkBase,
         'beneficiary_amount_override_enabled_snapshot':
             hasManualBeneficiaryAmount ? 1 : 0,
-        'partner_calculation_override_enabled_snapshot':
-            hasExplicitPartnerBasis ? 1 : 0,
+        'partner_calculation_override_enabled_snapshot': 0,
         'custom_price_profit_margin_snapshot': customHourlyMode
             ? (editedBilledWater - result.waterAmount).clamp(0, 1000000000).toInt()
             : 0,
