@@ -257,7 +257,7 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
                 keyboardType: TextInputType.number,
                 decoration: const InputDecoration(
                   labelText: 'دقائق خصم الغيم',
-                  helperText: 'تُحدّث الفترات التفصيلية عند تغيير هذا الرقم.',
+                  helperText: 'عند تغييره يُحفظ إجمالي الدقائق بدل الفترات التفصيلية السابقة.',
                 ),
               ),
             ],
