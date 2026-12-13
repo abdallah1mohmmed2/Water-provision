@@ -51,9 +51,7 @@ class PartyIrrigationActions {
     DateTime end, {
     int? cloudMinutesOverride,
     int? beneficiaryAmountOverride,
-    int? partnerCalculationAmount,
     bool updateBeneficiaryAmount = false,
-    bool updatePartnerBasis = false,
   }) =>
       AccountingService(db).updateIrrigationBasic(
         id: irrigationId,
@@ -61,9 +59,7 @@ class PartyIrrigationActions {
         end: end,
         cloudMinutesOverride: cloudMinutesOverride,
         beneficiaryAmountOverride: beneficiaryAmountOverride,
-        partnerCalculationAmount: partnerCalculationAmount,
         updateBeneficiaryAmount: updateBeneficiaryAmount,
-        updatePartnerBasis: updatePartnerBasis,
         userId: userId,
         beforeChange: (tx) async { await _require(tx); },
       );
