@@ -46,11 +46,24 @@ class PartyIrrigationActions {
 
   Future<Map<String, Object?>> record() async => _require(await db.db);
 
-  Future<int> edit(DateTime start, DateTime end) =>
+  Future<int> edit(
+    DateTime start,
+    DateTime end, {
+    int? cloudMinutesOverride,
+    int? beneficiaryAmountOverride,
+    int? partnerCalculationAmount,
+    bool updateBeneficiaryAmount = false,
+    bool updatePartnerBasis = false,
+  }) =>
       AccountingService(db).updateIrrigationBasic(
         id: irrigationId,
         start: start,
         end: end,
+        cloudMinutesOverride: cloudMinutesOverride,
+        beneficiaryAmountOverride: beneficiaryAmountOverride,
+        partnerCalculationAmount: partnerCalculationAmount,
+        updateBeneficiaryAmount: updateBeneficiaryAmount,
+        updatePartnerBasis: updatePartnerBasis,
         userId: userId,
         beforeChange: (tx) async { await _require(tx); },
       );
