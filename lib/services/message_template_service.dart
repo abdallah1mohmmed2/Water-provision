@@ -170,12 +170,12 @@ class MessageTemplateService {
         'الرصيد المتبقي', 'رصيد الديزل السابق', 'رصيد الديزل المتبقي',
         'ديزل له', 'ديزل عليه',
       ];
-      template = template.split('\\n').where((line) {
-        final tokens = RegExp(r'\\{([^{}]+)\\}').allMatches(line)
+      template = template.split('\n').where((line) {
+        final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line)
             .map((match) => match.group(1)!.trim());
         return !tokens.any(hiddenPartyFields.contains) &&
             !hiddenPartyLabels.any(line.contains);
-      }).join('\\n');
+      }).join('\n');
     }
     return template.replaceAllMapped(RegExp(r'\{([^{}]+)\}'), (match) {
       final name = match.group(1)!.trim();
