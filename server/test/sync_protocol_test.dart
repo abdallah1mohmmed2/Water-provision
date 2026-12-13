@@ -3157,6 +3157,7 @@ test('legacy beneficiary rows receive a stable global identity on first API read
         'payload':{
           '_global_id':'a2a2a2a2-2222-4222-8222-a2a2a2a2a2a2',
           'name':'Worker with personal rate',
+          'pay_type':'hourly',
           'partner_hourly_rate':650,
           'active':1,
         },
@@ -3170,6 +3171,7 @@ test('legacy beneficiary rows receive a stable global identity on first API read
         'payload':{
           '_global_id':'b2b2b2b2-2222-4222-8222-b2b2b2b2b2b2',
           'name':'Partner with personal rate',
+          'ownership_mode':'shares',
           'partner_hourly_rate':850,
           'active':1,
         },
