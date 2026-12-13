@@ -103,6 +103,10 @@ class MessageTemplateService {
         'السعر الحالي',
         'المبلغ المتبقي',
         'الرصيد المتبقي',
+        'رصيد الديزل السابق',
+        'رصيد الديزل المتبقي',
+        'ديزل له',
+        'ديزل عليه',
         'المتبقي',
       };
       const hiddenPartyLabels = [
@@ -113,6 +117,10 @@ class MessageTemplateService {
         'السعر الحالي',
         'المبلغ المتبقي',
         'الرصيد المتبقي',
+        'رصيد الديزل السابق',
+        'رصيد الديزل المتبقي',
+        'ديزل له',
+        'ديزل عليه',
       ];
       template = template.split('\n').where((line) {
         final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line)
