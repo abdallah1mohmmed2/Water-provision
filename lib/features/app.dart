@@ -5349,7 +5349,6 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
   final paid = TextEditingController(text: '0'),
       reason = TextEditingController();
   final beneficiaryAmountOverride = TextEditingController();
-  final partnerCalculationAmount = TextEditingController();
   final searchController = TextEditingController();
   final searchFocusNode = FocusNode();
   final quickFormSearchFocusNode = FocusNode();
@@ -6701,9 +6700,6 @@ int? parseClock(String raw) {
                       const SizedBox(height: 10),
                       TextField(controller: beneficiaryAmountOverride, keyboardType: TextInputType.number,
                         decoration: const InputDecoration(labelText: 'كم سيُحسب على الرعوي؟ (اختياري)', helperText: 'يستبدل مبلغ هذه السقاية فقط، ولا يغيّر سعر الساعة الخاص بالمستفيد', border: OutlineInputBorder())),
-                      const SizedBox(height: 8),
-                      TextField(controller: partnerCalculationAmount, keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(labelText: 'كم سيُحسب للشركاء؟ (اختياري)', helperText: 'يحدد أساس أرباح الشركاء لهذه السقاية فقط؛ اتركه فارغًا للحساب المعتاد', border: OutlineInputBorder())),
                     ],
                     if (settings['irrigation_jerba_picker_enabled'] == 'true' && (partyType == 'beneficiary' || partyType == 'worker' || partyType == 'partner')) ...[
                       Builder(builder: (_) {
@@ -7027,13 +7023,15 @@ int? parseClock(String raw) {
       );
       final effectiveEnd = discountedEnd;
       if (settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary') {
-        for (final entry in {'مبلغ الرعوي': beneficiaryAmountOverride.text, 'مبلغ الشركاء': partnerCalculationAmount.text}.entries) {
-          if (entry.value.trim().isNotEmpty && int.tryParse(entry.value.trim()) == null) {
-            msg('${entry.key} يجب أن يكون عددًا صحيحًا غير سالب');
-            return;
-          }
-          final value = int.tryParse(entry.value.trim());
-          if (value != null && value < 0) { msg('${entry.key} لا يمكن أن يكون سالبًا'); return; }
+        final value = beneficiaryAmountOverride.text.trim();
+        if (value.isNotEmpty && int.tryParse(value) == null) {
+          msg('مبلغ الرعوي يجب أن يكون عددًا صحيحًا غير سالب');
+          return;
+        }
+        final amount = int.tryParse(value);
+        if (amount != null && amount < 0) {
+          msg('مبلغ الرعوي لا يمكن أن يكون سالبًا');
+          return;
         }
       }
       final irrigationId = await widget.r.accounting.recordIrrigation(
@@ -7071,8 +7069,6 @@ int? parseClock(String raw) {
             : 0,
         beneficiaryAmountOverride: settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary'
             ? int.tryParse(beneficiaryAmountOverride.text.trim()) : null,
-        partnerCalculationAmount: settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary'
-            ? int.tryParse(partnerCalculationAmount.text.trim()) : null,
         paymentMethodId: payMethod,
         bookingId: canLink ? bookingId : null,
         queueId: canLink ? queueId : null,
@@ -14988,7 +14984,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
       visible.fold<int>(0, (sum, row) => sum + _n(row['paid_amount'])) +
       (hybridSourceFilter == 'all' ? standaloneReceiptTotal : 0);
   int get totalWorkBasis => visible.fold<int>(0, (sum, row) =>
-      sum + (_n(row['partner_calculation_override_enabled_snapshot']) == 1
+      sum + (row.containsKey('partner_calculation_amount_snapshot')
           ? _n(row['partner_calculation_amount_snapshot'])
           : _hourlyAmount(row, beforeCloud: false)));
   // The operational surplus is an immutable historical invoice snapshot.
@@ -15090,11 +15086,6 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
           ? '${_n(row['water_amount'] ?? row['total_amount'])}'
           : '',
     );
-    final partnerBasisInput = TextEditingController(
-      text: _n(row['partner_calculation_override_enabled_snapshot']) == 1
-          ? '${_n(row['partner_calculation_amount_snapshot'])}'
-          : '',
-    );
     final amountsConfirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -15111,15 +15102,6 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                   helperText: 'المبلغ الفعلي للسقاية. اتركه فارغًا للحساب التلقائي.',
                 ),
               ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: partnerBasisInput,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(
-                  labelText: 'كم سيحسب للشركاء',
-                  helperText: 'أساس توزيع الاستحقاقات فقط، ولا يضاف إلى إيراد المحطة. اتركه فارغًا للحساب التلقائي.',
-                ),
-              ),
             ],
           ),
         ),
@@ -15131,7 +15113,6 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     );
     if (amountsConfirmed != true || !mounted) {
       beneficiaryAmountInput.dispose();
-      partnerBasisInput.dispose();
       return;
     }
     int? parseOptionalAmount(TextEditingController input) {
@@ -15140,16 +15121,14 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
       return int.tryParse(value);
     }
     final beneficiaryAmountOverride = parseOptionalAmount(beneficiaryAmountInput);
-    final partnerCalculationAmount = parseOptionalAmount(partnerBasisInput);
     final invalidAmount = (beneficiaryAmountInput.text.trim().isNotEmpty &&
             (beneficiaryAmountOverride == null || beneficiaryAmountOverride < 0)) ||
-        (partnerBasisInput.text.trim().isNotEmpty &&
-            (partnerCalculationAmount == null || partnerCalculationAmount < 0));
+
     beneficiaryAmountInput.dispose();
     partnerBasisInput.dispose();
     if (invalidAmount) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('أدخل مبالغ صحيحة، أو اترك الحقل فارغًا للحساب التلقائي')),
+        const SnackBar(content: Text('أدخل مبلغًا صحيحًا غير سالب، أو اتركه فارغًا للحساب التلقائي')),
       );
       return;
     }
@@ -15174,8 +15153,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
         end: end,
         cloudMinutesOverride: cloudOverride,
         beneficiaryAmountOverride: beneficiaryAmountOverride,
-        partnerCalculationAmount: partnerCalculationAmount,
-        updateAmountOverrides: true,
+        updateBeneficiaryAmount: true,
       );
       if (!mounted) return;
       final paid = _n(row['paid_amount']);
@@ -18477,7 +18455,7 @@ class _SettingsState extends State<SettingsPage> {
               ],
               boolTile('irrigation_minute_discount_enabled', 'إظهار زر خصم دقائق السقاية', defaultValue: false),
               boolTile('quick_irrigation_paid_enabled', 'إظهار حقل المدفوع في السقاية السريعة', defaultValue: false),
-              boolTile('irrigation_custom_amount_fields_enabled', 'إظهار حقلي مبلغ الرعوي وأساس حساب الشركاء في فورم السقاية', defaultValue: false),
+              boolTile('irrigation_custom_amount_fields_enabled', 'إظهار حقل مبلغ الرعوي في فورم السقاية', defaultValue: false),
               boolTile('irrigation_jerba_picker_enabled', 'إظهار قائمة الجِرَب في السقاية السريعة', defaultValue: false),
               boolTile('partial_hour', 'محاسبة الجزء من الساعة'),
               dropdownTile('rounding', 'سياسة التقريب', const [
