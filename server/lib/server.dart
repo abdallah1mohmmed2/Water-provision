@@ -20,6 +20,7 @@ class SaqiaServer {
   SaqiaServer(this.db, {required this.jwtSecret}) {
     _ensureFinancialStationOwnership();
     _ensurePartyDieselSchema();
+    _ensurePartyHourlyRateSchema();
     _ensureWorkerSourceSchema();
     _ensureJerbaNumberSchema();
     _ensurePartyEntitlementStartDateSchema();
@@ -28,6 +29,19 @@ class SaqiaServer {
     _ensureDowntimeSchema();
     _ensureP1Schema();
     _ensureP2Schema();
+  }
+
+  // Keep the personal hourly tariff available on older central-server databases.
+  // The value is master data and must be accepted for both workers and partners.
+  void _ensurePartyHourlyRateSchema() {
+    for (final table in const ['workers', 'partners']) {
+      if (!_hasTable(table)) continue;
+      final columns = db.select('PRAGMA table_info($table)')
+          .map((row) => row['name']).toSet();
+      if (!columns.contains('partner_hourly_rate')) {
+        db.execute('ALTER TABLE $table ADD COLUMN partner_hourly_rate INTEGER');
+      }
+    }
   }
 
   // Older hosted SQLite files may lack jerba_number although clients already sync it.
@@ -3118,8 +3132,8 @@ void _applyPartyDieselReceipt({
   }) {
     const fields = <String, Set<String>>{
       'pumps': {'name', 'system_type', 'active', 'notes'},
-      'partners': {'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'jerba_number', 'ownership_mode', 'shares_count', 'ownership_percentage', 'active', 'notes'},
-      'workers': {'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'jerba_number', 'active', 'notes'},
+      'partners': {'partner_hourly_rate', 'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'jerba_number', 'ownership_mode', 'shares_count', 'ownership_percentage', 'active', 'notes'},
+      'workers': {'partner_hourly_rate', 'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'jerba_number', 'active', 'notes'},
       'payment_methods': {'name', 'type', 'account_number', 'bank_name', 'cashbox_id', 'ledger_account_code', 'active'},
       'cashboxes': {'name', 'currency', 'ledger_account_code', 'active'},
     };
@@ -3132,7 +3146,7 @@ void _applyPartyDieselReceipt({
     if (payload.containsKey('diesel_liters_per_hour')) {
       PartyDieselRate.validate(payload['diesel_liters_per_hour']);
     }
-    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate']) {
+    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate', 'partner_hourly_rate']) {
       final value = payload[key];
       if (value != null && (value is! num || value < 0 || value != value.roundToDouble())) {
         throw StateError('سعر الساعة الخاص غير صالح: $key');
