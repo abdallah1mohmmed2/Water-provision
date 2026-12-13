@@ -2,7 +2,7 @@ name: Apps Script Validation
 
 on:
   push:
-    branches: [feature/ai-development]
+    branches: [feature/ai-development, feature/firebase-station-foundation]
     paths:
       - 'Code.gs'
       - 'apps_script/**'
