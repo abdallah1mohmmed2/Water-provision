@@ -4786,8 +4786,6 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
     }
     final fuelRate = TextEditingController(text: '');
     final partnerHourlyRate = TextEditingController();
-    final partnerHourlyRate = TextEditingController();
-    final partnerHourlyRate = TextEditingController();
     final customHourly = TextEditingController();
     final customSolarHourly = TextEditingController();
     final customDieselHourly = TextEditingController();
@@ -4818,9 +4816,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
             hintText: 'رقم التواصل',
           ),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)')),
-              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)')),
-              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يحل محل سعر الساعة العادي عند احتساب قيمة السقاية')),
+          TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يحل محل سعر الساعة العادي عند احتساب قيمة السقاية')),
           const ListTile(title: Text('السعر الخاص بالمستفيد (اختياري)')),
           if (hybridEnabled) ...[
             TextField(controller: customSolarHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — شمسي (ريال)')),
@@ -4874,8 +4870,6 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.createBeneficiary(
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
-          partnerHourlyRate: int.tryParse(partnerHourlyRate.text.trim()),
-          partnerHourlyRate: int.tryParse(partnerHourlyRate.text.trim()),
           customHourlyRate: hybridEnabled ? null : int.tryParse(customHourly.text.trim()),
           customSolarHourlyRate: hybridEnabled ? int.tryParse(customSolarHourly.text.trim()) : null,
           customDieselHourlyRate: hybridEnabled ? int.tryParse(customDieselHourly.text.trim()) : null,
