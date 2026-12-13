@@ -2539,7 +2539,7 @@ void main() {
     expect(await cashboxBalance(1), baselineCash);
   });
 
-  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 49', () async {
+  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 50', () async {
     final opened = await db.db;
     await opened.execute('PRAGMA user_version=17');
     await db.close();
@@ -2561,7 +2561,7 @@ void main() {
     }));
     expect(cashIndex, isNotEmpty);
     expect(generalIndex, isNotEmpty);
-    expect((version.single.values.single as num).toInt(), 49);
+    expect((version.single.values.single as num).toInt(), 50);
     final downtimeColumns = (await upgraded.rawQuery('PRAGMA table_info(downtime_records)')).map((r) => r['name']).toSet();
     expect(downtimeColumns, containsAll({'station_id','start_datetime','end_datetime','notes','created_at','updated_at'}));
     final dieselColumns = (await upgraded.rawQuery('PRAGMA table_info(diesel_movements)')).map((r) => r['name']).toSet();
@@ -2574,6 +2574,7 @@ void main() {
       'work_price_enabled_snapshot',
       'work_base_water_amount_snapshot',
       'work_difference_snapshot',
+      'partner_hourly_rate_snapshot',
     }));
     final historical = await upgraded.rawQuery(
       "SELECT id,water_amount,total_amount,work_price_enabled_snapshot,work_difference_snapshot FROM irrigations WHERE status!='cancelled' LIMIT 1",

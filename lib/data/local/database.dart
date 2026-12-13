@@ -100,7 +100,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     return openDatabase(
       path,
-      version: 49,
+      version: 50,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -173,6 +173,7 @@ class AppDatabase {
     final irrigationCols = await d.rawQuery('PRAGMA table_info(irrigations)');
     for (final item in const {
       'partner_calculation_amount_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+      'partner_hourly_rate_snapshot': 'INTEGER NOT NULL DEFAULT 0',
       'custom_price_profit_margin_snapshot': 'INTEGER NOT NULL DEFAULT 0',
       'beneficiary_amount_override_enabled_snapshot': 'INTEGER NOT NULL DEFAULT 0',
       'partner_calculation_override_enabled_snapshot': 'INTEGER NOT NULL DEFAULT 0',
@@ -490,6 +491,12 @@ class AppDatabase {
       );
       await d.execute('CREATE INDEX IF NOT EXISTS idx_general_accounts_station_name ON general_accounts(station_id,name)');
       await d.execute('CREATE INDEX IF NOT EXISTS idx_general_account_transactions_account_date ON general_account_transactions(account_id,date,id)');
+    }
+    if (oldV < 50) {
+      final columns = await d.rawQuery('PRAGMA table_info(irrigations)');
+      if (!columns.any((row) => row['name'] == 'partner_hourly_rate_snapshot')) {
+        await d.execute('ALTER TABLE irrigations ADD COLUMN partner_hourly_rate_snapshot INTEGER NOT NULL DEFAULT 0');
+      }
     }
     // Re-run after all historical migrations so newly-created tables receive capture triggers.
     await _ensureSyncSchema(d);

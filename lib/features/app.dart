@@ -4816,7 +4816,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
             hintText: 'رقم التواصل',
           ),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-          TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يحل محل سعر الساعة العادي عند احتساب قيمة السقاية')),
+          TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يستبدل السعر العام عند احتساب أساس إيرادات هذا الشخص واستحقاقات الشركاء فقط، ولا يغيّر مبلغ السقاية عليه')),
           const ListTile(title: Text('السعر الخاص بالمستفيد (اختياري)')),
           if (hybridEnabled) ...[
             TextField(controller: customSolarHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — شمسي (ريال)')),
@@ -11400,7 +11400,7 @@ class _WorkersState extends State<WorkersPage> {
                 decoration: const InputDecoration(labelText: 'الاسم'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
-              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)')),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يستبدل السعر العام عند احتساب أساس إيرادات هذا الشخص واستحقاقات الشركاء فقط، ولا يغيّر مبلغ السقاية عليه')),
               JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               if (hybridSystem) ...[

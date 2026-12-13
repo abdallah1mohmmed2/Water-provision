@@ -21,6 +21,7 @@ class SaqiaServer {
     _ensureFinancialStationOwnership();
     _ensurePartyDieselSchema();
     _ensurePartyHourlyRateSchema();
+    _ensurePartnerHourlyRateSnapshotSchema();
     _ensureWorkerSourceSchema();
     _ensureJerbaNumberSchema();
     _ensurePartyEntitlementStartDateSchema();
@@ -41,6 +42,17 @@ class SaqiaServer {
       if (!columns.contains('partner_hourly_rate')) {
         db.execute('ALTER TABLE $table ADD COLUMN partner_hourly_rate INTEGER');
       }
+    }
+  }
+
+  // Preserve the personal revenue-rate snapshot on central databases so
+  // irrigation events from newer clients remain syncable across devices.
+  void _ensurePartnerHourlyRateSnapshotSchema() {
+    if (!_hasTable('irrigations')) return;
+    final columns = db.select('PRAGMA table_info(irrigations)')
+        .map((row) => row['name']).toSet();
+    if (!columns.contains('partner_hourly_rate_snapshot')) {
+      db.execute('ALTER TABLE irrigations ADD COLUMN partner_hourly_rate_snapshot INTEGER NOT NULL DEFAULT 0');
     }
   }
 
