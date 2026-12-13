@@ -1321,7 +1321,14 @@ class ReportService {
         settings['work_price_report_display_special_rate'] == 'true';
     final partialHour = settings['partial_hour'] != 'false';
     int hourlyRate(Map<String, Object?> row) {
+      // Legacy partner_hourly rows used this rate for the billed amount.
       if (row['beneficiary_price_mode_snapshot'] == 'partner_hourly') return n(row['beneficiary_price_value_snapshot']);
+      // New quick irrigations keep their agreed billing rate independent from
+      // the per-party partner revenue basis.
+      if ((row['is_quick'] as num?)?.toInt() == 1 &&
+          n(row['agreed_hourly_rate_snapshot']) > 0) {
+        return n(row['agreed_hourly_rate_snapshot']);
+      }
       final type = '${row['system_type'] ?? ''}';
       if (type == 'solar' || (type == 'equivalent_hybrid' && row['hybrid_source'] == 'solar')) {
         return n(row['solar_hourly_rate_snapshot']);

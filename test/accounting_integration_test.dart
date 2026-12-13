@@ -4373,6 +4373,7 @@ void main() {
     int? workerId;
     int? partnerId;
     int? beneficiaryIrrigationId;
+    int? quickIrrigationId;
     int? workerIrrigationId;
     int? partnerIrrigationId;
     int? defaultIrrigationId;
@@ -4464,13 +4465,53 @@ void main() {
       expect(editedInvoice['partner_calculation_amount_snapshot'], 16000);
       expect((await repo.partnerProfitSummary(from: start, to: start))['hourly_base_revenue'], 16000);
 
+      quickIrrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: beneficiaryId,
+        start: start.add(const Duration(hours: 2)),
+        end: start.add(const Duration(hours: 3)),
+        systemType: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        isQuick: true,
+        agreedHourlyRate: 5000,
+        paidAmount: 0,
+      );
+      var quickRow = (await db.query(
+        'SELECT total_amount,partner_calculation_amount_snapshot,partner_hourly_rate_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [quickIrrigationId],
+      )).single;
+      expect(quickRow['total_amount'], 5000);
+      expect(quickRow['partner_calculation_amount_snapshot'], 10000);
+      expect(quickRow['partner_hourly_rate_snapshot'], 10000);
+      await svc.updateIrrigationBasic(
+        id: quickIrrigationId,
+        start: start.add(const Duration(hours: 2)),
+        end: start.add(const Duration(hours: 4)),
+        userId: 1,
+      );
+      quickRow = (await db.query(
+        'SELECT total_amount,partner_calculation_amount_snapshot,partner_hourly_rate_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [quickIrrigationId],
+      )).single;
+      expect(quickRow['total_amount'], 10000);
+      expect(quickRow['partner_calculation_amount_snapshot'], 20000);
+      expect(quickRow['partner_hourly_rate_snapshot'], 10000);
+
       workerIrrigationId = await svc.recordIrrigation(
         stationId: stationId,
         pumpId: pumpId,
         workerId: workerId,
         partyType: 'worker',
-        start: start.add(const Duration(hours: 3)),
-        end: start.add(const Duration(hours: 4)),
+        start: start.add(const Duration(hours: 4)),
+        end: start.add(const Duration(hours: 5)),
         systemType: 'solar',
         waterRate: 0,
         litersPerHour: 0,
@@ -4495,8 +4536,8 @@ void main() {
         pumpId: pumpId,
         partnerId: partnerId,
         partyType: 'partner',
-        start: start.add(const Duration(hours: 5)),
-        end: start.add(const Duration(hours: 6)),
+        start: start.add(const Duration(hours: 6)),
+        end: start.add(const Duration(hours: 7)),
         systemType: 'solar',
         waterRate: 0,
         litersPerHour: 0,
@@ -4523,8 +4564,8 @@ void main() {
         stationId: stationId,
         pumpId: pumpId,
         beneficiaryId: defaultBeneficiary,
-        start: start.add(const Duration(hours: 7)),
-        end: start.add(const Duration(hours: 8)),
+        start: start.add(const Duration(hours: 8)),
+        end: start.add(const Duration(hours: 9)),
         systemType: 'solar',
         waterRate: 0,
         litersPerHour: 0,
@@ -4547,6 +4588,7 @@ void main() {
       for (final id in [
         defaultIrrigationId,
         partnerIrrigationId,
+        quickIrrigationId,
         workerIrrigationId,
         beneficiaryIrrigationId,
       ]) {

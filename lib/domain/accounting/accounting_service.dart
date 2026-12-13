@@ -1539,9 +1539,6 @@ class AccountingService {
       // Partner/worker entitlements use the station tariff by default. The
       // per-party partner hourly rate overrides only this calculation basis;
       // beneficiary-specific tariffs and the amount billed remain independent.
-      // The per-party partner hourly rate changes only the revenue basis used
-      // for worker/partner entitlements. It must never reprice the amount billed
-      // to the beneficiary/worker/partner for this irrigation.
       final partnerRateForBasis = partnerCustomHourly != null && partnerCustomHourly > 0
           ? partnerCustomHourly
           : null;
@@ -3766,6 +3763,9 @@ class AccountingService {
       final savedCustomMode = '${old['beneficiary_price_mode_snapshot'] ?? 'station'}';
       final savedCustomValue =
           (old['beneficiary_price_value_snapshot'] as num?)?.toInt() ?? 0;
+      final oldIsQuick = (old['is_quick'] as num?)?.toInt() == 1;
+      final savedAgreedHourlyRate =
+          (old['agreed_hourly_rate_snapshot'] as num?)?.toInt() ?? 0;
       final oldBilledWater = (old['water_amount'] as num?)?.toInt() ?? 0;
       final savedPartnerHourlyRate =
           (old['partner_hourly_rate_snapshot'] as num?)?.toInt() ?? 0;
@@ -3799,10 +3799,12 @@ class AccountingService {
           ? savedCustomValue
           : customHourlyMode
               ? amountAtHourlyRate(savedCustomValue, oldChargeableMinutes)
-              : oldWorkPriceEnabled
-                  ? ReportMinutePricing.amountAtMinuteRate(
-                      oldChargeableMinutes, oldWorkMinuteRate)
-                  : oldBaseWater;
+              : oldIsQuick && savedAgreedHourlyRate > 0
+                  ? amountAtHourlyRate(savedAgreedHourlyRate, oldChargeableMinutes)
+                  : oldWorkPriceEnabled
+                      ? ReportMinutePricing.amountAtMinuteRate(
+                          oldChargeableMinutes, oldWorkMinuteRate)
+                      : oldBaseWater;
       // A manually entered beneficiary amount is stored in water_amount. When
       // it differs from the saved tariff result, retain it on time edits.
       final changeBeneficiaryAmount = updateAmountOverrides || updateBeneficiaryAmount;
@@ -3816,10 +3818,12 @@ class AccountingService {
           ? savedCustomValue
           : customHourlyMode
               ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
-              : oldWorkPriceEnabled
-                  ? ReportMinutePricing.amountAtMinuteRate(
-                      result.chargeableMinutes, oldWorkMinuteRate)
-                  : result.waterAmount;
+              : oldIsQuick && savedAgreedHourlyRate > 0
+                  ? amountAtHourlyRate(savedAgreedHourlyRate, result.chargeableMinutes)
+                  : oldWorkPriceEnabled
+                      ? ReportMinutePricing.amountAtMinuteRate(
+                          result.chargeableMinutes, oldWorkMinuteRate)
+                      : result.waterAmount;
       final editedBilledWater = changeBeneficiaryAmount && beneficiaryAmountOverride != null
           ? beneficiaryAmountOverride
           : changeBeneficiaryAmount
@@ -3830,10 +3834,12 @@ class AccountingService {
                       ? oldBilledWater
                       : customHourlyMode
                           ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
-                          : oldWorkPriceEnabled
-                              ? ReportMinutePricing.amountAtMinuteRate(
-                                  result.chargeableMinutes, oldWorkMinuteRate)
-                              : result.waterAmount;
+                          : oldIsQuick && savedAgreedHourlyRate > 0
+                              ? amountAtHourlyRate(savedAgreedHourlyRate, result.chargeableMinutes)
+                              : oldWorkPriceEnabled
+                                  ? ReportMinutePricing.amountAtMinuteRate(
+                                      result.chargeableMinutes, oldWorkMinuteRate)
+                                  : result.waterAmount;
       // Preserve the historical per-party revenue rate independently from
       // the billed tariff. Time edits recalculate the partner basis from the
       // saved rate, never from a subsequently changed party profile.
