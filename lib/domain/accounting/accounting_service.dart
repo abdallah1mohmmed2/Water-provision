@@ -3794,7 +3794,6 @@ class AccountingService {
       // A manually entered beneficiary amount is stored in water_amount. When
       // it differs from the saved tariff result, retain it on time edits.
       final changeBeneficiaryAmount = updateAmountOverrides || updateBeneficiaryAmount;
-      final changePartnerBasis = updateAmountOverrides || updatePartnerBasis;
       final hasManualBeneficiaryAmount = changeBeneficiaryAmount
           ? beneficiaryAmountOverride != null
           : (old['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
