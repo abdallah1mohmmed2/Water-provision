@@ -13,6 +13,7 @@ void main() {
   final db = AppDatabase.instance;
   late Directory dir;
   late StationRepository repo;
+  late int beneficiaryId, beneficiaryIrrigationId;
   late int workerId, partnerId, workerIrrigationId, partnerIrrigationId;
   late DateTime start;
 
@@ -29,6 +30,7 @@ void main() {
     repo = StationRepository(db);
     final now = AppClock.now();
     start = DateTime(now.year, now.month, now.day, 8);
+    beneficiaryId = await repo.createBeneficiary(name: 'مستفيد الاختبار');
     workerId = await repo.createWorker(
       name: 'عامل الاختبار', payType: 'hourly', hourlyRate: 100);
     partnerId = await repo.createPartner(
@@ -45,6 +47,7 @@ void main() {
     Future<int> record(String type, int id, int hour) =>
         repo.accounting.recordIrrigation(
           stationId: 1, pumpId: 1, partyType: type,
+          beneficiaryId: type == 'beneficiary' ? id : null,
           workerId: type == 'worker' ? id : null,
           partnerId: type == 'partner' ? id : null,
           start: DateTime(start.year, start.month, start.day, hour),
@@ -55,6 +58,7 @@ void main() {
         );
     workerIrrigationId = await record('worker', workerId, 8);
     partnerIrrigationId = await record('partner', partnerId, 11);
+    beneficiaryIrrigationId = await record('beneficiary', beneficiaryId, 14);
   });
   tearDownAll(() async {
     await db.close();
@@ -95,6 +99,26 @@ void main() {
       "WHERE irrigation_id=? AND kind='consumption'",
       args: [partnerIrrigationId]);
     expect((total.single['liters'] as num).toDouble(), 0);
+  });
+
+  test('beneficiary detail edit applies independent saved amount overrides', () async {
+    final total = await action('beneficiary', beneficiaryId, beneficiaryIrrigationId).edit(
+      DateTime(start.year, start.month, start.day, 14),
+      DateTime(start.year, start.month, start.day, 16),
+      beneficiaryAmountOverride: 15000,
+      partnerCalculationAmount: 11000,
+      updateBeneficiaryAmount: true,
+      updatePartnerBasis: true,
+    );
+    expect(total, 15000);
+    final edited = (await db.query('SELECT minutes,water_amount,partner_calculation_amount_snapshot,'
+      'beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
+      'FROM irrigations WHERE id=?', args: [beneficiaryIrrigationId])).single;
+    expect(edited['minutes'], 120);
+    expect(edited['water_amount'], 15000);
+    expect(edited['partner_calculation_amount_snapshot'], 11000);
+    expect(edited['beneficiary_amount_override_enabled_snapshot'], 1);
+    expect(edited['partner_calculation_override_enabled_snapshot'], 1);
   });
 
   test('worker/partner message regeneration is read-only and owner scoped', () async {
