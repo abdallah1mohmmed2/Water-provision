@@ -4234,6 +4234,32 @@ void main() {
       expect(editedInvoice['total_amount'], 12000);
       expect(editedInvoice['water_amount'], 12000);
       expect(editedInvoice['partner_calculation_amount_snapshot'], 8000);
+      expect(editedInvoice['beneficiary_amount_override_enabled_snapshot'], 1);
+      expect(editedInvoice['partner_calculation_override_enabled_snapshot'], 1);
+
+      final partnerSummary = await repo.partnerProfitSummary(from: start, to: start);
+      expect(partnerSummary['hourly_base_revenue'], 8000);
+      expect(partnerSummary['workers'], 800);
+      expect(partnerSummary['distributable'], 7200);
+      final generalPartnerReport = await repo.report(
+        'partner_profit_distribution',
+        from: start,
+        to: start,
+      );
+      final generalPartnerRow = generalPartnerReport.singleWhere(
+        (row) => row['id'] == partnerId,
+      );
+      expect(generalPartnerRow['gross_amount'], 7200);
+      final privatePartnerReport = await repo.report(
+        'partner_accounts',
+        partnerId: partnerId,
+        from: start,
+        to: start,
+      );
+      final privateProfitRow = privatePartnerReport.singleWhere(
+        (row) => row['type'] == 'partner_profit_total',
+      );
+      expect(privateProfitRow['signed_amount'], 7200);
 
       // With no per-irrigation override, the source-specific special rate
       // itself is billed and becomes the default partner/worker basis.

@@ -2863,7 +2863,7 @@ class AccountingService {
           args,
         );
         final difference = await sum(
-          "SELECT COALESCE(SUM(work_difference_snapshot),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
+          "SELECT COALESCE(SUM(CASE WHEN COALESCE(partner_calculation_override_enabled_snapshot,0)=1 THEN COALESCE(water_amount,0)-COALESCE(partner_calculation_amount_snapshot,0) ELSE COALESCE(work_difference_snapshot,0) END),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
           args,
         );
         final distributable = AccountingCalculations.distributableProfit(
@@ -2951,7 +2951,7 @@ class AccountingService {
           segmentArgs,
         );
         final workDifference = await totalFor(
-          "SELECT COALESCE(SUM(work_difference_snapshot),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
+          "SELECT COALESCE(SUM(CASE WHEN COALESCE(partner_calculation_override_enabled_snapshot,0)=1 THEN COALESCE(water_amount,0)-COALESCE(partner_calculation_amount_snapshot,0) ELSE COALESCE(work_difference_snapshot,0) END),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
           segmentArgs,
         );
         final segmentProfit = AccountingCalculations.distributableProfit(
@@ -2992,7 +2992,7 @@ class AccountingService {
         args,
       );
       final periodWorkDifference = await totalFor(
-        "SELECT COALESCE(SUM(work_difference_snapshot),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
+        "SELECT COALESCE(SUM(CASE WHEN COALESCE(partner_calculation_override_enabled_snapshot,0)=1 THEN COALESCE(water_amount,0)-COALESCE(partner_calculation_amount_snapshot,0) ELSE COALESCE(work_difference_snapshot,0) END),0) n FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
         args,
       );
       profit = AccountingCalculations.distributableProfit(

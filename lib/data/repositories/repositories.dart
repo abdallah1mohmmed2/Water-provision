@@ -3081,7 +3081,7 @@ class StationRepository {
     )).first['n'] as num?)?.round() ?? 0;
     final revenue = await value("SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?");
     final recordedDifference = await value(
-      "SELECT COALESCE(SUM(work_difference_snapshot),0) n "
+      "SELECT COALESCE(SUM(CASE WHEN COALESCE(partner_calculation_override_enabled_snapshot,0)=1 THEN COALESCE(water_amount,0)-COALESCE(partner_calculation_amount_snapshot,0) ELSE COALESCE(work_difference_snapshot,0) END),0) n "
       "FROM irrigations WHERE station_id=? AND status!='cancelled' "
       "AND start_datetime>=? AND start_datetime<?",
     );
