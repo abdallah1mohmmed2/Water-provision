@@ -3980,7 +3980,7 @@ class StationRepository {
                       ...row,
                       'worker_id': id,
                       'worker_name': name,
-                      'description': row['type'] == 'opening_balance' ? 'الرصيد الافتتاحي' : '${row['description'] ?? ''}',
+                      'description': row['reference_type'] == 'previous_debt' && '${row['notes'] ?? ''}'.trim().isNotEmpty ? '${row['notes']}' : row['type'] == 'opening_balance' ? 'الرصيد الافتتاحي' : '${row['description'] ?? ''}',
                       'statement_kind': 'worker',
                     }));
 
