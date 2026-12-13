@@ -110,21 +110,16 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
   late final TextEditingController beneficiaryAmount = TextEditingController(
     text: '${(widget.row['water_amount'] as num?)?.toInt() ?? (widget.row['total_amount'] as num?)?.toInt() ?? 0}',
   );
-  late final TextEditingController partnerBasis = TextEditingController(
-    text: '${(widget.row['partner_calculation_amount_snapshot'] as num?)?.toInt() ?? (widget.row['water_amount'] as num?)?.toInt() ?? 0}',
-  );
   late final int originalCloudMinutes = (widget.row['cloud_minutes'] as num?)?.toInt() ?? 0;
   late final bool isSolar = widget.row['system_type'] == 'solar' ||
       (widget.row['system_type'] == 'equivalent_hybrid' && widget.row['hybrid_source'] == 'solar');
   late bool changeBeneficiaryAmount =
       (widget.row['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1;
-  late bool changePartnerBasis =
-      (widget.row['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1;
   bool busy = false;
   String? error;
   @override
   void dispose() {
-    for (final c in [startDate, startTime, endDate, endTime, cloudMinutes, beneficiaryAmount, partnerBasis]) {
+    for (final c in [startDate, startTime, endDate, endTime, cloudMinutes, beneficiaryAmount]) {
       c.dispose();
     }
     super.dispose();
@@ -155,23 +150,16 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
     try {
       final cloudText = cloudMinutes.text.trim();
       final beneficiaryText = beneficiaryAmount.text.trim();
-      final partnerText = partnerBasis.text.trim();
       final cloudValue = cloudText.isEmpty ? 0 : int.parse(cloudText);
       final beneficiaryValue = beneficiaryText.isEmpty ? null : int.parse(beneficiaryText);
-      final partnerValue = partnerText.isEmpty ? null : int.parse(partnerText);
       if (changeBeneficiaryAmount && (beneficiaryValue == null || beneficiaryValue < 0)) {
         throw ArgumentError('أدخل مبلغ الرعوي بصفر أو أكثر');
-      }
-      if (changePartnerBasis && (partnerValue == null || partnerValue < 0)) {
-        throw ArgumentError('أدخل أساس حساب الشركاء بصفر أو أكثر');
       }
       final total = await widget.actions.edit(
         from, to,
         cloudMinutesOverride: isSolar && cloudValue != originalCloudMinutes ? cloudValue : null,
         beneficiaryAmountOverride: changeBeneficiaryAmount ? beneficiaryValue : null,
-        partnerCalculationAmount: changePartnerBasis ? partnerValue : null,
         updateBeneficiaryAmount: changeBeneficiaryAmount,
-        updatePartnerBasis: changePartnerBasis,
       );
       if (mounted) Navigator.pop(context, total);
     } catch (e) {
@@ -276,20 +264,6 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
                   enabled: !busy,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(labelText: 'مبلغ الرعوي'),
-                ),
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                value: changePartnerBasis,
-                onChanged: busy ? null : (v) => setState(() => changePartnerBasis = v ?? false),
-                title: const Text('تعديل أساس حساب الشركاء'),
-                subtitle: const Text('يُستخدم لتوزيع استحقاقات الشركاء والعمال، ولا يغيّر إيراد المحطة.'),
-              ),
-              if (changePartnerBasis)
-                TextField(
-                  controller: partnerBasis,
-                  enabled: !busy,
-                  keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(labelText: 'أساس حساب الشركاء'),
                 ),
             ],
             if (error != null)
