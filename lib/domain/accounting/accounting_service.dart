@@ -3580,6 +3580,8 @@ class AccountingService {
     int? beneficiaryAmountOverride,
     int? partnerCalculationAmount,
     bool updateAmountOverrides = false,
+    bool updateBeneficiaryAmount = false,
+    bool updatePartnerBasis = false,
     int? userId,
     Future<void> Function(Transaction tx)? beforeChange,
   }) async {
@@ -3809,7 +3811,9 @@ class AccountingService {
                   : oldBaseWater;
       // A manually entered beneficiary amount is stored in water_amount. When
       // it differs from the saved tariff result, retain it on time edits.
-      final hasManualBeneficiaryAmount = updateAmountOverrides
+      final changeBeneficiaryAmount = updateAmountOverrides || updateBeneficiaryAmount;
+      final changePartnerBasis = updateAmountOverrides || updatePartnerBasis;
+      final hasManualBeneficiaryAmount = changeBeneficiaryAmount
           ? beneficiaryAmountOverride != null
           : (old['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
               (partyType == 'beneficiary' &&
@@ -3823,9 +3827,9 @@ class AccountingService {
                   ? ReportMinutePricing.amountAtMinuteRate(
                       result.chargeableMinutes, oldWorkMinuteRate)
                   : result.waterAmount;
-      final editedBilledWater = updateAmountOverrides && beneficiaryAmountOverride != null
+      final editedBilledWater = changeBeneficiaryAmount && beneficiaryAmountOverride != null
           ? beneficiaryAmountOverride
-          : updateAmountOverrides
+          : changeBeneficiaryAmount
               ? calculatedEditedBilledWater
               : savedCustomMode == 'flat'
                   ? savedCustomValue
@@ -3841,11 +3845,11 @@ class AccountingService {
           oldWorkPriceEnabled && !customHourlyMode
               ? oldBaseWater
               : oldBilledWater;
-      final hasExplicitPartnerBasis = updateAmountOverrides
+      final hasExplicitPartnerBasis = changePartnerBasis
           ? partnerCalculationAmount != null
           : (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
               savedPartnerBasis != defaultOldPartnerBasis;
-      final editedWorkBase = updateAmountOverrides && partnerCalculationAmount != null
+      final editedWorkBase = changePartnerBasis && partnerCalculationAmount != null
           ? partnerCalculationAmount
           : hasExplicitPartnerBasis
               ? savedPartnerBasis
