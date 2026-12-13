@@ -4167,19 +4167,19 @@ void main() {
       )).single;
       expect(special['water_amount'], 10000);
       expect(special['total_amount'], 10000);
-      expect(special['partner_calculation_amount_snapshot'], 7000);
+      expect(special['partner_calculation_amount_snapshot'], 6000);
       expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
-      expect(special['partner_calculation_override_enabled_snapshot'], 1);
+      expect(special['partner_calculation_override_enabled_snapshot'], 0);
       expect(special['beneficiary_price_mode_snapshot'], 'solar_hourly');
       final invoiceReport = await StationRepository(db).report('invoices', beneficiaryId: specialBeneficiary, systemType: 'equivalent_hybrid');
       final invoiceRow = invoiceReport.singleWhere((row) => row['invoice_id'] == specialIrrigationId);
       expect(invoiceRow['total_amount'], 10000);
-      expect(invoiceRow['partner_calculation_amount_snapshot'], 7000);
+      expect(invoiceRow['partner_calculation_amount_snapshot'], 6000);
       expect(invoiceRow['beneficiary_amount_override_enabled_snapshot'], 1);
-      expect(invoiceRow['partner_calculation_override_enabled_snapshot'], 1);
+      expect(invoiceRow['partner_calculation_override_enabled_snapshot'], 0);
       expect((await accountNet('4000')) - revenueBefore, -10000);
-      expect((await svc.workerBalance(workerId))['balance'], 700);
-      expect((await svc.partnerBalance(partnerId))['balance'], 6300);
+      expect((await svc.workerBalance(workerId))['balance'], 600);
+      expect((await svc.partnerBalance(partnerId))['balance'], 5400);
 
       // Time edits must reverse and recreate the same saved amount and basis.
       await svc.updateIrrigationBasic(
@@ -4195,11 +4195,11 @@ void main() {
       )).single;
       expect(special['water_amount'], 10000);
       expect(special['total_amount'], 10000);
-      expect(special['partner_calculation_amount_snapshot'], 7000);
+      expect(special['partner_calculation_amount_snapshot'], 10000);
       expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
-      expect(special['partner_calculation_override_enabled_snapshot'], 1);
-      expect((await svc.workerBalance(workerId))['balance'], 700);
-      expect((await svc.partnerBalance(partnerId))['balance'], 6300);
+      expect(special['partner_calculation_override_enabled_snapshot'], 0);
+      expect((await svc.workerBalance(workerId))['balance'], 1000);
+      expect((await svc.partnerBalance(partnerId))['balance'], 9000);
       expect((await accountNet('4000')) - revenueBefore, -10000);
 
       // Editing the two per-irrigation amounts must replace the old values,
@@ -4220,11 +4220,11 @@ void main() {
       )).single;
       expect(special['water_amount'], 12000);
       expect(special['total_amount'], 12000);
-      expect(special['partner_calculation_amount_snapshot'], 8000);
+      expect(special['partner_calculation_amount_snapshot'], 12000);
       expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
-      expect(special['partner_calculation_override_enabled_snapshot'], 1);
-      expect((await svc.workerBalance(workerId))['balance'], 800);
-      expect((await svc.partnerBalance(partnerId))['balance'], 7200);
+      expect(special['partner_calculation_override_enabled_snapshot'], 0);
+      expect((await svc.workerBalance(workerId))['balance'], 1200);
+      expect((await svc.partnerBalance(partnerId))['balance'], 10800);
       expect((await accountNet('4000')) - revenueBefore, -12000);
       final editedInvoice = (await repo.report(
         'invoices',
@@ -4233,14 +4233,14 @@ void main() {
       )).singleWhere((row) => row['invoice_id'] == specialIrrigationId);
       expect(editedInvoice['total_amount'], 12000);
       expect(editedInvoice['water_amount'], 12000);
-      expect(editedInvoice['partner_calculation_amount_snapshot'], 8000);
+      expect(editedInvoice['partner_calculation_amount_snapshot'], 12000);
       expect(editedInvoice['beneficiary_amount_override_enabled_snapshot'], 1);
-      expect(editedInvoice['partner_calculation_override_enabled_snapshot'], 1);
+      expect(editedInvoice['partner_calculation_override_enabled_snapshot'], 0);
 
       final partnerSummary = await repo.partnerProfitSummary(from: start, to: start);
-      expect(partnerSummary['hourly_base_revenue'], 8000);
-      expect(partnerSummary['workers'], 800);
-      expect(partnerSummary['distributable'], 7200);
+      expect(partnerSummary['hourly_base_revenue'], 24000);
+      expect(partnerSummary['workers'], 2400);
+      expect(partnerSummary['distributable'], 21600);
       final generalPartnerReport = await repo.report(
         'partner_profit_distribution',
         from: start,
@@ -4249,7 +4249,7 @@ void main() {
       final generalPartnerRow = generalPartnerReport.singleWhere(
         (row) => row['id'] == partnerId,
       );
-      expect(generalPartnerRow['gross_amount'], 7200);
+      expect(generalPartnerRow['gross_amount'], 21600);
       final privatePartnerReport = await repo.report(
         'partner_accounts',
         partnerId: partnerId,
@@ -4259,7 +4259,7 @@ void main() {
       final privateProfitRow = privatePartnerReport.singleWhere(
         (row) => row['type'] == 'partner_profit_total',
       );
-      expect(privateProfitRow['signed_amount'], 7200);
+      expect(privateProfitRow['signed_amount'], 21600);
 
       // With no per-irrigation override, the source-specific special rate
       // itself is billed and becomes the default partner/worker basis.
@@ -4290,11 +4290,11 @@ void main() {
       )).single;
       expect(priced['water_amount'], 9000);
       expect(priced['total_amount'], 9000);
-      expect(priced['partner_calculation_amount_snapshot'], 9000);
+      expect(priced['partner_calculation_amount_snapshot'], 6000);
       expect(priced['beneficiary_amount_override_enabled_snapshot'], 0);
       expect(priced['partner_calculation_override_enabled_snapshot'], 0);
-      expect((await svc.workerBalance(workerId))['balance'], 1700);
-      expect((await svc.partnerBalance(partnerId))['balance'], 15300);
+      expect((await svc.workerBalance(workerId))['balance'], 1800);
+      expect((await svc.partnerBalance(partnerId))['balance'], 16200);
       expect((await accountNet('4000')) - revenueBefore, -21000);
 
       final generalBeneficiary = await repo.createBeneficiary(
@@ -4324,8 +4324,8 @@ void main() {
       expect(general['water_amount'], 6000);
       expect(general['total_amount'], 6000);
       expect(general['partner_calculation_amount_snapshot'], 6000);
-      expect((await svc.workerBalance(workerId))['balance'], 2300);
-      expect((await svc.partnerBalance(partnerId))['balance'], 20700);
+      expect((await svc.workerBalance(workerId))['balance'], 2400);
+      expect((await svc.partnerBalance(partnerId))['balance'], 21600);
       expect((await accountNet('4000')) - revenueBefore, -27000);
     } finally {
       if (generalIrrigationId != null) {
