@@ -1472,3 +1472,14 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - callbacks TTS تتطلب utteranceId مطابقًا، وترفض null/المعرفات القديمة.
 
 - متابعة: callback TTS بلا ID يعيد false للطلب الحالي لتفادي hang، أما ID غير مطابق فيُتجاهل.
+
+## 2026-12-03 — Phase 2 first slice: personal Google Drive backup (on-demand)
+
+- **الفرع:** feature/ai-development؛ لا فرع جديد، ولا main أو merge.
+- **العمل:** أضيف تسجيل Google وطلب صلاحية Drive المحدودة drive.file، وDrive REST عبر HTTP مع مجلد مملوك للتطبيق ورفع resumable streaming، وفهرسة أحدث نسخة ضمن هوية المحطة الحالية.
+- **الحماية:** النسخة لا تُرفع كـSQLite خام. أضيفت حزمة .saqia بصيغة v1: AES-256-GCM بأجزاء 1MiB، وPBKDF2-HMAC-SHA256 بمقدار 310,000 iteration، مع salt/nonce عشوائيين وبيانات هوية/نوع/طول موثقة AAD. كلمة المرور 12 حرفاً على الأقل، ولا يخزنها التطبيق. فك التشفير يرفض كلمة مرور خاطئة، أو هوية/نوع مختلف، أو ملف مبتور/معدل.
+- **الواجهة:** زر نسخ مشفر إلى Drive الشخصي، زر تنزيل أحدث نسخة واستعادتها بعد التأكيد، وفصل صلاحية Google. الاستعادة تستخدم فحص SQLite الحالي ونقطة rollback.
+- **الملفات:** pubspec.yaml، lib/services/personal_drive_backup_service.dart، lib/services/backup_encryption_service.dart، lib/features/app.dart، test/personal_drive_backup_service_test.dart، test/backup_encryption_service_test.dart، docs/AUTOMATIC_CLOUD_BACKUP_RESTORE_PLAN.md، وهذا السجل.
+- **حدود:** هذه نسخة يدوية/on-demand؛ لا queue offline durable، ولا scheduler/WorkManager، ولا النسخ المركزي/Apps Script، ولا new-device recovery. الاستعادة مقيدة بهوية UUID الحالية والنوع، ولا يجوز إزالة هذا القيد قبل server-trusted station binding. كلمة المرور لا يمكن استعادتها إذا نسيها المستخدم.
+- **CI/Flutter Analyze/Tests/Release:** بانتظار نتائج Actions على SHA النهائي؛ لا ادعاء نجاح قبل ظهورها. OAuth/Drive الحقيقي وتجربة restore على Android غير متحققين حتى موافقة المستخدم واختبار الهاتف.
+- **SHA التطبيق/الاختبارات عند توثيق الدفعة:** سيُحدّث بعد استقرار commit ونتائج Actions. الحالة الحالية: implementation present, acceptance not verified.

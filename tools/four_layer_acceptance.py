@@ -71,11 +71,13 @@ check('all report categories route through official PDF template',
 check('internal system enum is never emitted raw by PDF formatter',
       "'system_type'" in pdf and "_ => 'غير محدد'" in pdf)
 
-# 4) Backup lifecycle: close -> copy -> reopen -> log; restore validates installed DB and rollback.
+# 4) Backup lifecycle: online SQLite snapshot -> validate -> log; restore validates installed DB and rollback.
 backup_create = backup[backup.index('Future<File> createDatabaseBackup'):backup.index('Future<String?> saveBackupToLocation')]
 backup_restore = backup[backup.index('Future<Map<String, dynamic>> pickAndRestoreDatabase'):backup.index('Future<List<Map<String, Object?>>> history')]
-check('backup checkpoints and closes before copying',
-      'wal_checkpoint(TRUNCATE)' in backup_create and 'await accounting.database.close();' in backup_create)
+check('backup uses SQLite online snapshot without closing live DB',
+      'createConsistentSnapshot(liveDb, target.path)' in backup_create and
+      'runExclusiveMaintenance' in backup_create and
+      'await accounting.database.close();' not in backup_create)
 check('backup validates copied file before logging',
       'validateDatabaseFile(target.path)' in backup_create)
 check('backup reopens DB before inserting history',
@@ -85,12 +87,30 @@ check('restore validates source before replacement',
       'validateDatabaseFile(source)' in backup_restore)
 check('restore reopens installed database before success',
       "await File(source).copy(dbPath);" in backup_restore and
-      'await accounting.database.db;' in backup_restore and
+      'await accounting.database.maintenanceDb;' in backup_restore and
       'validateDatabaseFile(dbPath)' in backup_restore)
 check('restore has rollback copy and reopens rollback DB',
       'rollback' in backup_restore and
       'await rollback.copy(dbPath)' in backup_restore and
-      'await accounting.database.db;' in backup_restore[backup_restore.index('catch'):])
+      'await accounting.database.maintenanceDb;' in backup_restore[backup_restore.index('catch'):])
+check('restore WAL checkpoint helper exists and is called before file replacement',
+      'Future<void> _checkpointWalBeforeFileCopy(Database liveDb)' in backup and
+      'await _checkpointWalBeforeFileCopy(liveDb);' in backup_restore)
+check('portable JSON validates installed columns and required fields before deletion',
+      '_validatePortableRows(tx, decoded)' in backup and
+      'PRAGMA table_info' in backup and
+      'الحقل الإلزامي' in backup)
+check('portable JSON validates actual foreign-key order before deletion',
+      '_validatePortableForeignKeyOrder(tx)' in backup and
+      'PRAGMA foreign_key_list' in backup)
+check('portable table order places app users before general-account transaction dependents',
+      acct.index("'app_users'") < acct.index("'general_account_transactions'"))
+check('missing optional portable tables preserve existing data',
+      'decoded[table] == null && optional.contains(table)' in backup_restore)
+check('restore recovery path is separated from user-facing error text',
+      "'rollback_path': rollback.path" in backup_restore and
+      "'technical_error':" in backup_restore and
+      'احتُفظ بملف الإنقاذ ولم يُحذف: ${rollback.path}' not in backup_restore)
 
 failed = [x for x in checks if not x[1]]
 for name, ok, detail in checks:

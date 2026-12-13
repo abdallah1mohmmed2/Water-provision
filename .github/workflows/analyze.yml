@@ -2,7 +2,7 @@ name: Flutter Analyze
 
 on:
   push:
-    branches: [ "main", "master", "test/all-open-prs", "feature/firebase-station-foundation", "feature/complementary-changes", "feature/app-audio-system" ]
+    branches: [ "main", "master", "test/all-open-prs", "feature/firebase-station-foundation", "feature/complementary-changes", "feature/app-audio-system", "feature/ai-development" ]
   pull_request:
     branches: [ "main", "master" ]
   workflow_dispatch:
@@ -25,9 +25,15 @@ jobs:
       - name: Install App dependencies (تجهيز التطبيق)
         run: flutter pub get
         
+      - name: Verify the uploaded station database upgrade (اختبار ترقية قاعدة المحطة المرفوعة)
+        run: flutter test test/database_uploaded_station_upgrade_test.dart
+
       - name: Install Server dependencies (تجهيز الخادم)
         working-directory: ./server
         run: dart pub get
+
+      - name: Verify real SQLite VACUUM INTO and local restore
+        run: flutter test test/backup_vacuum_into_sqlite_test.dart --reporter expanded
 
       - name: Test standalone downtime server sync (اختبار مزامنة الطفّي)
         working-directory: ./server
@@ -35,6 +41,9 @@ jobs:
         
       - name: Test Firebase activation gate
         run: flutter test test/firebase_access_gate_test.dart
+
+      - name: Verify two-client conflict resolution regression
+        run: flutter test test/p0_two_clients_test.dart --reporter expanded
 
       - name: Run audio feedback and local preference tests
         run: flutter test test/audio_feedback_service_test.dart test/audio_feedback_persistence_test.dart
@@ -51,7 +60,10 @@ jobs:
         run: flutter test test/solar_operating_hours_test.dart
 
       - name: Run accounting calculation and balance unit tests (اختبارات الحسابات والأرصدة)
-        run: flutter test test/calculations_test.dart test/general_account_balance_test.dart
+        run: flutter test test/calculations_test.dart test/general_account_balance_test.dart test/global_financial_report_math_test.dart
+
+      - name: Test party entitlement start dates
+        run: flutter test test/party_entitlement_date_test.dart
 
       - name: Run saved message template tests (اختبارات قوالب الرسائل المحفوظة)
         run: flutter test test/message_template_service_test.dart

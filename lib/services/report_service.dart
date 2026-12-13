@@ -14,6 +14,7 @@ import 'official_report_template.dart';
 import 'party_statement_balance_display.dart';
 import 'report_file_name_service.dart';
 import 'report_pdf_preview_service.dart';
+import 'party_statement_date_format.dart';
 
 class ReportService {
   final StationRepository repo;
@@ -95,7 +96,7 @@ class ReportService {
   };
 
   static const reportColumns = <String, List<String>>{
-  'irrigations': ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status'],
+  'irrigations': ['party_name', 'date', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status', 'notes'],
   'invoices': ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'total_amount', 'paid_amount', 'notes'],
   'cash_flow': ['date', 'kind', 'amount', 'title'],
   'time_comparison': ['month', 'system_type', 'minutes', 'chargeable_minutes', 'operations', 'total'],
@@ -333,7 +334,7 @@ class ReportService {
         '',
       ],
       minTableRows: 1,
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
     );
   }
@@ -450,7 +451,7 @@ class ReportService {
         liters(statement.consumed), balanceLabel(statement.closing),
       ],
       minTableRows: 1,
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
     );
   }
@@ -536,18 +537,23 @@ class ReportService {
     final expectedHeaders = hybridBeneficiaryStats
         ? ['name','solar_irrigations','solar_minutes','solar_total','diesel_irrigations','diesel_minutes','diesel_total','irrigations','minutes','total']
         : hybridSource == 'diesel' && key == 'irrigations'
-        ? ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'diesel_consumption_liters']
+        ? ['party_name', 'date', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'diesel_consumption_liters']
         : hybridSource == 'solar' && key == 'irrigations'
-            ? ['party_name', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status']
+            ? ['party_name', 'date', 'start_datetime', 'end_datetime', 'minutes', 'paid_amount', 'total_amount', 'cloud_minutes', 'cloud_status']
             : fuelReport
                 ? DieselReportColumns.select(reportColumns[key]!, dieselOnly: dieselOnly,
                     hasDiesel: rows.any((row) => row['system_type'] == 'diesel'))
                 : reportColumns[key] ?? <String>[];
     // Empty reports keep the configured columns so the official template can
     // render a useful empty-state table instead of failing on zero columns.
+    final allQuickIrrigations = key == 'irrigations' && rows.isNotEmpty &&
+        rows.every((row) => (row['is_quick'] as num?)?.toInt() == 1 || row['is_quick'] == true);
+    final displayHeaders = allQuickIrrigations
+        ? expectedHeaders.where((field) => field != 'start_datetime' && field != 'end_datetime').toList()
+        : expectedHeaders;
     final sourceHeaders = rows.isEmpty
         ? List<String>.from(expectedHeaders)
-        : expectedHeaders.where(availableKeys.contains).toList();
+        : displayHeaders.where(availableKeys.contains).toList();
     if (sourceHeaders.isEmpty && rows.isNotEmpty) {
       sourceHeaders.addAll(rows.first.keys.take(8));
     } else if (sourceHeaders.length <= 1 && rows.isNotEmpty) {
@@ -587,6 +593,7 @@ class ReportService {
           : key == 'irrigations'
               ? ({
                   'party_name': 'الجهة',
+                  'date': 'التاريخ',
                   'start_datetime': 'من',
                   'end_datetime': 'إلى',
                   'minutes': 'إجمالي الدقائق',
@@ -594,6 +601,7 @@ class ReportService {
                   'total_amount': 'القيمة الإجمالية',
                   'cloud_minutes': 'الغيم',
                   'cloud_status': 'حالة الخصم',
+                  'notes': 'ملاحظة / الجِربة',
                   'diesel_consumption_liters': 'استهلاك الديزل (لتر)',
                 }[header] ?? _fieldName(header))
               : _fieldName(header);
@@ -844,7 +852,7 @@ class ReportService {
             _ => '',
           },
       ],
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: _pdfFileName(reportTitle),
       minTableRows: 7,
       pageFormat: hybridBeneficiaryStats || sourceHeaders.length >= 5 ||
@@ -897,8 +905,11 @@ class ReportService {
       final cloudMinutes = rawCloudMinutes is num
           ? rawCloudMinutes.round()
           : int.tryParse('$rawCloudMinutes') ?? 0;
+      final isQuick = (row['is_quick'] as num?)?.toInt() == 1 || row['is_quick'] == true;
       return <String, Object?>{
         ...row,
+        if (isQuick) 'start_datetime': null,
+        if (isQuick) 'end_datetime': null,
         'party_name': row['party_name'] ?? row['beneficiary_name'] ?? 'غير محدد',
         'cloud_minutes': cloudMinutes,
         'cloud_status': row['cloud_status'] ?? (cloudMinutes > 0 ? 'discounted' : 'none'),
@@ -923,8 +934,16 @@ class ReportService {
 
   String _formatValue(String key, Object? value, [String? reportKey]) {
     final partyReport = reportKey == 'worker_transactions' || reportKey == 'partner_accounts';
+    const personalStatementReports = {'beneficiary_statement', 'beneficiary_detailed', 'worker_transactions', 'partner_accounts'};
+    if (key == 'date' && personalStatementReports.contains(reportKey)) {
+      return PartyStatementDateFormat.format(value);
+    }
     if (partyReport && key == 'type') {
       return AccountingCalculations.partyTransactionTypeName('$value');
+    }
+    if (reportKey == 'irrigations' && key == 'date') {
+      final d = DateTime.tryParse('$value');
+      if (d != null) return DateFormat('MM/dd').format(d);
     }
     if (reportKey == 'irrigations' &&
         (key == 'start_datetime' || key == 'end_datetime')) {
@@ -1119,7 +1138,7 @@ class ReportService {
           display(x['reference_number']),
         ],
       ],
-      thirdSignatureLabel: 'توقيع المستلم / المسلّم: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: '${isReceipt ? 'سند-قبض' : 'سند-صرف'}-$paymentId.pdf',
       minTableRows: 1,
       pageFormat: PdfPageFormat.a4,
@@ -1489,11 +1508,13 @@ class ReportService {
         if (dieselInvoices) DieselQuantity.format(totalFuel),
         'المتبقي: ${money(remaining)}',
       ],
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: hybridSourceFilter == 'solar' ? 'تقرير-فواتير-شمسي.pdf' : hybridSourceFilter == 'diesel' ? 'تقرير-فواتير-ديزل.pdf' : 'تقرير-الفواتير.pdf',
       minTableRows: 7,
       pageFormat: PdfPageFormat.a4.landscape,
-      preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
+      // Use the same large, readable table typography as the global financial report.
+      preferredRowsPerPage: 8,
+      largeText: true,
       printAfterGenerate: false,
     );
   }
@@ -1759,7 +1780,7 @@ class ReportService {
         date: DateFormat('yyyy/MM/dd').format(now),
         refNumber: 'WST-${DateFormat('yyMMdd-HHmm').format(now)}',
         attachments: 'الفترة: ${_workerPeriod(from)} إلى ${_workerPeriod(to)}',
-        thirdSignatureLabel: 'إقرار العامل وتوقيعه: ....................',
+        thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
         fileName: _pdfFileName('كشف حساب وتسوية مستحقات عامل ${worker['name'] ?? 'غير محدد'}'),
         reportTitle: 'كشف حساب وتسوية مستحقات عامل — ${worker['name'] ?? 'غير محدد'}',
         summaryBoxes: [
@@ -1895,7 +1916,7 @@ class ReportService {
       for (var i = 0; i < rows.length; i++)
         [
           '${i + 1}',
-          '${rows[i]['date'] ?? '—'}',
+          PartyStatementDateFormat.format(rows[i]['date']),
           '${rows[i]['description'] ?? '—'}',
           NumberFormat('#,##0').format(number(rows[i]['lah'])),
           NumberFormat('#,##0').format(number(rows[i]['alayh'])),
@@ -1920,7 +1941,7 @@ class ReportService {
       columns: const ['م', 'التاريخ', 'البيان', 'له (ريال)', 'عليه (ريال)', 'الرصيد المتراكم (ريال)'],
       rows: tableRows,
       footerTotalRow: ['', 'الإجمالي', '', NumberFormat('#,##0').format(totalCredit), NumberFormat('#,##0').format(totalDebit), NumberFormat('#,##0').format(balance)],
-      thirdSignatureLabel: 'اعتماد وختم المحطة: ....................',
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: _pdfFileName('كشف حساب المستفيد $name'),
       minTableRows: 7,
 

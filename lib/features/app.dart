@@ -1,5 +1,9 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:path_provider/path_provider.dart';
 import '../services/beneficiary_irrigation_message_service.dart';
 import 'party_quick_actions.dart';
+import 'jerba_list_editor.dart';
 import '../core/message_time.dart';
 import '../services/irrigation_message_fuel_service.dart';
 import '../core/party_diesel_rate.dart';
@@ -17,6 +21,8 @@ import '../domain/maintenance/diesel_delivery_service.dart';
 import 'beneficiary_statement_card.dart';
 import '../services/party_statement_balance_display.dart';
 import '../domain/accounting/beneficiary_statement_totals.dart';
+import '../domain/accounting/opening_balance_direction.dart';
+import '../domain/accounting/party_activity_age.dart';
 import '../domain/accounting/debt_report_totals.dart';
 import '../domain/accounting/report_minute_pricing.dart';
 import 'dart:async';
@@ -28,6 +34,7 @@ import '../services/erp_alert_audio_service.dart';
 import '../services/irrigation_time_voice_service.dart';
 import '../core/period_ranges.dart';
 import 'package:flutter/services.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:pdf/pdf.dart';
 import 'package:intl/intl.dart' hide TextDirection;
 import 'package:flutter/material.dart';
@@ -41,6 +48,11 @@ import '../domain/accounting/calculations.dart';
 import '../services/admin_service.dart';
 import '../services/local_security_service.dart';
 import '../services/backup_service.dart';
+import '../services/personal_drive_backup_service.dart';
+import '../services/automatic_drive_backup.dart';
+import '../services/backup_encryption_service.dart';
+import '../services/central_apps_script_backup_service.dart';
+import '../services/station_backup_identity.dart';
 import '../services/report_service.dart';
 import '../services/partner_statement_pdf_rows.dart';
 import 'global_financial_report.dart';
@@ -59,6 +71,7 @@ import 'general_accounts_page.dart';
 import 'reconciliation_page.dart';
 
 const MethodChannel _floatingBubbleChannel = MethodChannel('saqia/floating_bubble');
+const MethodChannel _appShortcutChannel = MethodChannel('saqia/app_shortcut');
 
 Color get _blue => SaqiaTheme.accent(AppPrefs.current.themeKey);
 Color get _cyan => SaqiaTheme.secondary(AppPrefs.current.themeKey);
@@ -67,6 +80,23 @@ Color get _green => SaqiaTheme.reportPositive;
 
 String money(Object? v) =>
     '${(v is num ? v : num.tryParse('$v') ?? 0).round()} ريال';
+
+Widget _partyActivityAge(BuildContext context, String label, Object? rawDate) {
+  final days = elapsedCalendarDaysSince(rawDate, AppClock.now());
+  final value = days == null ? 'لا توجد عملية مسجلة' : '$days يوم';
+  final color = Theme.of(context).colorScheme.onSurfaceVariant;
+  return Padding(
+    padding: const EdgeInsets.only(top: 7),
+    child: Row(
+      children: [
+        Icon(Icons.schedule_rounded, size: 15, color: color),
+        const SizedBox(width: 6),
+        Expanded(child: Text('$label: $value',
+            style: TextStyle(fontSize: 12, color: color))),
+      ],
+    ),
+  );
+}
 Future<int> _messageBalanceForParty(
   StationRepository repository,
   String partyType,
@@ -101,6 +131,7 @@ Future<String> _renderSavedMessageTemplate(
   String key,
   Map<String, Object?> values, {
   bool? dieselSourceSelected,
+  String? partyType,
 }) async {
   final savedSettings = await repository.settings();
   return MessageTemplateService.render(
@@ -109,6 +140,7 @@ Future<String> _renderSavedMessageTemplate(
     values,
     systemType: savedSettings['system_type'],
     dieselSourceSelected: dieselSourceSelected,
+    partyType: partyType,
   );
 }
 
@@ -1105,6 +1137,91 @@ class _ShellState extends State<AdminShell> {
   StreamSubscription<void>? _oilSub;
   OverlayEntry? _alertOverlay;
   Timer? _alertTimer;
+  bool _exitBackupInProgress = false;
+
+  Future<void> _requestExitWithBackup() async {
+    if (_exitBackupInProgress || !mounted) return;
+    _exitBackupInProgress = true;
+    try {
+      final hasPendingBackup =
+          await AutomaticDriveBackupScheduler.hasPendingBackup();
+      if (!mounted) return;
+      if (!hasPendingBackup) {
+        SystemNavigator.pop();
+        return;
+      }
+      final save = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('حفظ التعديلات قبل الخروج؟'),
+          content: const Text(
+            'تم تسجيل تغييرات منذ آخر نسخة احتياطية. هل تريد حفظها ورفع نسخة من قاعدة البيانات إلى النسخ المركزي وGoogle Drive الشخصي إذا كان مرتبطًا؟',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('لا، خروج'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('نعم، احفظ واخرج'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || save == null) return;
+      if (!save) {
+        SystemNavigator.pop();
+        return;
+      }
+
+      showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => const PopScope(
+          canPop: false,
+          child: AlertDialog(
+            content: Row(
+              children: [
+                SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+                SizedBox(width: 16),
+                Expanded(child: Text('جارٍ تجهيز قاعدة البيانات ورفع النسخ الاحتياطية…')),
+              ],
+            ),
+          ),
+        ),
+      );
+      bool uploaded;
+      try {
+        uploaded = await AutomaticDriveBackupScheduler.backupNow();
+      } finally {
+        if (mounted) Navigator.of(context, rootNavigator: true).pop();
+      }
+      if (!mounted) return;
+      if (uploaded) {
+        SystemNavigator.pop();
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('لم يكتمل رفع النسخة الاحتياطية. بقيت التعديلات محفوظة داخل الهاتف؛ أعد المحاولة قبل الخروج.'),
+            duration: Duration(seconds: 6),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('تعذر حفظ النسخة الاحتياطية؛ لم يتم إغلاق التطبيق: ${friendlyError(error)}'),
+            duration: const Duration(seconds: 7),
+          ),
+        );
+      }
+    } finally {
+      _exitBackupInProgress = false;
+    }
+  }
 
   void _showAlertOverlay(AppAlert alert) {
     if (!mounted) return;
@@ -1365,10 +1482,15 @@ class _ShellState extends State<AdminShell> {
     final filter = menuSearch.text.trim();
     final menu = visible.where((i) => pages[i].contains(filter)).toList();
 
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        key: _shellScaffoldKey,
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) unawaited(_requestExitWithBackup());
+      },
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          key: _shellScaffoldKey,
         appBar: AppBar(
           backgroundColor: index == 0 ? SaqiaTheme.accent(AppPrefs.current.themeKey) : null,
           foregroundColor: index == 0 ? Colors.white : null,
@@ -1623,7 +1745,8 @@ class _ShellState extends State<AdminShell> {
           ],
         ),
       ),
-    );
+    ),
+  );
   }
 
   Widget _badge(String a, String b, Color color) => Chip(
@@ -3618,7 +3741,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
           await ManualMessageService.offerChoices(context,
             title: 'إعادة إرسال رسالة السقاية', recipientName: message.name,
             phone: message.phone, message: message.text,
-            notice: 'البيانات من السقاية المحفوظة، والرصيد الحالي وقت التجهيز. الرصيد السابق الأصلي غير محفوظ.',
+            notice: 'البيانات من السقاية المحفوظة، والرصيد الحالي وقت التجهيز. الرصيد السابق مستعاد حسابيًا من أثر السقاية.',
           );
         },
       );
@@ -4637,11 +4760,16 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
   }
 
   Future<void> add() async {
-    final dieselEnabled = PartyDieselRate.enabledForSystemType((await widget.r.settings())['system_type']);
+    final stationType = '${(await widget.r.settings())['system_type'] ?? ''}';
+    final hybridEnabled = stationType == 'equivalent_hybrid';
+    final dieselEnabled = PartyDieselRate.enabledForSystemType(stationType);
     if (!mounted) {
       return;
     }
     final fuelRate = TextEditingController(text: '');
+    final customHourly = TextEditingController();
+    final customSolarHourly = TextEditingController();
+    final customDieselHourly = TextEditingController();
     final n = TextEditingController(),
         p = TextEditingController(),
         j = TextEditingController(),
@@ -4650,6 +4778,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         o = TextEditingController(text: '0'),
         c = TextEditingController(text: '0');
     bool needy = false;
+    String openingDirection = 'عليه';
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => FormDialog(
@@ -4668,10 +4797,13 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
             hintText: 'رقم التواصل',
           ),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-          TextField(
-            controller: j,
-            decoration: const InputDecoration(labelText: 'رقم الجربة'),
-          ),
+          const ListTile(title: Text('السعر الخاص بالمستفيد (اختياري)')),
+          if (hybridEnabled) ...[
+            TextField(controller: customSolarHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — شمسي (ريال)')),
+            TextField(controller: customDieselHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — ديزل (ريال)')),
+          ] else
+            TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)', helperText: 'يُحسب بحسب مدة السقاية الفعلية')), 
+          JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
           TextField(
             controller: a,
             decoration: const InputDecoration(labelText: 'المنطقة'),
@@ -4683,7 +4815,18 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           TextField(
             controller: o,
             keyboardType: TextInputType.number,
-            decoration: const InputDecoration(labelText: 'الرصيد الافتتاحي'),
+            decoration: const InputDecoration(labelText: 'مبلغ الرصيد الافتتاحي'),
+          ),
+          StatefulBuilder(
+            builder: (c, s) => DropdownButtonFormField<String>(
+              initialValue: openingDirection,
+              decoration: const InputDecoration(labelText: 'طبيعة الرصيد الافتتاحي'),
+              items: const [
+                DropdownMenuItem(value: 'له', child: Text('له')),
+                DropdownMenuItem(value: 'عليه', child: Text('عليه')),
+              ],
+              onChanged: (value) => s(() => openingDirection = value ?? 'عليه'),
+            ),
           ),
           TextField(
             controller: c,
@@ -4707,13 +4850,20 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.createBeneficiary(
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
+          customHourlyRate: hybridEnabled ? null : int.tryParse(customHourly.text.trim()),
+          customSolarHourlyRate: hybridEnabled ? int.tryParse(customSolarHourly.text.trim()) : null,
+          customDieselHourlyRate: hybridEnabled ? int.tryParse(customDieselHourly.text.trim()) : null,
           name: n.text,
           phone: p.text,
           jerba: j.text,
           address: a.text,
           location: l.text,
           needy: needy,
-          opening: int.tryParse(o.text) ?? 0,
+          opening: signedOpeningBalanceForParty(
+            partyKind: 'beneficiary',
+            amount: int.tryParse(o.text.trim()) ?? 0,
+            direction: openingDirection,
+          ),
           carried: int.tryParse(c.text) ?? 0,
           userId: widget.userId,
         ),
@@ -4725,11 +4875,17 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
   }
 
   Future<void> edit(Map<String, Object?> x) async {
-    final dieselEnabled = PartyDieselRate.enabledForSystemType((await widget.r.settings())['system_type']);
+    final stationType = '${(await widget.r.settings())['system_type'] ?? ''}';
+    final hybridEnabled = stationType == 'equivalent_hybrid';
+    final dieselEnabled = PartyDieselRate.enabledForSystemType(stationType);
     if (!mounted) {
       return;
     }
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
+    final customHourly = TextEditingController(text: x['custom_hourly_rate'] == null ? '' : '${x['custom_hourly_rate']}');
+    final legacyRate = x['custom_hourly_rate'];
+    final customSolarHourly = TextEditingController(text: x['custom_solar_hourly_rate'] == null ? '${legacyRate ?? ''}' : '${x['custom_solar_hourly_rate']}');
+    final customDieselHourly = TextEditingController(text: x['custom_diesel_hourly_rate'] == null ? '${legacyRate ?? ''}' : '${x['custom_diesel_hourly_rate']}');
     final n = TextEditingController(text: '${x['name']}'),
         p = TextEditingController(text: '${x['phone'] ?? ''}'),
         j = TextEditingController(text: '${x['jerba_number'] ?? ''}'),
@@ -4749,10 +4905,13 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
           ),
           ContactPhoneField(controller: p, labelText: 'الهاتف'),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
-          TextField(
-            controller: j,
-            decoration: const InputDecoration(labelText: 'رقم الجربة'),
-          ),
+          const ListTile(title: Text('أسعار خاصة بالمستفيد (اختياري)')),
+          if (hybridEnabled) ...[
+            TextField(controller: customSolarHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — شمسي (ريال)')),
+            TextField(controller: customDieselHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص — ديزل (ريال)')),
+          ] else
+            TextField(controller: customHourly, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص (ريال)')),
+          JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
           TextField(
             controller: a,
             decoration: const InputDecoration(labelText: 'المنطقة'),
@@ -4788,6 +4947,9 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
         context,
         () => widget.r.updateBeneficiary(x['id'] as int, {
           if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
+          'custom_hourly_rate': hybridEnabled ? null : int.tryParse(customHourly.text.trim()),
+          'custom_solar_hourly_rate': hybridEnabled ? int.tryParse(customSolarHourly.text.trim()) : null,
+          'custom_diesel_hourly_rate': hybridEnabled ? int.tryParse(customDieselHourly.text.trim()) : null,
           'name': n.text.trim(),
           'phone': p.text,
           'jerba_number': j.text,
@@ -5077,6 +5239,9 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
                                           color: b > 0 ? SaqiaTheme.reportError : _green,
                                         ),
                                       ),
+                                      if (b > 0)
+                                        _partyActivityAge(context, 'الأيام منذ آخر قبض نقدي منه', x['last_cash_receipt_date']),
+                                      _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
                                       const SizedBox(height: 10),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
@@ -5152,6 +5317,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
       sessions = [],
       history = [];
   int? bid, workerId, operatorWorkerId, partnerId, pumpId, queueId, bookingId, sessionId;
+  String? selectedJerba;
   String partyType = 'beneficiary',
       type = 'diesel',
       queueType = 'circular',
@@ -5164,6 +5330,8 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
   DateTime? nextStartFromPreviousEnd;
   final paid = TextEditingController(text: '0'),
       reason = TextEditingController();
+  final beneficiaryAmountOverride = TextEditingController();
+  final partnerCalculationAmount = TextEditingController();
   final searchController = TextEditingController();
   final searchFocusNode = FocusNode();
   final quickFormSearchFocusNode = FocusNode();
@@ -5372,6 +5540,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     setState(() {
       partyType = 'beneficiary';
       bid = id;
+      selectedJerba = null;
       workerId = null;
       partnerId = null;
       partyBalance = bal['balance'] ?? 0;
@@ -5395,6 +5564,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         partyType = 'worker';
         bid = null;
         workerId = id;
+        selectedJerba = null;
         partnerId = null;
         history = [];
         partyDieselBalance = 0;
@@ -5406,6 +5576,7 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
         bid = null;
         workerId = null;
         partnerId = id;
+        selectedJerba = null;
         history = [];
         partyDieselBalance = 0;
         _dropStaleLinks();
@@ -5574,15 +5745,38 @@ class _NewIrrigationState extends State<NewIrrigationPage> {
     // Match recordIrrigation's active work-minute tariff in the preview.
     // Only the beneficiary sees the special price; worker and partner
     // accruals continue using the ordinary hourly basis.
+    final selectedPartyRows = partyType == 'beneficiary'
+        ? beneficiaries
+        : partyType == 'worker' ? workers : partners;
+    final selectedPartyId = partyType == 'beneficiary'
+        ? bid : partyType == 'worker' ? workerId : partnerId;
+    final selectedParty = selectedPartyRows.where((row) => row['id'] == selectedPartyId);
+    final customHourly = isBeneficiary && selectedParty.isNotEmpty
+        ? (selectedParty.first['custom_hourly_rate'] as num?)?.toInt()
+        : null;
     final specialPricing = isBeneficiary &&
         settings['work_price_difference_enabled'] == 'true';
     final workMinuteRate = int.tryParse(settings['work_minute_rate'] ?? '0') ?? 0;
-    final billedWater = specialPricing && workMinuteRate > 0
-        ? c.chargeableMinutes * workMinuteRate
-        : c.waterAmount;
+    int hourlyCustomAmount(int rate) {
+      final hrs = settings['partial_hour'] == 'false'
+          ? (c.chargeableMinutes ~/ 60).toDouble()
+          : c.chargeableMinutes / 60.0;
+      final raw = hrs * rate;
+      return switch (settings['rounding'] ?? 'nearest') {
+        'up' => raw.ceil(),
+        'down' => raw.floor(),
+        _ => raw.round(),
+      };
+    }
+    final enteredBeneficiaryAmount = int.tryParse(beneficiaryAmountOverride.text.trim());
+    final billedWater = enteredBeneficiaryAmount ?? (customHourly != null
+        ? hourlyCustomAmount(customHourly)
+        : specialPricing && workMinuteRate > 0
+            ? c.chargeableMinutes * workMinuteRate
+            : c.waterAmount);
     final total = billedWater;
     // الدفعة المرافقة للمستفيد فقط (الخدمة ترفضها لغيره).
-    final paidValue = isBeneficiary ? (int.tryParse(paid.text) ?? 0) : 0;
+    final paidValue = isBeneficiary && settings['quick_irrigation_paid_enabled'] == 'true' ? (int.tryParse(paid.text) ?? 0) : 0;
     // المستفيد: رصيده + المستحق − المدفوع (الموجب عليه).
     // العامل/الشريك: رصيده − قيمة السقاية (الموجب له).
     final after = isBeneficiary
@@ -6238,6 +6432,9 @@ int? parseClock(String raw) {
     }
 
     var quickMode = 'irrigation';
+    final quickHoursController = TextEditingController(text: '1');
+    final quickMinutesController = TextEditingController(text: '0');
+    final quickRateController = TextEditingController();
     var downtimeStart = start;
     var downtimeEnd = end;
     final downtimeNotesController = TextEditingController();
@@ -6325,8 +6522,22 @@ int? parseClock(String raw) {
                         onSelected: (_) { quickMode='irrigation'; dialogSetState(() {}); }),
                       ChoiceChip(label: const Text('طفّي'), selected: quickMode == 'downtime',
                         onSelected: (_) { quickMode='downtime'; dialogSetState(() {}); }),
+                      ChoiceChip(label: const Text('سقاية سريعة'), selected: quickMode == 'quick_irrigation',
+                        onSelected: (_) { quickMode='quick_irrigation'; dialogSetState(() {}); }),
                     ]),
                     const SizedBox(height: 10),
+                    if (quickMode == 'quick_irrigation') ...[
+                      const Text('مدة السقاية السريعة', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
+                      Row(children: [
+                        Expanded(child: TextField(controller: quickHoursController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'عدد الساعات', border: OutlineInputBorder()), onChanged: (_) => dialogSetState(() {}))),
+                        const SizedBox(width: 8),
+                        Expanded(child: TextField(controller: quickMinutesController, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'عدد الدقائق', border: OutlineInputBorder()), onChanged: (_) => dialogSetState(() {}))),
+                      ]),
+                      const SizedBox(height: 8),
+                      TextField(controller: quickRateController, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'سعر الساعة المتفق عليه (اختياري)', helperText: 'اتركه فارغًا لاستخدام سعر الساعة المسجل في إعدادات النظام', border: OutlineInputBorder())),
+
+                    ],
                     if (quickMode == 'downtime') ...[
                       const Text('تسجيل فترة طافية', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 17)),
                       OutlinedButton.icon(onPressed: () async {
@@ -6463,7 +6674,37 @@ int? parseClock(String raw) {
                           return '$prefix: ${selected['name'] ?? 'غير معروف'} • $label';
                         }()),
                       ),
+                    if ((settings['quick_irrigation_paid_enabled'] == 'true' || quickMode == 'quick_irrigation') && partyType == 'beneficiary') ...[
+                      const SizedBox(height: 10),
+                      TextField(controller: paid, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'المدفوع مع السقاية (ريال)', border: OutlineInputBorder(), helperText: 'يُسجّل قبضًا محاسبيًا مرتبطًا بهذه السقاية')),
+                    ],
+                    if (settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary') ...[
+                      const SizedBox(height: 10),
+                      TextField(controller: beneficiaryAmountOverride, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'كم سيُحسب على الرعوي؟ (اختياري)', helperText: 'يستبدل مبلغ هذه السقاية فقط، ولا يغيّر سعر الساعة الخاص بالمستفيد', border: OutlineInputBorder())),
+                      const SizedBox(height: 8),
+                      TextField(controller: partnerCalculationAmount, keyboardType: TextInputType.number,
+                        decoration: const InputDecoration(labelText: 'كم سيُحسب للشركاء؟ (اختياري)', helperText: 'يحدد أساس أرباح الشركاء لهذه السقاية فقط؛ اتركه فارغًا للحساب المعتاد', border: OutlineInputBorder())),
+                    ],
+                    if (settings['irrigation_jerba_picker_enabled'] == 'true' && (partyType == 'beneficiary' || partyType == 'worker' || partyType == 'partner')) ...[
+                      Builder(builder: (_) {
+                        final list = partyType == 'beneficiary' ? beneficiaries : partyType == 'worker' ? workers : partners;
+                        final id = partyType == 'beneficiary' ? bid : partyType == 'worker' ? workerId : partnerId;
+                        final row = list.where((x) => x['id'] == id);
+                        final options = row.isEmpty ? <String>[] : JerbaListEditor.decode('${row.first['jerba_number']}');
+                        if (options.isEmpty) return const SizedBox.shrink();
+                        final current = options.contains(selectedJerba) ? selectedJerba : null;
+                        return DropdownButtonFormField<String>(
+                          initialValue: current,
+                          decoration: const InputDecoration(labelText: 'الجِربة المرتبطة بالسقاية', border: OutlineInputBorder()),
+                          items: options.map((value) => DropdownMenuItem(value: value, child: Text(value))).toList(),
+                          onChanged: (value) { selectedJerba = value; dialogSetState(() {}); },
+                        );
+                      }),
+                    ],
                     const SizedBox(height: 12),
+                    if (quickMode != 'quick_irrigation') ...[
                     OutlinedButton.icon(
                       onPressed: () => chooseTime(true),
                       icon: const Icon(Icons.access_time),
@@ -6479,6 +6720,7 @@ int? parseClock(String raw) {
                       const SizedBox(height: 8),
                       OutlinedButton.icon(onPressed: _setMinuteDiscount, icon: const Icon(Icons.remove_circle_outline),
                         label: Text(minuteDiscount > 0 ? 'خصم دقائق ($minuteDiscount) • النهاية ${_hm12Label(discountedEnd)}' : 'خصم دقائق')),
+                    ],
                     ],
                     if (type != 'diesel' && (type != 'equivalent_hybrid' || hybridSource == 'solar')) ...[
                       const SizedBox(height: 8),
@@ -6523,9 +6765,51 @@ int? parseClock(String raw) {
                     msg('تم حفظ فترة الطفّي');
                   } catch(e) {msg('تعذر حفظ الطفّي: ${friendlyError(e)}');}
                 }, icon: const Icon(Icons.save_rounded), label: const Text('حفظ الطفّي')),
-              if (quickMode == 'irrigation')
+              if (quickMode == 'irrigation' || quickMode == 'quick_irrigation')
               FilledButton.icon(
                 onPressed: loading ? null : () async {
+                  if (quickMode == 'quick_irrigation') {
+                    final hours = int.tryParse(quickHoursController.text.trim());
+                    final mins = int.tryParse(quickMinutesController.text.trim());
+                    final rateText = quickRateController.text.trim();
+                    final rate = rateText.isEmpty ? null : int.tryParse(rateText);
+                    if (hours == null || mins == null || hours < 0 || mins < 0 || mins > 59 || hours * 60 + mins <= 0) {
+                      msg('أدخل مدة صحيحة: ساعات صحيحة ودقائق من 0 إلى 59'); return;
+                    }
+                    if (rateText.isNotEmpty && (rate == null || rate < 0)) { msg('سعر الساعة يجب أن يكون عددًا صحيحًا غير سالب'); return; }
+                    final duration = hours * 60 + mins;
+                    final cloudText = cloudQuickController.text.trim();
+                    final cloudValue = cloudText.isEmpty ? 0 : int.tryParse(cloudText);
+                    if (type != 'diesel' && (type != 'equivalent_hybrid' || hybridSource == 'solar') &&
+                        (cloudValue == null || cloudValue < 0 || cloudValue > duration)) {
+                      msg('أدخل دقائق غيم صحيحة لا تتجاوز مدة السقاية'); return;
+                    }
+                    setState(() {
+                      final quickNow = AppClock.now();
+                      start = DateTime(selectedDate.year, selectedDate.month, selectedDate.day, quickNow.hour, quickNow.minute);
+                      end = start.add(Duration(minutes: duration));
+                      minuteDiscount = 0;
+                      timeStep = 2;
+                      cloudPeriods.clear();
+                      if (cloudQuickController.text.trim().isEmpty) cloudQuickController.text = '0';
+                      quickCloudMode = true;
+                    });
+                    await save(keepQuickForm: true, isQuick: true, agreedHourlyRate: rate);
+                    if (!mounted || !saved || !dialogContext.mounted) return;
+                    setState(() {
+                      quickHoursController.text = '1';
+                      quickMinutesController.text = '0';
+                      quickRateController.clear();
+                      paid.text = '0';
+                      cloudQuickController.clear();
+                      quickCloudMode = false;
+                      cloudPeriods.clear();
+                      minuteDiscount = 0;
+                      saved = false;
+                    });
+                    dialogSetState(() {});
+                    return;
+                  }
                   final savedEnd = discountedEnd;
                   final hasSelectedParty =
                       (partyType == 'beneficiary' && bid != null) ||
@@ -6566,6 +6850,7 @@ int? parseClock(String raw) {
                     search = '';
                     searchController.clear();
                     paid.text = '0';
+                    selectedJerba = null;
                     minuteDiscount = 0;
                     reason.clear();
                     cloudPeriods.clear();
@@ -6594,6 +6879,9 @@ int? parseClock(String raw) {
       ),
     );
     downtimeNotesController.dispose();
+    quickHoursController.dispose();
+    quickMinutesController.dispose();
+    quickRateController.dispose();
   }
 
   Future<void> _setMinuteDiscount() async {
@@ -6623,12 +6911,12 @@ int? parseClock(String raw) {
     setState(() => minuteDiscount = value);
   }
 
-  Future<void> save({bool keepQuickForm = false}) async {
+  Future<void> save({bool keepQuickForm = false, bool isQuick = false, int? agreedHourlyRate}) async {
     if (_initialPartyError != null) {
       msg(_initialPartyError!);
       return;
     }
-    if (timeStep != 2) {
+    if (!isQuick && timeStep != 2) {
       msg('أكمل تحديد وقت البداية والنهاية بالضغط على التالي أولاً');
       return;
     }
@@ -6669,7 +6957,7 @@ int? parseClock(String raw) {
     }
     final currentSettings = await widget.r.settings();
     type = currentSettings['system_type'] ?? type;
-    if (SolarOperatingHours.shouldEnforce(
+    if (!isQuick && SolarOperatingHours.shouldEnforce(
       systemType: type,
       hybridSource: hybridSource,
     )) {
@@ -6720,6 +7008,16 @@ int? parseClock(String raw) {
         recipientId!,
       );
       final effectiveEnd = discountedEnd;
+      if (settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary') {
+        for (final entry in {'مبلغ الرعوي': beneficiaryAmountOverride.text, 'مبلغ الشركاء': partnerCalculationAmount.text}.entries) {
+          if (entry.value.trim().isNotEmpty && int.tryParse(entry.value.trim()) == null) {
+            msg('${entry.key} يجب أن يكون عددًا صحيحًا غير سالب');
+            return;
+          }
+          final value = int.tryParse(entry.value.trim());
+          if (value != null && value < 0) { msg('${entry.key} لا يمكن أن يكون سالبًا'); return; }
+        }
+      }
       final irrigationId = await widget.r.accounting.recordIrrigation(
         stationId: stationId,
         pumpId: pumpId!,
@@ -6739,6 +7037,8 @@ int? parseClock(String raw) {
         thirdRate: thirdRate,
         hybridSource: type == 'equivalent_hybrid' ? hybridSource : null,
         cloudMinutes: cloudMin,
+        isQuick: isQuick,
+        agreedHourlyRate: agreedHourlyRate,
         minuteDiscount: minuteDiscount,
         cloudPeriods: cloudPeriods
             .map(
@@ -6748,15 +7048,20 @@ int? parseClock(String raw) {
               },
             )
             .toList(),
-        paidAmount: partyType == 'beneficiary'
+        paidAmount: partyType == 'beneficiary' && (isQuick || settings['quick_irrigation_paid_enabled'] == 'true')
             ? (int.tryParse(paid.text) ?? 0)
             : 0,
+        beneficiaryAmountOverride: settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary'
+            ? int.tryParse(beneficiaryAmountOverride.text.trim()) : null,
+        partnerCalculationAmount: settings['irrigation_custom_amount_fields_enabled'] == 'true' && partyType == 'beneficiary'
+            ? int.tryParse(partnerCalculationAmount.text.trim()) : null,
         paymentMethodId: payMethod,
         bookingId: canLink ? bookingId : null,
         queueId: canLink ? queueId : null,
         sessionId: canLink ? sessionId : null,
         overrideWaitingPeriod: managerOverride,
         overrideReason: reason.text,
+        notes: selectedJerba == null ? null : 'الجِربة: $selectedJerba',
       );
       // لا ننقل الوقت إلا بعد نجاح حفظ السقاية والقيد المحاسبي.
       nextStartFromPreviousEnd = effectiveEnd;
@@ -6767,7 +7072,7 @@ int? parseClock(String raw) {
         runtimeMinutes,
         enabled: AppPrefs.current.sound && AppPrefs.current.irrigationDurationVoice,
       ));
-      final irrigationReceipt = partyType == 'beneficiary' ? (int.tryParse(paid.text) ?? 0) : 0;
+      final irrigationReceipt = partyType == 'beneficiary' && (isQuick || settings['quick_irrigation_paid_enabled'] == 'true') ? (int.tryParse(paid.text) ?? 0) : 0;
       if (irrigationReceipt > 0) {
         unawaited(ErpAlertAudioService.announceReceipt(irrigationReceipt, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
       }
@@ -6814,7 +7119,7 @@ int? parseClock(String raw) {
               'المستفيد: ${row['beneficiary_name'] ?? recipient?['name'] ?? 'غير محدد'}',
               'المضخة: ${row['pump_name'] ?? 'غير محددة'}',
               'نوع المنظومة: $systemName',
-              'وقت السقاية: ${MessageTime.dateTime(messageStart)} إلى ${MessageTime.dateTime(messageEnd)}',
+              if (!isQuick) 'وقت السقاية: ${MessageTime.dateTime(messageStart)} إلى ${MessageTime.dateTime(messageEnd)}',
               if (systemName == 'شمسي')
                 'مدة السقاية: $minutes دقيقة (خصم الغيم: $cloud دقيقة)'
               else
@@ -6857,16 +7162,21 @@ int? parseClock(String raw) {
             (irrigationRow['total_amount'] as num?)?.round() ?? 0;
         final paidAmount =
             (irrigationRow['paid_amount'] as num?)?.round() ?? 0;
+        final cloudMinutes =
+            (irrigationRow['cloud_minutes'] as num?)?.round() ?? 0;
         final fuelFields = await IrrigationMessageFuelService(widget.r).forIrrigation(irrigationId);
         final message = await _renderSavedMessageTemplate(
           widget.r,
-          MessageTemplateService.irrigationKey,
+          isQuick ? MessageTemplateService.quickIrrigationKey : MessageTemplateService.irrigationKey,
           {
             'اسم العميل': recipientName,
             'تاريخ السقاية': DateFormat('yyyy/MM/dd').format(messageStart),
-            'وقت البداية': MessageTime.time(messageStart),
-            'وقت النهاية': MessageTime.time(messageEnd),
+            'مدة السقاية': '${runtimeMinutes ~/ 60} ساعة و${runtimeMinutes % 60} دقيقة',
+            'سعر الساعة': money((irrigationRow['agreed_hourly_rate_snapshot'] as num?)?.round() ?? 0),
+            if (!isQuick) 'وقت البداية': MessageTime.time(messageStart),
+            if (!isQuick) 'وقت النهاية': MessageTime.time(messageEnd),
             'إجمالي الدقائق': '${irrigationRow['minutes'] ?? minutes}',
+            'مدة خصم الغيم': cloudMinutes > 0 ? '$cloudMinutes دقيقة' : 'لا يوجد خصم',
             'قيمة السقاية': money(totalAmount),
             'المبلغ المدفوع': money(paidAmount),
             'المتبقي من السقاية': money(totalAmount - paidAmount),
@@ -6875,6 +7185,7 @@ int? parseClock(String raw) {
             'رقم العملية': '$irrigationId',
             ...fuelFields,
           },
+          partyType: partyType,
           dieselSourceSelected: irrigationRow['system_type'] == 'diesel' ||
               (irrigationRow['system_type'] == 'equivalent_hybrid' &&
                   irrigationRow['hybrid_source'] == 'diesel'),
@@ -7919,8 +8230,8 @@ class _IrrigationsState extends State<IrrigationsPage> {
                                       ),
                                     ),
                                   ),
-                                  DataCell(Text(_timeOf(x['start_datetime']))),
-                                  DataCell(Text(_timeOf(x['end_datetime']))),
+                                  DataCell(Text((x['is_quick'] as num?)?.toInt() == 1 ? '—' : _timeOf(x['start_datetime']))),
+                                  DataCell(Text((x['is_quick'] as num?)?.toInt() == 1 ? '—' : _timeOf(x['end_datetime']))),
                                   DataCell(Text('${x['minutes'] ?? 0} دقيقة')),
                                   DataCell(Text(money(x['paid_amount']))),
                                   DataCell(Text(money(x['total_amount']))),
@@ -9663,9 +9974,16 @@ class _PaymentsState extends State<PaymentsPage> {
             'المبلغ': money(a),
             'طريقة الدفع': paymentMethodName,
             'البيان': note.text.trim().isEmpty ? '—' : note.text.trim(),
-            'الرصيد السابق': _messageBalanceLabel(previousBalance, partyType: target),
-            'الرصيد الحالي': _messageBalanceLabel(currentBalance, partyType: target),
+            'الرصيد السابق': _messageBalanceLabel(
+              target == 'beneficiary' ? previousBalance : -previousBalance,
+              partyType: target,
+            ),
+            'الرصيد الحالي': _messageBalanceLabel(
+              target == 'beneficiary' ? currentBalance : -currentBalance,
+              partyType: target,
+            ),
           },
+          partyType: target,
         );
         if (!mounted) return;
         await ManualMessageService.offerChoices(
@@ -10885,12 +11203,14 @@ class _WorkersState extends State<WorkersPage> {
       return;
     }
     final fuelRate = TextEditingController(text: '');
-    final n = TextEditingController(), phone = TextEditingController();
+    final n = TextEditingController(), phone = TextEditingController(), j = TextEditingController();
     final open = TextEditingController(text: '0');
     final rate = TextEditingController(),
         salary = TextEditingController(),
         percent = TextEditingController();
     String type = 'hourly', solarType = 'hourly', dieselType = 'hourly';
+    DateTime entitlementStartDate = DateTime.now();
+    String openingDirection = 'له';
     final solarRate=TextEditingController(), solarSalary=TextEditingController(), solarPercent=TextEditingController();
     final dieselRate=TextEditingController(), dieselSalary=TextEditingController(), dieselPercent=TextEditingController();
     final ok = await showDialog<bool>(
@@ -10907,6 +11227,16 @@ class _WorkersState extends State<WorkersPage> {
                 decoration: const InputDecoration(labelText: 'اسم العامل'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
+              if ((!hybridSystem && type != 'fixed') || (hybridSystem && (solarType.contains('hourly') || solarType.contains('percentage') || dieselType.contains('hourly') || dieselType.contains('percentage'))))
+                Row(children: [
+                  const Expanded(child: Text('تاريخ بدء الاستحقاق')),
+                  Text(DateFormat('yyyy/MM/dd').format(entitlementStartDate)),
+                  IconButton(tooltip: 'اختيار تاريخ بدء الاستحقاق', icon: const Icon(Icons.calendar_month), onPressed: () async {
+                    final picked = await showDatePicker(context: c, initialDate: entitlementStartDate, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                    if (picked != null) s(() => entitlementStartDate = picked);
+                  }),
+                ]),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               if (hybridSystem) ...[
                 const ListTile(title:Text('أجر العامل — الشمس')),
@@ -10920,17 +11250,21 @@ class _WorkersState extends State<WorkersPage> {
                 if(dieselType.contains('percentage')) TextField(controller:dieselPercent,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'نسبة الديزل %')),
                 if(dieselType.contains('fixed')) TextField(controller:dieselSalary,keyboardType:TextInputType.number,decoration:const InputDecoration(labelText:'الراتب الثابت للديزل')),
               ],
-              if (!hybridSystem) ...[
               TextField(
                 controller: open,
-                keyboardType: const TextInputType.numberWithOptions(
-                  signed: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'الرصيد الافتتاحي',
-                  helperText: 'موجب = له على المحطة، سالب = عليه. يُقيَّد في الأستاذ.',
-                ),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'مبلغ الرصيد الافتتاحي'),
               ),
+              DropdownButtonFormField<String>(
+                initialValue: openingDirection,
+                decoration: const InputDecoration(labelText: 'طبيعة الرصيد الافتتاحي'),
+                items: const [
+                  DropdownMenuItem(value: 'له', child: Text('له')),
+                  DropdownMenuItem(value: 'عليه', child: Text('عليه')),
+                ],
+                onChanged: (v) => s(() => openingDirection = v ?? 'له'),
+              ),
+              if (!hybridSystem) ...[
               DropdownButtonFormField<String>(
                 initialValue: type,
                 items: const [
@@ -10991,7 +11325,12 @@ class _WorkersState extends State<WorkersPage> {
           dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
           name: n.text,
           phone: phone.text,
-          opening: int.tryParse(open.text.trim()) ?? 0,
+          jerba: j.text,
+          opening: signedOpeningBalanceForParty(
+            partyKind: 'worker',
+            amount: int.tryParse(open.text.trim()) ?? 0,
+            direction: openingDirection,
+          ),
           payType: type,
           fixedSalary: int.tryParse(salary.text) ?? 0,
           hourlyRate: int.tryParse(rate.text) ?? 0,
@@ -10999,6 +11338,7 @@ class _WorkersState extends State<WorkersPage> {
           sourceAffiliation: 'shared',
           solarPayType: hybridSystem ? solarType : null, solarHourlyRate: hybridSystem ? (int.tryParse(solarRate.text) ?? 0) : null, solarFixedSalary: hybridSystem ? (int.tryParse(solarSalary.text) ?? 0) : null, solarPercentageRate: hybridSystem ? (double.tryParse(solarPercent.text) ?? 0) : null,
           dieselPayType: hybridSystem ? dieselType : null, dieselHourlyRate: hybridSystem ? (int.tryParse(dieselRate.text) ?? 0) : null, dieselFixedSalary: hybridSystem ? (int.tryParse(dieselSalary.text) ?? 0) : null, dieselPercentageRate: hybridSystem ? (double.tryParse(dieselPercent.text) ?? 0) : null,
+          entitlementStartDate: ((!hybridSystem && type != 'fixed') || (hybridSystem && (solarType.contains('hourly') || solarType.contains('percentage') || dieselType.contains('hourly') || dieselType.contains('percentage')))) ? entitlementStartDate : null,
           userId: widget.userId,
         ),
       )) {
@@ -11015,7 +11355,8 @@ class _WorkersState extends State<WorkersPage> {
     }
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
     final n = TextEditingController(text: '${x['name'] ?? ''}'),
-        phone = TextEditingController(text: '${x['phone'] ?? ''}');
+        phone = TextEditingController(text: '${x['phone'] ?? ''}'),
+        j = TextEditingController(text: '${x['jerba_number'] ?? ''}');
     String type = '${x['pay_type'] ?? 'hourly'}';
     String sourceAffiliation = '${x['source_affiliation'] ?? 'shared'}';
     String solarType='${x['solar_pay_type'] ?? x['pay_type'] ?? 'hourly'}',dieselType='${x['diesel_pay_type'] ?? x['pay_type'] ?? 'hourly'}';
@@ -11038,6 +11379,7 @@ class _WorkersState extends State<WorkersPage> {
                 decoration: const InputDecoration(labelText: 'الاسم'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               if (hybridSystem) ...[
                 const ListTile(title:Text('أجر العامل — الشمس')),
@@ -11105,6 +11447,7 @@ class _WorkersState extends State<WorkersPage> {
         if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
         'name': n.text.trim(),
         'phone': phone.text,
+        'jerba_number': j.text,
         'pay_type': type,
         'fixed_salary': int.tryParse(salary.text) ?? 0,
         'hourly_rate': int.tryParse(rate.text) ?? 0,
@@ -11542,6 +11885,7 @@ style: TextStyle(
       : _green,
 ),
                                           ),
+                                          _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
                                           const SizedBox(height: 12),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
@@ -11639,10 +11983,12 @@ class _PartnersState extends State<PartnersPage> {
       return;
     }
     final fuelRate = TextEditingController(text: '');
-    final n = TextEditingController(), phone = TextEditingController();
+    final n = TextEditingController(), phone = TextEditingController(), j = TextEditingController();
     final open = TextEditingController(text: '0');
     final sh = TextEditingController(), pc = TextEditingController();
     String mode = 'percentage';
+    DateTime entitlementStartDate = DateTime.now();
+    String openingDirection = 'له';
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => StatefulBuilder(
@@ -11657,16 +12003,29 @@ class _PartnersState extends State<PartnersPage> {
                 decoration: const InputDecoration(labelText: 'اسم الشريك'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
+              Row(children: [
+                const Expanded(child: Text('تاريخ بدء الاستحقاق')),
+                Text(DateFormat('yyyy/MM/dd').format(entitlementStartDate)),
+                IconButton(tooltip: 'اختيار تاريخ بدء الاستحقاق', icon: const Icon(Icons.calendar_month), onPressed: () async {
+                  final picked = await showDatePicker(context: c, initialDate: entitlementStartDate, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                  if (picked != null) s(() => entitlementStartDate = picked);
+                }),
+              ]),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               TextField(
                 controller: open,
-                keyboardType: const TextInputType.numberWithOptions(
-                  signed: true,
-                ),
-                decoration: const InputDecoration(
-                  labelText: 'الرصيد الافتتاحي',
-                  helperText: 'موجب = له على المحطة، سالب = عليه. يُقيَّد في الأستاذ.',
-                ),
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'مبلغ الرصيد الافتتاحي'),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: openingDirection,
+                decoration: const InputDecoration(labelText: 'طبيعة الرصيد الافتتاحي'),
+                items: const [
+                  DropdownMenuItem(value: 'له', child: Text('له')),
+                  DropdownMenuItem(value: 'عليه', child: Text('عليه')),
+                ],
+                onChanged: (v) => s(() => openingDirection = v ?? 'له'),
               ),
               DropdownButtonFormField<String>(
                 initialValue: mode,
@@ -11739,7 +12098,13 @@ class _PartnersState extends State<PartnersPage> {
           shares: double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0,
           percentage: double.tryParse(pc.text) ?? 0,
           phone: phone.text,
-          opening: int.tryParse(open.text.trim()) ?? 0,
+          jerba: j.text,
+          opening: signedOpeningBalanceForParty(
+            partyKind: 'partner',
+            amount: int.tryParse(open.text.trim()) ?? 0,
+            direction: openingDirection,
+          ),
+          entitlementStartDate: entitlementStartDate,
           userId: widget.userId,
         ),
       )) {
@@ -11859,6 +12224,7 @@ class _PartnersState extends State<PartnersPage> {
     final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
     final n = TextEditingController(text: '${x['name'] ?? ''}'),
         phone = TextEditingController(text: '${x['phone'] ?? ''}'),
+        j = TextEditingController(text: '${x['jerba_number'] ?? ''}'),
         pct = TextEditingController(text: '${x['ownership_percentage'] ?? 0}'),
         sh = TextEditingController(text: '${x['shares_count'] ?? 0}');
     String mode = '${x['ownership_mode'] ?? 'percentage'}';
@@ -11876,6 +12242,7 @@ class _PartnersState extends State<PartnersPage> {
                 decoration: const InputDecoration(labelText: 'الاسم'),
               ),
               ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
               if (dieselEnabled) PartyDieselRateField(fuelRate),
               DropdownButtonFormField<String>(
                 initialValue: mode,
@@ -11928,6 +12295,7 @@ class _PartnersState extends State<PartnersPage> {
         if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
         'name': n.text.trim(),
         'phone': phone.text,
+        'jerba_number': j.text,
         'ownership_mode': mode,
         'ownership_percentage': mode == 'percentage' ? (double.tryParse(pct.text) ?? 0) : 0,
         'shares_count': mode == 'shares' ? (double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0) : 0,
@@ -12162,6 +12530,7 @@ style: TextStyle(
       : _green,
 ),
                                           ),
+                                          _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
                                           const SizedBox(height: 12),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
@@ -14383,6 +14752,7 @@ class InvoicesReportPage extends StatefulWidget {
 class _InvoicesReportPageState extends State<InvoicesReportPage> {
   List<Map<String, Object?>> rows = [];
   List<Map<String, Object?>> downtimeRows = [];
+  int standaloneReceiptTotal = 0;
   DateTime? from, to;
   String search = '';
   String hybridSourceFilter = 'all';
@@ -14443,6 +14813,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     try {
       final settings = await widget.r.settings();
       final result = await widget.r.report('invoices', from: from, to: to, systemType: 'all');
+      final receipts = await widget.r.invoiceStandaloneReceiptsTotal(from: from, to: to);
       List<Map<String,Object?>> downtimeResult = [];
       try {
         final stationId = await widget.r.accounting.currentStationId();
@@ -14459,6 +14830,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
         setState(() {
           rows = result;
           downtimeRows = downtimeResult;
+          standaloneReceiptTotal = receipts;
           _reportSystemType = settings['system_type'] ?? 'diesel';
           partialHour = settings['partial_hour'] != 'false';
           useSpecialMinuteRateReports =
@@ -14595,7 +14967,8 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
   int get totalAmount =>
       visible.fold<int>(0, (sum, row) => sum + _amountAfterCloud(row));
   int get totalPaid =>
-      visible.fold<int>(0, (sum, row) => sum + _n(row['paid_amount']));
+      visible.fold<int>(0, (sum, row) => sum + _n(row['paid_amount'])) +
+      (hybridSourceFilter == 'all' ? standaloneReceiptTotal : 0);
   int get totalWorkBasis =>
       visible.fold<int>(0, (sum, row) => sum + _hourlyAmount(row, beforeCloud: false));
   // The operational surplus is an immutable historical invoice snapshot.
@@ -15067,8 +15440,8 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                                       DataCell(Text('${i + 1}')),
                                       DataCell(Text('${data[i]['party_name'] ?? 'غير محدد'}')),
                                       if (isHybridType3) DataCell(Text(data[i]['hybrid_source'] == 'solar' ? '☀️ شمسي' : data[i]['hybrid_source'] == 'diesel' ? '⛽ ديزل' : 'غير محدد')),
-                                      DataCell(Text(_time(data[i]['start_datetime']))),
-                                      DataCell(Text(_time(data[i]['end_datetime']))),
+                                      DataCell(Text((data[i]['is_quick'] as num?)?.toInt() == 1 ? '—' : _time(data[i]['start_datetime']))),
+                                      DataCell(Text((data[i]['is_quick'] as num?)?.toInt() == 1 ? '—' : _time(data[i]['end_datetime']))),
                                       DataCell(Text('${_invoiceNetMinutes(data[i])}')),
                                       if (showCloud) DataCell(Text(data[i]['system_type'] == 'diesel' || (data[i]['system_type'] == 'equivalent_hybrid' && data[i]['hybrid_source'] == 'diesel') ? '—' : '${_n(data[i]['cloud_minutes'])}')),
                                       DataCell(Text(_money(_amountAfterCloud(data[i])), style: const TextStyle(fontWeight: FontWeight.w800))),
@@ -15166,7 +15539,7 @@ class _IrrigationDetailedReportState extends State<IrrigationDetailedReportPage>
   String _time(Object? v){final d=DateTime.tryParse('$v');if(d==null)return '';final h=d.hour%12==0?12:d.hour%12;final p=d.hour<12?'ص':'م';return '${h.toString().padLeft(2,'0')}:${d.minute.toString().padLeft(2,'0')} $p';}
   List<Map<String,Object?>> get visible{final q=search.trim().toLowerCase();return q.isEmpty?rows:rows.where((x)=>'${x['party_name']??''} ${x['start_datetime']??''}'.toLowerCase().contains(q)).toList();}
   Widget _kpi(String label,String value,IconData icon,Color color)=>Expanded(child:Container(padding:EdgeInsets.all(14),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(19),border:Border.all(color:_reportLine)),child:Row(children:[Container(width:40,height:40,decoration:BoxDecoration(color:color.withValues(alpha: .12),borderRadius:BorderRadius.circular(12)),child:Icon(icon,color:color,size:20)),SizedBox(width:9),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:TextStyle(color:_reportInk.withValues(alpha: .55),fontSize:10)),SizedBox(height:3),Text(value,style:TextStyle(color:_reportInk,fontSize:15,fontWeight:FontWeight.w900))]))])));
-  Widget _card(Map<String,Object?> x){final total=_n(x['total_amount']);final paid=_n(x['paid_amount']);final due=total-paid;final cloud=_n(x['cloud_minutes'])>0;final id=x['irrigation_id'];return InkWell(onTap:id is int?()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>RecordDetailsPage(widget.r,kind:'irrigation',id:id,title:'تفاصيل السقاية'))):null,borderRadius:BorderRadius.circular(21),child:Container(margin:EdgeInsets.only(bottom:11),padding:EdgeInsets.all(16),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(21),border:Border.all(color:_reportLine)),child:Column(children:[Row(children:[Container(width:48,height:48,decoration:BoxDecoration(color:_reportCream,borderRadius:BorderRadius.circular(15)),child:Icon(Icons.water_drop_rounded,color:_reportOliveDark)),SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${x['party_name']??'غير محدد'}',style:TextStyle(color:_reportInk,fontWeight:FontWeight.w900,fontSize:16)),SizedBox(height:4),Text('${_date(x['start_datetime'])} • ${_time(x['start_datetime'])}',style:TextStyle(color:_reportInk.withValues(alpha: .58),fontSize:11))])),if(cloud)Container(padding:EdgeInsets.symmetric(horizontal:9,vertical:6),decoration:BoxDecoration(color:_reportOrange.withValues(alpha: .12),borderRadius:BorderRadius.circular(10)),child:Text('بسعر مخفض',style:TextStyle(color:_reportOrange,fontWeight:FontWeight.w800,fontSize:10))),Icon(Icons.arrow_back_ios_new_rounded,size:15,color:_reportOlive)]),SizedBox(height:12),Row(children:[_mini('المدة','${_n(x['minutes'])} دقيقة',Icons.timer_outlined),SizedBox(width:10),_mini('الإجمالي',money(total),Icons.receipt_long_rounded),SizedBox(width:10),_mini('المدفوع',money(paid),Icons.payments_outlined)]),SizedBox(height:12),Container(padding:EdgeInsets.symmetric(horizontal:12,vertical:10),decoration:BoxDecoration(color:due>0?_reportOrange.withValues(alpha: .08):_reportGreen.withValues(alpha: .08),borderRadius:BorderRadius.circular(13)),child:Row(children:[Icon(due>0?Icons.pending_actions_rounded:Icons.check_circle_rounded,color:due>0?_reportOrange:_reportGreen,size:18),SizedBox(width:7),Text(due>0?'عليه ${money(due)}':'مكتملة السداد',style:TextStyle(color:due>0?_reportOrange:_reportGreen,fontWeight:FontWeight.w900,fontSize:12)),Spacer(),if(id is int)Text('فتح التفاصيل',style:TextStyle(color:_reportOliveDark,fontSize:11,fontWeight:FontWeight.w800))]))])));}
+  Widget _card(Map<String,Object?> x){final total=_n(x['total_amount']);final paid=_n(x['paid_amount']);final due=total-paid;final cloud=_n(x['cloud_minutes'])>0;final id=x['irrigation_id'];return InkWell(onTap:id is int?()=>Navigator.push(context,MaterialPageRoute(builder:(_)=>RecordDetailsPage(widget.r,kind:'irrigation',id:id,title:'تفاصيل السقاية'))):null,borderRadius:BorderRadius.circular(21),child:Container(margin:EdgeInsets.only(bottom:11),padding:EdgeInsets.all(16),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(21),border:Border.all(color:_reportLine)),child:Column(children:[Row(children:[Container(width:48,height:48,decoration:BoxDecoration(color:_reportCream,borderRadius:BorderRadius.circular(15)),child:Icon(Icons.water_drop_rounded,color:_reportOliveDark)),SizedBox(width:12),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text('${x['party_name']??'غير محدد'}',style:TextStyle(color:_reportInk,fontWeight:FontWeight.w900,fontSize:16)),SizedBox(height:4),Text((x['is_quick'] as num?)?.toInt() == 1 ? _date(x['date']) : '${_date(x['start_datetime'])} • ${_time(x['start_datetime'])}',style:TextStyle(color:_reportInk.withValues(alpha: .58),fontSize:11))])),if(cloud)Container(padding:EdgeInsets.symmetric(horizontal:9,vertical:6),decoration:BoxDecoration(color:_reportOrange.withValues(alpha: .12),borderRadius:BorderRadius.circular(10)),child:Text('بسعر مخفض',style:TextStyle(color:_reportOrange,fontWeight:FontWeight.w800,fontSize:10))),Icon(Icons.arrow_back_ios_new_rounded,size:15,color:_reportOlive)]),SizedBox(height:12),Row(children:[_mini('المدة','${_n(x['minutes'])} دقيقة',Icons.timer_outlined),SizedBox(width:10),_mini('الإجمالي',money(total),Icons.receipt_long_rounded),SizedBox(width:10),_mini('المدفوع',money(paid),Icons.payments_outlined)]),SizedBox(height:12),Container(padding:EdgeInsets.symmetric(horizontal:12,vertical:10),decoration:BoxDecoration(color:due>0?_reportOrange.withValues(alpha: .08):_reportGreen.withValues(alpha: .08),borderRadius:BorderRadius.circular(13)),child:Row(children:[Icon(due>0?Icons.pending_actions_rounded:Icons.check_circle_rounded,color:due>0?_reportOrange:_reportGreen,size:18),SizedBox(width:7),Text(due>0?'عليه ${money(due)}':'مكتملة السداد',style:TextStyle(color:due>0?_reportOrange:_reportGreen,fontWeight:FontWeight.w900,fontSize:12)),Spacer(),if(id is int)Text('فتح التفاصيل',style:TextStyle(color:_reportOliveDark,fontSize:11,fontWeight:FontWeight.w800))]))])));}
   Widget _mini(String label,String value,IconData icon)=>Expanded(child:Row(children:[Icon(icon,size:16,color:_reportOlive),SizedBox(width:5),Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[Text(label,style:TextStyle(color:_reportInk.withValues(alpha: .5),fontSize:9)),Text(value,style:TextStyle(color:_reportInk,fontWeight:FontWeight.w800,fontSize:11))]))]));
   @override Widget build(BuildContext context){final total=rows.fold<int>(0,(s,x)=>s+_n(x['total_amount']));final paid=rows.fold<int>(0,(s,x)=>s+_n(x['paid_amount']));final minutes=rows.fold<int>(0,(s,x)=>s+_n(x['minutes']));final due=total-paid;return Directionality(textDirection:TextDirection.rtl,child:Scaffold(backgroundColor:_reportCream,appBar:AppBar(backgroundColor:_reportCream,elevation:0,foregroundColor:_reportInk,title:Text('تقرير السقايات التفصيلي',style:TextStyle(fontWeight:FontWeight.w900)),actions:[IconButton(onPressed:_load,tooltip:'تحديث',icon:Icon(Icons.refresh_rounded)),Padding(padding:EdgeInsetsDirectional.only(end:10),child:ReportPdfLongPress(
   onLongPress: () => ReportPdfPreviewService.shareOnLongPress(_print),
@@ -16694,6 +17067,134 @@ class _SettingsState extends State<SettingsPage> {
   Map<String, String> s = {};
   bool _bubbleEnabled = false;
   bool _bubbleBusy = false;
+  String _shortcutLabel = 'منظومة';
+  Uint8List? _shortcutIconBytes;
+  bool _shortcutBusy = false;
+
+  Future<void> _loadShortcutLabel() async {
+    try {
+      final value = await _appShortcutChannel.invokeMethod<String>('getShortcutLabel');
+      if (mounted && value != null && value.trim().isNotEmpty) {
+        setState(() => _shortcutLabel = value);
+      }
+    } catch (_) {
+      // Home-screen shortcut names are supported only by Android launchers
+      // that expose the pinned-shortcut API.
+    }
+  }
+
+  Future<void> _loadShortcutIcon() async {
+    try {
+      final bytes = await _appShortcutChannel.invokeMethod<Uint8List>('getShortcutIcon');
+      if (mounted && bytes != null && bytes.isNotEmpty) {
+        setState(() => _shortcutIconBytes = bytes);
+      }
+    } catch (_) {
+      // Older installed builds may not expose custom shortcut icons yet.
+    }
+  }
+
+  Future<void> _chooseShortcutIcon() async {
+    if (_shortcutBusy) return;
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        type: FileType.image,
+        allowMultiple: false,
+        withData: true,
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final file = picked.files.single;
+      final bytes = file.bytes ??
+          (file.path == null ? null : await File(file.path!).readAsBytes());
+      if (bytes == null || bytes.isEmpty) {
+        throw StateError('تعذر قراءة الصورة المختارة من المعرض.');
+      }
+      if (bytes.length > 8 * 1024 * 1024) {
+        throw StateError('اختر صورة لا يتجاوز حجمها 8 ميجابايت.');
+      }
+      if (!mounted) return;
+      setState(() => _shortcutBusy = true);
+      final accepted = await _appShortcutChannel.invokeMethod<bool>(
+        'setShortcutIcon',
+        {'imageBytes': bytes},
+      );
+      if (!mounted) return;
+      if (accepted == true) {
+        setState(() => _shortcutIconBytes = bytes);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('تم تجهيز صورة الاختصار. أكّد إضافته إلى الشاشة الرئيسية إذا طلب Android ذلك.'),
+          ),
+        );
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر تحديث الاختصار؛ قد لا يدعم مشغّل الهاتف تثبيت الاختصارات.')),
+        );
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message ?? 'تعذر تحديث صورة الاختصار.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('$e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _shortcutBusy = false);
+    }
+  }
+
+  Future<void> _saveShortcutLabel(String value) async {
+    final label = value.trim();
+    if (label.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اكتب اسمًا للأيقونة أولاً.')),
+      );
+      return;
+    }
+    if (label.length > 40) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('اسم الأيقونة يجب ألا يتجاوز 40 حرفًا.')),
+      );
+      return;
+    }
+    if (_shortcutBusy) return;
+    setState(() => _shortcutBusy = true);
+    try {
+      final accepted = await _appShortcutChannel.invokeMethod<bool>(
+        'setShortcutLabel',
+        {'label': label},
+      );
+      if (accepted == true && mounted) {
+        setState(() => _shortcutLabel = label);
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تم إرسال طلب تحديث اختصار الشاشة الرئيسية. وافق على الإضافة إذا ظهرت رسالة Android.')),
+        );
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('هذا المشغّل لا يدعم تثبيت اختصارات الشاشة الرئيسية.')),
+        );
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(e.message ?? 'تعذر تحديث اسم الأيقونة.')),
+        );
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تغيير اسم اختصار الشاشة الرئيسية متاح على Android 8 أو أحدث.')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _shortcutBusy = false);
+    }
+  }
 
   Future<void> _loadBubbleState() async {
     try {
@@ -16765,6 +17266,8 @@ class _SettingsState extends State<SettingsPage> {
     super.initState();
     load();
     _loadBubbleState();
+    _loadShortcutLabel();
+    _loadShortcutIcon();
   }
 
   Future<void> edit(
@@ -16834,10 +17337,11 @@ class _SettingsState extends State<SettingsPage> {
   Future<void> editMessageTemplates() async {
     const keys = [
       MessageTemplateService.irrigationKey,
+      MessageTemplateService.quickIrrigationKey,
       MessageTemplateService.receiptKey,
       MessageTemplateService.paymentKey,
     ];
-    const labels = ['رسالة السقاية', 'رسالة القبض', 'رسالة الدفع'];
+    const labels = ['رسالة السقاية', 'رسالة السقاية السريعة', 'رسالة القبض', 'رسالة الدفع'];
     var selected = keys.first;
     final controllers = <String, TextEditingController>{
       for (final key in keys)
@@ -17699,6 +18203,95 @@ class _SettingsState extends State<SettingsPage> {
       child: ListView(
         children: [
           _settingsHero(),
+          SettingGroup(
+            title: 'اسم وصورة اختصار الشاشة الرئيسية',
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                child: Text(
+                  'غيّر اسم الاختصار واختر صورته من المعرض لهذه النسخة فقط. تبقى أيقونة التطبيق الأصلية كما هي، وقد يعرض Android طلب تأكيد لإضافة الاختصار.',
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    fontSize: 12,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                child: TextFormField(
+                  key: ValueKey('home-shortcut-$_shortcutLabel'),
+                  initialValue: _shortcutLabel,
+                  maxLength: 40,
+                  decoration: const InputDecoration(
+                    labelText: 'الاسم الظاهر تحت الأيقونة',
+                    hintText: 'مثال: منظومة المحطة الثانية',
+                    border: OutlineInputBorder(),
+                  ),
+                  onChanged: (value) => _shortcutLabel = value,
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(14),
+                      child: _shortcutIconBytes == null
+                          ? Container(
+                              width: 64,
+                              height: 64,
+                              color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                              child: const Icon(Icons.apps_rounded, size: 34),
+                            )
+                          : Image.memory(
+                              _shortcutIconBytes!,
+                              width: 64,
+                              height: 64,
+                              fit: BoxFit.cover,
+                            ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        _shortcutIconBytes == null
+                            ? 'الأيقونة الافتراضية'
+                            : 'الصورة المختارة للاختصار',
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurface,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: _shortcutBusy ? null : _chooseShortcutIcon,
+                      icon: const Icon(Icons.photo_library_outlined),
+                      label: const Text('اختيار صورة'),
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    onPressed: _shortcutBusy
+                        ? null
+                        : () => _saveShortcutLabel(_shortcutLabel),
+                    icon: _shortcutBusy
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.add_to_home_screen_rounded),
+                    label: const Text('تحديث اسم أيقونة الشاشة الرئيسية'),
+                  ),
+                ),
+              ),
+            ],
+          ),
           _appearanceSettings(),
           SettingGroup(
             title: 'قوالب الرسائل',
@@ -17737,6 +18330,7 @@ class _SettingsState extends State<SettingsPage> {
             title: 'بيانات المحطة',
             children: [
               setTile('station_name', 'اسم المحطة'),
+              if (widget.manager) setTile('manager_name', 'اسم المدير'),
               setTile('organization_name', 'اسم المؤسسة / الإدارة'),
               _pumpSettingTile(),
               setTile('address', 'العنوان'),
@@ -17787,6 +18381,9 @@ class _SettingsState extends State<SettingsPage> {
                 ),
               ],
               boolTile('irrigation_minute_discount_enabled', 'إظهار زر خصم دقائق السقاية', defaultValue: false),
+              boolTile('quick_irrigation_paid_enabled', 'إظهار حقل المدفوع في السقاية السريعة', defaultValue: false),
+              boolTile('irrigation_custom_amount_fields_enabled', 'إظهار حقلي مبلغ الرعوي وأساس حساب الشركاء في فورم السقاية', defaultValue: false),
+              boolTile('irrigation_jerba_picker_enabled', 'إظهار قائمة الجِرَب في السقاية السريعة', defaultValue: false),
               boolTile('partial_hour', 'محاسبة الجزء من الساعة'),
               dropdownTile('rounding', 'سياسة التقريب', const [
                 MapEntry('nearest', 'التقريب إلى أقرب عدد صحيح'),
@@ -18017,30 +18614,118 @@ class BackupPage extends StatefulWidget {
   @override
   State<BackupPage> createState() => _BackupState();
 }
-class _BackupState extends State<BackupPage> {
+class _BackupState extends State<BackupPage> with WidgetsBindingObserver {
   List<Map<String, Object?>> history = [];
   Map<String, String> settings = {};
   bool busy = false;
-  static const schemaVersion = 15;
+  String? driveProgressMessage;
+  String? driveAccount;
+  bool automaticBackupEnabled = false;
+  bool automaticPersonalBackupEnabled = false;
+  String? automaticBackupLastSuccess;
+  String? automaticCentralBackupLastSuccess;
+  String? automaticBackupError;
+  String? centralRequestStatus;
+  String? centralRequestError;
+  Timer? _centralStatusTimer;
+  int schemaVersion = 0;
   BackupService get service => BackupService(widget.r.accounting);
+  final PersonalDriveAuthorization driveAuthorization = PersonalDriveAuthorization();
+  final PersonalDriveApi driveApi = PersonalDriveApi();
+  final BackupEncryptionService encryption = BackupEncryptionService();
+  final CentralAppsScriptBackupApi centralBackupApi = CentralAppsScriptBackupApi();
+
   Future<void> load() async {
     try {
       final h = await service.history();
       final cfg = await widget.r.settings();
-      if (mounted) setState(() { history = h; settings = cfg; });
+      final database = await widget.r.accounting.database.db;
+      final versionRows = await database.rawQuery('PRAGMA user_version');
+      final actualSchemaVersion = (versionRows.first['user_version'] as num?)?.toInt() ?? 0;
+      if (mounted) setState(() {
+        history = h;
+        settings = cfg;
+        schemaVersion = actualSchemaVersion;
+      });
     } catch (e) { if (mounted) msg(friendlyError(e)); }
   }
-  @override void initState() { super.initState(); load(); }
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    load();
+    _loadAutomaticBackupState();
+    _centralStatusTimer = Timer.periodic(
+      const Duration(seconds: 4),
+      (_) {
+        _loadAutomaticBackupState();
+        _refreshSchemaVersion();
+      },
+    );
+  }
+
+  // The backup page can remain mounted inside the app's tab stack. Refresh
+  // SQLite user_version while visible/app-active so migrations performed by
+  // another screen are reflected without requiring the user to reopen it.
+  Future<void> _refreshSchemaVersion() async {
+    try {
+      final database = await widget.r.accounting.database.db;
+      final versionRows = await database.rawQuery('PRAGMA user_version');
+      final actualSchemaVersion = (versionRows.first['user_version'] as num?)?.toInt() ?? 0;
+      if (mounted && actualSchemaVersion != schemaVersion) {
+        setState(() => schemaVersion = actualSchemaVersion);
+      }
+    } catch (_) {
+      // A transient database close during restore/reopen must not break the
+      // backup status polling; the next refresh will read the new version.
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      load();
+      _refreshSchemaVersion();
+    }
+  }
+
+  Future<void> _loadAutomaticBackupState() async {
+    final enabled = await AutomaticDriveBackupScheduler.isCentralEnabled();
+    final personalEnabled = await AutomaticDriveBackupScheduler.isPersonalEnabled();
+    final lastSuccess = await AutomaticDriveBackupScheduler.lastSuccess();
+    final centralLastSuccess = await AutomaticDriveBackupScheduler.lastCentralSuccess();
+    final lastError = await AutomaticDriveBackupScheduler.lastError();
+    final requestStatus = await AutomaticDriveBackupScheduler.centralRequestStatus();
+    final requestError = await AutomaticDriveBackupScheduler.centralRequestError();
+    if (mounted) setState(() {
+      automaticBackupEnabled = enabled;
+      automaticPersonalBackupEnabled = personalEnabled;
+      automaticBackupLastSuccess = lastSuccess;
+      automaticCentralBackupLastSuccess = centralLastSuccess;
+      automaticBackupError = lastError;
+      centralRequestStatus = requestStatus;
+      centralRequestError = requestError;
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _centralStatusTimer?.cancel();
+    driveApi.close();
+    centralBackupApi.close();
+    super.dispose();
+  }
+
   Future<void> backup({bool saveToLocation = false}) async {
     setState(() => busy = true);
     try {
       if (saveToLocation) {
         final path = await service.saveBackupToLocation();
-        if (path != null) {
-          msg('تم حفظ النسخة والتحقق من الملف النهائي بنجاح');
-        } else {
-          msg('تم إلغاء حفظ النسخة؛ لم يُسجَّل حفظ جديد');
-        }
+        msg(path != null
+            ? 'تم حفظ النسخة والتحقق من الملف النهائي بنجاح'
+            : 'تم إلغاء حفظ النسخة؛ لم يُسجَّل حفظ جديد');
       } else {
         await service.createAndShare();
         msg('تم إنشاء النسخة والتحقق منها ومشاركتها');
@@ -18049,7 +18734,406 @@ class _BackupState extends State<BackupPage> {
     } catch (e) { msg(friendlyError(e)); }
     finally { if (mounted) setState(() => busy = false); }
   }
-  Future<void> restore() async {
+
+  Future<String?> _requestBackupPassword({required bool confirm}) async {
+    final passwordController = TextEditingController();
+    final confirmController = TextEditingController();
+    String? error;
+    try {
+      return await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (dialogContext) => StatefulBuilder(
+          builder: (dialogContext, setDialogState) => AlertDialog(
+            title: Text(confirm ? 'تعيين كلمة مرور النسخة المشفرة' : 'كلمة مرور فك تشفير النسخة'),
+            content: Column(mainAxisSize: MainAxisSize.min, children: [
+              const Text('تُستخدم لتشفير قاعدة SQLite بصيغة AES-256-GCM. عند تفعيل النسخ التلقائي تُحفظ محليًا في التخزين الآمن للجهاز ولا تُرفع إلى Drive. احتفظ بها خارج الجهاز لاستعادة النسخة على جهاز جديد.', style: TextStyle(fontSize: 12, height: 1.45)),
+              const SizedBox(height: 12),
+              TextField(controller: passwordController, obscureText: true, autofocus: true, decoration: const InputDecoration(labelText: 'كلمة المرور (12 حرفًا على الأقل)')),
+              if (confirm) ...[
+                const SizedBox(height: 8),
+                TextField(controller: confirmController, obscureText: true, decoration: const InputDecoration(labelText: 'تأكيد كلمة المرور')),
+              ],
+              if (error != null) ...[
+                const SizedBox(height: 8),
+                Text(error!, style: const TextStyle(color: Colors.red, fontSize: 12)),
+              ],
+            ]),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إلغاء')),
+              FilledButton(
+                onPressed: () {
+                  final password = passwordController.text;
+                  if (password.length < BackupEncryptionService.minimumPasswordLength) {
+                    setDialogState(() => error = 'كلمة المرور قصيرة؛ الحد الأدنى 12 حرفًا.');
+                    return;
+                  }
+                  if (confirm && password != confirmController.text) {
+                    setDialogState(() => error = 'كلمتا المرور غير متطابقتين.');
+                    return;
+                  }
+                  Navigator.pop(dialogContext, password);
+                },
+                child: Text(confirm ? 'تشفير ورفع' : 'فك التشفير'),
+              ),
+            ],
+          ),
+        ),
+      );
+    } finally {
+      passwordController.dispose();
+      confirmController.dispose();
+    }
+  }
+
+  Future<void> backupToPersonalDrive() async {
+    setState(() { busy = true; driveProgressMessage = 'تهيئة النسخة الاحتياطية…'; });
+    File? snapshot;
+    try {
+      if (mounted) setState(() => driveProgressMessage = 'الاتصال بحساب Google…');
+      final authorization = await driveAuthorization.authorize();
+      final db = await widget.r.accounting.database.db;
+      final dirtyRows = await widget.r.accounting.database.query(
+        'settings', columns: ['value'], where: 'key=?',
+        whereArgs: ['backup_dirty_since_utc'], limit: 1,
+      );
+      final capturedDirty = dirtyRows.isEmpty ? null : '${dirtyRows.first['value'] ?? ''}';
+      final stationUuid = await StationBackupIdentity.ensure(db);
+      final config = await widget.r.settings();
+      if (mounted) setState(() => driveProgressMessage = 'إنشاء نسخة من قاعدة البيانات…');
+      snapshot = await service.createDatabaseBackup();
+      if (mounted) setState(() => driveProgressMessage = 'رفع نسخة SQLite العادية إلى Google Drive… لا تغلق التطبيق');
+      final uploaded = await driveApi.uploadBackup(
+        token: authorization.token,
+        file: snapshot,
+        systemType: config['system_type'] ?? 'diesel',
+        stationName: config['station_name'] ?? 'المحطة',
+        stationUuid: stationUuid,
+      );
+      if (capturedDirty != null) {
+        await widget.r.accounting.database.clearBackupDirtyIfUnchanged(capturedDirty);
+      }
+      var removedOldBackups = 0;
+      String? retentionWarning;
+      try {
+        removedOldBackups = await driveApi.retainNewestBackups(authorization.token, keep: 10, stationUuid: stationUuid);
+      } catch (retentionError) {
+        retentionWarning = retentionError.toString();
+      }
+      await widget.r.accounting.database.insert('backup_records', {
+        'path': 'Google Drive personal: ${uploaded['id']}',
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+        'status': 'drive_uploaded',
+        'notes': 'تم رفع النسخة ${uploaded['name'] ?? 'العربية'} إلى Drive الشخصي؛ المحطة: ${config['station_name'] ?? '-'}؛ النوع: ${config['system_type'] ?? 'diesel'}',
+      });
+      if (mounted) setState(() => driveAccount = authorization.email);
+      msg(retentionWarning == null
+          ? 'اكتمل رفع النسخة «${uploaded['name'] ?? 'نسخة السقيا'}» إلى Drive. تم الاحتفاظ بأحدث 10 نسخ وحذف $removedOldBackups نسخة أقدم.'
+          : 'تم رفع النسخة بنجاح، لكن تعذر تنظيف النسخ الأقدم من العشر: $retentionWarning');
+      await load();
+    } catch (e) {
+      msg('تعذر رفع النسخة إلى Drive: ${friendlyError(e)}');
+    } finally {
+      if (snapshot != null && await snapshot.exists()) {
+        try { await snapshot.delete(); } catch (_) {}
+      }
+      if (mounted) setState(() { busy = false; driveProgressMessage = null; });
+    }
+  }
+
+  Future<void> enableAutomaticDriveBackup() async {
+    setState(() => busy = true);
+    try {
+      final authorization = await driveAuthorization.authorize();
+      await driveApi.ensureBackupFolder(authorization.token);
+      await AutomaticDriveBackupScheduler.enablePersonal();
+      if (mounted) setState(() { automaticPersonalBackupEnabled = true; driveAccount = authorization.email; });
+      msg('تم تفعيل الرفع التلقائي كل 3 ساعات إلى Google Drive الشخصي.');
+    } catch (e) {
+      msg('تعذر تفعيل النسخ التلقائي: ' + e.toString());
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> disableAutomaticDriveBackup() async {
+    await AutomaticDriveBackupScheduler.disablePersonal();
+    if (mounted) setState(() => automaticPersonalBackupEnabled = false);
+    msg('تم إيقاف الرفع التلقائي إلى Drive الشخصي دون حذف النسخ الموجودة.');
+  }
+
+  Future<void> enableAutomaticCentralBackup() async {
+    setState(() => busy = true);
+    try {
+      await AutomaticDriveBackupScheduler.enableCentral();
+      if (mounted) setState(() => automaticBackupEnabled = true);
+      await _loadAutomaticBackupState();
+      msg('تم تفعيل النسخ المركزي التلقائي كل 3 ساعات دون الحاجة إلى ربط حساب Google الشخصي.');
+    } catch (e) {
+      msg('تعذر تفعيل النسخ المركزي التلقائي: ${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> disableAutomaticCentralBackup() async {
+    await AutomaticDriveBackupScheduler.disableCentral();
+    if (mounted) setState(() => automaticBackupEnabled = false);
+    msg('تم إيقاف النسخ المركزي التلقائي دون حذف النسخ الموجودة.');
+  }
+
+  /// Restore a selected system type from the signed-in Firebase account folder.
+  /// UID selects the account folder; station UUID is descriptive metadata only.
+  Future<void> restoreCentralBackupToThisDevice() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('استعادة نسخة الحساب المركزي'),
+        content: const Text(
+          'سينزّل التطبيق نسخة SQLite العادية من مجلد حساب Firebase الحالي ونوع المنظومة المحدد، ثم يفحص سلامة قاعدة البيانات قبل الاستبدال. النسخ القديمة المشفّرة ستظل قابلة للاستعادة بكلمة مرورها. ستُنشأ نقطة رجوع تلقائية للبيانات الحالية.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('متابعة')),
+        ],
+      ),
+    ) ?? false;
+    if (!confirmed) return;
+
+    setState(() { busy = true; driveProgressMessage = 'تحديد حساب النسخ المركزي…'; });
+    File? downloadedFile;
+    File? decryptedFile;
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null || uid.trim().isEmpty) {
+        throw StateError('يجب تسجيل الدخول إلى حساب Firebase قبل استعادة النسخة المركزية');
+      }
+      final config = await widget.r.settings();
+      final systemType = config['system_type'] ?? 'diesel';
+      if (!{'diesel', 'solar', 'equivalent_hybrid'}.contains(systemType)) {
+        throw StateError('نوع المنظومة الحالي غير صالح للاستعادة المركزية');
+      }
+      if (mounted) setState(() => driveProgressMessage = 'تنزيل النسخة المركزية…');
+      downloadedFile = await centralBackupApi.downloadBackup(uid: uid, systemType: systemType);
+      File restoreFile = downloadedFile;
+      if (await BackupEncryptionService.isEncryptedBackup(downloadedFile)) {
+        final password = await _requestBackupPassword(confirm: false);
+        if (password == null) return;
+        final tempDir = await getTemporaryDirectory();
+        decryptedFile = File('${tempDir.path}/saqia-central-restore-${DateTime.now().microsecondsSinceEpoch}.db');
+        if (mounted) setState(() => driveProgressMessage = 'فك تشفير النسخة القديمة وفحصها…');
+        await encryption.decryptDatabase(source: downloadedFile, destination: decryptedFile, password: password, expectedSystemType: systemType);
+        restoreFile = decryptedFile;
+      } else if (mounted) {
+        setState(() => driveProgressMessage = 'فحص سلامة نسخة SQLite…');
+      }
+      if (mounted) setState(() => driveProgressMessage = 'إنشاء نقطة الرجوع واستعادة قاعدة البيانات…');
+      final result = await service.restoreDatabaseFromFile(
+        restoreFile.path,
+        trustedSystemType: systemType,
+      );
+      if (result['restored'] != true) {
+        throw StateError('${result['error'] ?? 'تعذرت استعادة النسخة المركزية'}');
+      }
+      await load();
+      msg('تمت استعادة النسخة المركزية للحساب بنجاح. أغلق التطبيق وافتحه مجدداً لتحديث جميع الشاشات.');
+    } catch (e) {
+      msg('تعذرت استعادة النسخة المركزية: ${friendlyError(e)}');
+    } finally {
+      for (final file in [downloadedFile, decryptedFile]) {
+        if (file != null && await file.exists()) {
+          try { await file.delete(); } catch (_) {}
+        }
+      }
+      if (mounted) setState(() { busy = false; driveProgressMessage = null; });
+    }
+  }
+
+  Future<void> requestCentralBackupNow() async {
+    setState(() {
+      busy = true;
+      centralRequestStatus = 'queued';
+      centralRequestError = null;
+    });
+    try {
+      await AutomaticDriveBackupScheduler.requestCentralBackupNow();
+      await _loadAutomaticBackupState();
+      msg('تم إرسال طلب الرفع المركزي. ستتحدث الحالة تلقائيًا حتى اكتمال الرفع أو ظهور سبب التعذر.');
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          centralRequestStatus = 'failed';
+          centralRequestError = friendlyError(e);
+        });
+      }
+      msg('تعذر جدولة الرفع المركزي: ${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+
+  Future<Map<String, dynamic>?> _choosePersonalDriveBackup(
+    List<Map<String, dynamic>> backups,
+  ) {
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('اختيار نسخة من Google Drive'),
+        content: SizedBox(
+          width: double.maxFinite,
+          height: 420,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'وجد التطبيق نسخًا في حساب Drive الشخصي. اختر النسخة المطلوبة. '
+                'سيتم فك تشفيرها وفحص سلامة قاعدة البيانات ونوع المنظومة قبل استبدال البيانات، دون اشتراط تطابق معرّف المحطة.',
+                style: TextStyle(fontSize: 12, height: 1.45),
+              ),
+              const SizedBox(height: 10),
+              Expanded(
+                child: ListView.separated(
+                  itemCount: backups.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, index) {
+                    final item = backups[index];
+                    final name = '${item['name'] ?? 'نسخة Drive'}';
+                    final description = '${item['description'] ?? ''}';
+                    final stationMatch = RegExp(r'station_name=(.*?);\s*system_type=').firstMatch(description);
+                    final stationName = stationMatch?.group(1)?.trim();
+                    final typeMatch = RegExp(r'system_type=([^;\s]+)').firstMatch(description);
+                    final systemType = typeMatch?.group(1) ?? 'غير محدد';
+                    final modified = DateTime.tryParse('${item['modifiedTime'] ?? ''}');
+                    final dateText = modified == null
+                        ? '${item['modifiedTime'] ?? 'تاريخ غير متوفر'}'
+                        : DateFormat('yyyy/MM/dd  HH:mm').format(modified.toLocal());
+                    return ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.backup_outlined),
+                      title: Text(
+                        stationName?.isNotEmpty == true ? stationName! : name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        '$dateText\nالنوع: $systemType',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      isThreeLine: true,
+                      onTap: () => Navigator.pop(dialogContext, item),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('إلغاء'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> restoreLatestFromPersonalDrive() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (d) => AlertDialog(
+        title: const Text('استعادة نسخة من Drive'),
+        content: const Text(
+          'سيبحث التطبيق في نسخ Drive الشخصية لهذا الحساب. بعد اختيار النسخة، سيتحقق من سلامة قاعدة البيانات ونوع المنظومة دون اشتراط تطابق معرّف المحطة. النسخ القديمة المشفّرة ستطلب كلمة مرورها فقط. لن تُستبدل البيانات إلا بعد التحقق، وستُنشأ نقطة رجوع تلقائية. هل تريد المتابعة؟',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
+          FilledButton(
+            onPressed: () => Navigator.pop(d, true),
+            style: FilledButton.styleFrom(backgroundColor: _reportOrange),
+            child: const Text('البحث عن النسخ'),
+          ),
+        ],
+      ),
+    ) ?? false;
+    if (!confirmed) return;
+
+    setState(() => busy = true);
+    File? downloaded;
+    File? restoreCandidate;
+    try {
+      final authorization = await driveAuthorization.authorize();
+      final backups = await driveApi.listBackups(authorization.token);
+      if (backups.isEmpty) {
+        msg('لم يعثر التطبيق على ملفات نسخ شخصية في مجلد SaqiaPersonalBackups لهذا الحساب.');
+        return;
+      }
+
+      final selected = await _choosePersonalDriveBackup(backups);
+      if (selected == null) return;
+      final description = '${selected['description'] ?? ''}';
+      final typeMatch = RegExp(r'system_type=([^;\s]+)').firstMatch(description);
+      final expectedSystemType = typeMatch?.group(1);
+      final fileId = selected['id'] as String?;
+      if (fileId == null || fileId.isEmpty) {
+        throw StateError('ملف النسخة المختارة لا يحتوي معرّف Drive صالحًا');
+      }
+
+      downloaded = await driveApi.downloadBackup(token: authorization.token, fileId: fileId);
+      restoreCandidate = downloaded;
+      if (await BackupEncryptionService.isEncryptedBackup(downloaded)) {
+        final password = await _requestBackupPassword(confirm: false);
+        if (password == null) return;
+        restoreCandidate = File('${downloaded.path}.decrypted.db');
+        await encryption.decryptDatabase(source: downloaded, destination: restoreCandidate, password: password, expectedSystemType: expectedSystemType);
+      }
+
+      final validation = await service.validateDatabaseFile(
+        restoreCandidate.path,
+        allowMissingStationIdentity: true,
+        validateStationIdentity: false,
+      );
+      if (validation['valid'] != true) {
+        throw StateError('${validation['error'] ?? 'النسخة المنزّلة غير صالحة'}');
+      }
+      final result = await service.restoreDatabaseFromFile(
+        restoreCandidate.path,
+        rollbackDirectory: await getTemporaryDirectory(),
+      );
+      if (result['restored'] != true) {
+        throw StateError('${result['error'] ?? 'فشلت الاستعادة'}');
+      }
+      if (mounted) setState(() => driveAccount = authorization.email);
+      msg('تم استعادة النسخة المختارة بنجاح والتحقق من سلامة قاعدة البيانات ونوع المنظومة.');
+      await load();
+    } catch (e) {
+      msg('تعذر استعادة نسخة Drive: ${friendlyError(e)}');
+    } finally {
+      if (restoreCandidate != null && restoreCandidate.path != downloaded?.path && await restoreCandidate.exists()) {
+        try { await restoreCandidate.delete(); } catch (_) {}
+      }
+      if (downloaded != null && await downloaded.exists()) {
+        try { await downloaded.delete(); } catch (_) {}
+      }
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> disconnectPersonalDrive() async {
+    setState(() => busy = true);
+    try {
+      await driveAuthorization.disconnect();
+      if (mounted) setState(() => driveAccount = null);
+      msg('تم فصل صلاحية Google Drive من التطبيق');
+    } catch (e) {
+      msg('تعذر فصل حساب Drive: ${friendlyError(e)}');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  void restore() async {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (d) => AlertDialog(
@@ -18057,7 +19141,7 @@ class _BackupState extends State<BackupPage> {
         content: const Text('سيتم إنشاء نقطة رجوع تلقائية ثم استبدال قاعدة البيانات الحالية. يجب أن تكون النسخة من نفس نوع المنظومة الحالية. لا تستخدم ملف الاختبار على بيانات فعلية. هل تريد المتابعة؟'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('إلغاء')),
-          FilledButton(onPressed: () => Navigator.pop(d, true), style: FilledButton.styleFrom(backgroundColor: _reportOrange), child: Text('استعادة الآن')),
+          FilledButton(onPressed: () => Navigator.pop(d, true), style: FilledButton.styleFrom(backgroundColor: _reportOrange), child: const Text('استعادة الآن')),
         ],
       ),
     ) ?? false;
@@ -18065,37 +19149,292 @@ class _BackupState extends State<BackupPage> {
     setState(() => busy = true);
     try {
       final x = await service.pickAndRestoreDatabase();
-      msg(x['restored'] == true ? 'تم الاسترجاع والتحقق بنجاح' : x['cancelled'] == true ? 'تم الإلغاء' : '${x['error'] ?? 'تعذر الاسترجاع'}');
+      msg(x['restored'] == true
+          ? 'تم الاسترجاع والتحقق بنجاح'
+          : x['cancelled'] == true ? 'تم الإلغاء' : '${x['error'] ?? 'تعذر الاسترجاع'}');
       await load();
     } catch (e) { msg(friendlyError(e)); }
     finally { if (mounted) setState(() => busy = false); }
   }
-  void msg(String x) { if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(x))); }
+
+  void msg(String x) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(x)));
+  }
+
   Widget _badge(IconData icon, String title, String value, Color color) => Container(
     padding: const EdgeInsets.all(15),
     decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(19), border: Border.all(color: _reportLine)),
-    child: Row(children: [Container(width: 39, height: 39, decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)), child: Icon(icon, color: color, size: 21)), SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(title, style: TextStyle(color: _reportInk.withValues(alpha: .55), fontSize: 10)), SizedBox(height: 3), Text(value, style: TextStyle(color: _reportInk, fontWeight: FontWeight.w900, fontSize: 13))]))]),
+    child: Row(children: [
+      Container(width: 39, height: 39, decoration: BoxDecoration(color: color.withValues(alpha: .12), borderRadius: BorderRadius.circular(12)), child: Icon(icon, color: color, size: 21)),
+      const SizedBox(width: 10),
+      Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(title, style: TextStyle(color: _reportInk.withValues(alpha: .55), fontSize: 10)),
+        const SizedBox(height: 3),
+        Text(value, style: TextStyle(color: _reportInk, fontWeight: FontWeight.w900, fontSize: 13)),
+      ])),
+    ]),
   );
+
   Widget _historyCard(Map<String, Object?> x) {
     final restored = '${x['status']}' == 'restored';
-    return Container(margin: EdgeInsets.only(bottom: 10), padding: EdgeInsets.all(14), decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(18), border: Border.all(color: _reportLine)), child: Row(children: [Container(width: 42, height: 42, decoration: BoxDecoration(color: (restored ? _reportOrange : _reportGreen).withValues(alpha: .12), borderRadius: BorderRadius.circular(13)), child: Icon(restored ? Icons.restore_rounded : Icons.verified_rounded, color: restored ? _reportOrange : _reportGreen)), SizedBox(width: 10), Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(restored ? 'استعادة نسخة' : 'نسخة احتياطية منشأة', style: TextStyle(fontWeight: FontWeight.w900, color: _reportInk)), SizedBox(height: 4), Text('${x['created_at'] ?? ''}', style: TextStyle(color: _reportInk.withValues(alpha: .58), fontSize: 10)), if ('${x['notes'] ?? ''}'.trim().isNotEmpty) Text('${x['notes']}', style: TextStyle(color: _reportInk.withValues(alpha: .5), fontSize: 10))])), Icon(Icons.chevron_left_rounded, color: _reportOliveDark)]));
+    final cloud = '${x['status']}' == 'drive_uploaded';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(18), border: Border.all(color: _reportLine)),
+      child: Row(children: [
+        Container(width: 42, height: 42, decoration: BoxDecoration(color: (restored ? _reportOrange : _reportGreen).withValues(alpha: .12), borderRadius: BorderRadius.circular(13)), child: Icon(cloud ? Icons.cloud_done_rounded : restored ? Icons.restore_rounded : Icons.verified_rounded, color: restored ? _reportOrange : _reportGreen)),
+        const SizedBox(width: 10),
+        Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(cloud ? 'نسخة مرفوعة إلى Google Drive' : restored ? 'استعادة نسخة' : 'نسخة احتياطية منشأة', style: TextStyle(fontWeight: FontWeight.w900, color: _reportInk)),
+          const SizedBox(height: 4),
+          Text('${x['created_at'] ?? ''}', style: TextStyle(color: _reportInk.withValues(alpha: .58), fontSize: 10)),
+          if ('${x['notes'] ?? ''}'.trim().isNotEmpty) Text('${x['notes']}', style: TextStyle(color: _reportInk.withValues(alpha: .5), fontSize: 10)),
+        ])),
+        Icon(Icons.chevron_left_rounded, color: _reportOliveDark),
+      ]),
+    );
   }
-  @override Widget build(BuildContext c) {
+
+  @override
+  Widget build(BuildContext c) {
     final type = settings['system_type'] ?? 'diesel';
     final station = settings['station_name'] ?? 'المحطة الحالية';
-    return PageFrame(title: 'النسخ الاحتياطي والاستعادة', subtitle: 'نسخ SQLite واستعادتها مع التحقق من سلامة الملف', child: ListView(children: [
-      Container(padding: EdgeInsets.all(21), decoration: BoxDecoration(gradient: LinearGradient(colors: [_reportOliveDark, _reportOlive]), borderRadius: BorderRadius.circular(27)), child: Row(children: [Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(station, style: TextStyle(color: Colors.white.withValues(alpha: .72), fontSize: 12)), SizedBox(height: 6), Text('مركز حماية البيانات', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w900)), SizedBox(height: 7), Text('كل نسخة تحمل هوية منظومة ${systemName(type)} ولا تُستعاد على منظومة مختلفة', style: TextStyle(color: Colors.white.withValues(alpha: .84), fontSize: 11))])), Container(width: 61, height: 61, decoration: BoxDecoration(color: _reportSurface.withValues(alpha: .14), borderRadius: BorderRadius.circular(20)), child: Icon(Icons.shield_rounded, color: Colors.white, size: 34))])),
-      const SizedBox(height: 14),
-      GridView.count(shrinkWrap: true, physics: NeverScrollableScrollPhysics(), crossAxisCount: 2, crossAxisSpacing: 10, mainAxisSpacing: 10, childAspectRatio: 2.45, children: [_badge(Icons.lock_rounded, 'نوع المنظومة', systemName(type), _reportOliveDark), _badge(Icons.schema_rounded, 'إصدار قاعدة البيانات', '$schemaVersion', _blue), _badge(Icons.verified_user_rounded, 'حالة القفل', 'ثابت بعد التثبيت', _reportGreen), _badge(Icons.history_rounded, 'العمليات المسجلة', '${history.length}', _reportOrange)]),
-      const SizedBox(height: 14),
-      Container(padding: EdgeInsets.all(17), decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(22), border: Border.all(color: _reportLine)), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Row(children: [Icon(Icons.backup_rounded, color: _reportOliveDark), SizedBox(width: 8), Text('إدارة النسخ', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: _reportInk)), Spacer(), if (busy) SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))]), SizedBox(height: 8), Text('أنشئ نسخة قبل تحديث التطبيق أو صيانة قاعدة البيانات. يتم فحص سلامة SQLite والجداول والعلاقات قبل اعتماد النسخة.', style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 11, height: 1.45)), SizedBox(height: 14), Wrap(spacing: 9, runSpacing: 9, children: [FilledButton.icon(onPressed: busy ? null : () => backup(), icon: Icon(Icons.share_rounded), label: Text('إنشاء ومشاركة')), OutlinedButton.icon(onPressed: busy ? null : () => backup(saveToLocation: true), icon: Icon(Icons.save_alt_rounded), label: Text('حفظ في الجهاز')), OutlinedButton.icon(onPressed: busy ? null : restore, style: OutlinedButton.styleFrom(foregroundColor: _reportOrange), icon: Icon(Icons.restore_rounded), label: Text('استعادة نسخة'))])])),
-      const SizedBox(height: 14),
-      Container(padding: EdgeInsets.all(17), decoration: BoxDecoration(color: _reportOrange.withValues(alpha: .08), borderRadius: BorderRadius.circular(19), border: Border.all(color: _reportOrange.withValues(alpha: .22))), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Icon(Icons.warning_amber_rounded, color: _reportOrange), SizedBox(width: 9), Expanded(child: Text('الاستعادة تستبدل البيانات الحالية بعد إنشاء نقطة رجوع تلقائية. لا يمكن استعادة نسخة من نوع منظومة مختلف.', style: TextStyle(color: _reportInk.withValues(alpha: .75), fontSize: 11, fontWeight: FontWeight.w800, height: 1.45)))])),
-      const SizedBox(height: 20),
-      Row(children: [Icon(Icons.history_rounded, color: _reportOliveDark), SizedBox(width: 8), Text('سجل العمليات', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: _reportInk)), Spacer(), IconButton(onPressed: busy ? null : load, icon: Icon(Icons.refresh_rounded))]),
-      const SizedBox(height: 8),
-      if (history.isEmpty) const EmptyView('لا توجد عمليات نسخ أو استعادة بعد') else ...[for (final x in history.take(50)) _historyCard(x)],
-    ]));
+    return PageFrame(
+      title: 'النسخ الاحتياطي والاستعادة',
+      subtitle: 'نسخ SQLite واستعادتها محليًا ومن Google Drive الشخصي',
+      child: ListView(children: [
+        Container(
+          padding: const EdgeInsets.all(21),
+          decoration: BoxDecoration(gradient: LinearGradient(colors: [_reportOliveDark, _reportOlive]), borderRadius: BorderRadius.circular(27)),
+          child: Row(children: [
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(station, style: TextStyle(color: Colors.white.withValues(alpha: .72), fontSize: 12)),
+              const SizedBox(height: 6),
+              const Text('مركز حماية البيانات', style: TextStyle(color: Colors.white, fontSize: 23, fontWeight: FontWeight.w900)),
+              const SizedBox(height: 7),
+              Text('كل نسخة تحمل هوية منظومة ${systemName(type)} ولا تُستعاد على منظومة مختلفة', style: TextStyle(color: Colors.white.withValues(alpha: .84), fontSize: 11)),
+            ])),
+            Container(width: 61, height: 61, decoration: BoxDecoration(color: _reportSurface.withValues(alpha: .14), borderRadius: BorderRadius.circular(20)), child: const Icon(Icons.shield_rounded, color: Colors.white, size: 34)),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        GridView.count(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: 2,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+          childAspectRatio: 2.45,
+          children: [
+            _badge(Icons.lock_rounded, 'نوع المنظومة', systemName(type), _reportOliveDark),
+            _badge(Icons.schema_rounded, 'إصدار قاعدة البيانات', '$schemaVersion', _blue),
+            _badge(Icons.verified_user_rounded, 'حالة القفل', 'ثابت بعد التثبيت', _reportGreen),
+            _badge(Icons.history_rounded, 'العمليات المسجلة', '${history.length}', _reportOrange),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(17),
+          decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(22), border: Border.all(color: _reportLine)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(Icons.backup_rounded, color: _reportOliveDark),
+              const SizedBox(width: 8),
+              Text('إدارة النسخ', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 17, color: _reportInk)),
+              const Spacer(),
+              if (busy) const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+            ]),
+            const SizedBox(height: 8),
+            Text('أنشئ نسخة قبل تحديث التطبيق أو صيانة قاعدة البيانات. يتم فحص سلامة SQLite والجداول والعلاقات قبل اعتماد النسخة.', style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 11, height: 1.45)),
+            const SizedBox(height: 14),
+            Wrap(spacing: 9, runSpacing: 9, children: [
+              FilledButton.icon(onPressed: busy ? null : () => backup(), icon: const Icon(Icons.share_rounded), label: const Text('إنشاء ومشاركة')),
+              OutlinedButton.icon(onPressed: busy ? null : () => backup(saveToLocation: true), icon: const Icon(Icons.save_alt_rounded), label: const Text('حفظ في الجهاز')),
+              OutlinedButton.icon(onPressed: busy ? null : restore, style: OutlinedButton.styleFrom(foregroundColor: _reportOrange), icon: const Icon(Icons.restore_rounded), label: const Text('استعادة نسخة')),
+            ]),
+          ]),
+        ),
+        const SizedBox(height: 14),
+        Container(
+          padding: const EdgeInsets.all(17),
+          decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(22), border: Border.all(color: _reportLine)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(Icons.cloud_outlined, color: _reportOliveDark),
+              const SizedBox(width: 8),
+              Text('النسخ الشخصي — Google Drive', style: TextStyle(fontWeight: FontWeight.w900, fontSize: 16, color: _reportInk)),
+            ]),
+            const SizedBox(height: 8),
+            Text(
+              driveAccount == null
+                  ? 'يُطلب ربط حساب Google فقط عند الرفع إلى Drive الشخصي. النسخ المركزي يعمل بحساب Firebase ولا يحتاج إلى ربط Google.'
+                  : 'آخر حساب Google شخصي تم استخدامه: $driveAccount',
+              style: TextStyle(color: _reportInk.withValues(alpha: .62), fontSize: 11, height: 1.5),
+            ),
+            const SizedBox(height: 12),
+            Wrap(spacing: 9, runSpacing: 9, children: [
+              FilledButton.icon(
+                onPressed: busy ? null : backupToPersonalDrive,
+                icon: const Icon(Icons.cloud_upload_rounded),
+                label: Text(busy && driveProgressMessage != null ? 'جاري الرفع…' : 'رفع نسخة احتياطية إلى Google Drive'),
+              ),
+              if (automaticPersonalBackupEnabled)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : disableAutomaticDriveBackup,
+                  icon: const Icon(Icons.cloud_off_rounded),
+                  label: const Text('إيقاف الرفع التلقائي الشخصي'),
+                )
+              else
+                OutlinedButton.icon(
+                  onPressed: busy ? null : enableAutomaticDriveBackup,
+                  icon: const Icon(Icons.schedule_rounded),
+                  label: const Text('تفعيل الرفع التلقائي إلى Drive الشخصي'),
+                ),
+              if (automaticBackupEnabled)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : disableAutomaticCentralBackup,
+                  icon: const Icon(Icons.cloud_off_rounded),
+                  label: const Text('إيقاف النسخ المركزي التلقائي'),
+                )
+              else
+                FilledButton.icon(
+                  onPressed: busy ? null : enableAutomaticCentralBackup,
+                  icon: const Icon(Icons.cloud_sync_rounded),
+                  label: const Text('تفعيل النسخ المركزي التلقائي كل 3 ساعات'),
+                ),
+              if (automaticBackupEnabled)
+                OutlinedButton.icon(
+                  onPressed: busy ? null : requestCentralBackupNow,
+                  icon: const Icon(Icons.cloud_upload_outlined),
+                  label: const Text('رفع النسخة المركزية الآن'),
+                ),
+              OutlinedButton.icon(
+                onPressed: busy ? null : restoreLatestFromPersonalDrive,
+                icon: const Icon(Icons.cloud_download_rounded),
+                label: const Text('تنزيل أحدث نسخة واستعادتها'),
+              ),
+              OutlinedButton.icon(
+                onPressed: busy ? null : restoreCentralBackupToThisDevice,
+                icon: const Icon(Icons.cloud_sync_rounded),
+                label: const Text('استعادة محطة الحساب من النسخة المركزية'),
+              ),
+              if (driveAccount != null)
+                TextButton.icon(
+                  onPressed: busy ? null : disconnectPersonalDrive,
+                  icon: const Icon(Icons.link_off_rounded),
+                  label: const Text('فصل الحساب'),
+                ),
+            ]),
+            if (automaticBackupEnabled || automaticPersonalBackupEnabled)
+              Padding(
+                padding: const EdgeInsets.only(top: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      automaticBackupError != null
+                          ? 'حالة النسخ التلقائي: يحتاج إجراء — ${automaticBackupError}'
+                          : 'النسخ المركزي: ${automaticBackupEnabled ? 'مفعّل' : 'متوقف'} • آخر رفع: ${automaticCentralBackupLastSuccess ?? 'لم يرفع بعد'}\nDrive الشخصي: ${automaticPersonalBackupEnabled ? 'مفعّل' : 'متوقف'} • آخر رفع: ${automaticBackupLastSuccess ?? 'لم يرفع بعد'}',
+                      style: TextStyle(
+                        color: automaticBackupError != null ? _reportOrange : _reportOliveDark,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    if (centralRequestStatus != null) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: centralRequestStatus == 'success'
+                              ? _reportOlive.withValues(alpha: .10)
+                              : centralRequestStatus == 'failed'
+                                  ? _reportOrange.withValues(alpha: .10)
+                                  : _reportOlive.withValues(alpha: .06),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: centralRequestStatus == 'failed'
+                                ? _reportOrange.withValues(alpha: .35)
+                                : _reportOlive.withValues(alpha: .25),
+                          ),
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Icon(
+                              centralRequestStatus == 'success'
+                                  ? Icons.cloud_done_rounded
+                                  : centralRequestStatus == 'failed'
+                                      ? Icons.error_outline_rounded
+                                      : Icons.cloud_sync_rounded,
+                              size: 18,
+                              color: centralRequestStatus == 'failed'
+                                  ? _reportOrange
+                                  : _reportOliveDark,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                centralRequestStatus == 'success'
+                                    ? 'الرفع المركزي مكتمل بنجاح • ${automaticCentralBackupLastSuccess ?? ''}'
+                                    : centralRequestStatus == 'failed'
+                                        ? 'فشل الرفع المركزي: ${centralRequestError ?? 'راجع سجل الخطأ'}'
+                                        : centralRequestStatus == 'running'
+                                            ? 'جارٍ إنشاء النسخة ورفعها إلى التخزين المركزي…'
+                                            : centralRequestStatus == 'retrying'
+                                                ? 'تعذر الاتصال أو التنفيذ مؤقتًا؛ سيعيد النظام المحاولة تلقائيًا. ${centralRequestError ?? ''}'
+                                                : 'طلب الرفع المركزي في الطابور؛ ينتظر تنفيذ الخلفية وتوفر الشبكة.',
+                                style: TextStyle(
+                                  color: centralRequestStatus == 'failed'
+                                      ? _reportOrange
+                                      : _reportInk,
+                                  fontSize: 11,
+                                  height: 1.45,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            if (busy && driveProgressMessage != null) ...[
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(color: _reportOlive.withValues(alpha: .09), borderRadius: BorderRadius.circular(14), border: Border.all(color: _reportOlive.withValues(alpha: .28))),
+                child: Row(children: [
+                  const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)),
+                  const SizedBox(width: 10),
+                  Expanded(child: Text(driveProgressMessage!, style: TextStyle(color: _reportInk, fontSize: 12, fontWeight: FontWeight.w800))),
+                ]),
+              ),
+            ],
+          ]),
+        ),
+        const SizedBox(height: 14),
+        Container(padding: const EdgeInsets.all(17), decoration: BoxDecoration(color: _reportOrange.withValues(alpha: .08), borderRadius: BorderRadius.circular(19), border: Border.all(color: _reportOrange.withValues(alpha: .22))), child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Icon(Icons.warning_amber_rounded, color: _reportOrange),
+          const SizedBox(width: 9),
+          Expanded(child: Text('الاستعادة تستبدل البيانات الحالية بعد إنشاء نقطة رجوع تلقائية. افحص اسم النسخة ونوع المنظومة وهوية المحطة قبل تأكيد الاستعادة. يدعم البحث الآن النسخ التي تحمل هوية محطة محفوظة سابقًا.', style: TextStyle(color: _reportInk.withValues(alpha: .75), fontSize: 11, fontWeight: FontWeight.w800, height: 1.45))),
+        ])),
+        const SizedBox(height: 20),
+        Row(children: [
+          Icon(Icons.history_rounded, color: _reportOliveDark),
+          const SizedBox(width: 8),
+          Text('سجل العمليات', style: TextStyle(fontSize: 19, fontWeight: FontWeight.w900, color: _reportInk)),
+          const Spacer(),
+          IconButton(onPressed: busy ? null : load, icon: const Icon(Icons.refresh_rounded)),
+        ]),
+        const SizedBox(height: 8),
+        if (history.isEmpty) const EmptyView('لا توجد عمليات نسخ أو استعادة بعد') else ...[for (final x in history.take(50)) _historyCard(x)],
+      ]),
+    );
   }
 }
 

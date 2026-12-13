@@ -27,6 +27,11 @@ void main() {
       expect(diesel, startsWith('رسالة خاصة'));
       expect(MessageTemplateService.availableFields(key, systemType: 'diesel'), containsAll(MessageTemplateService.dieselFields));
       expect(MessageTemplateService.defaultFor(key, systemType: 'diesel'), contains('{الديزل المستهلك}'));
+      expect(MessageTemplateService.availableFields(key), contains('مدة خصم الغيم'));
+      expect(MessageTemplateService.defaultFor(key), contains('مدة خصم الغيم: {مدة خصم الغيم}'));
+      final oldSolarTemplate = MessageTemplateService.render('السقاية: {اسم العميل}', key, {'اسم العميل':'سالم', 'مدة خصم الغيم':'15 دقيقة'}, systemType: 'solar');
+      expect(oldSolarTemplate, contains('مدة خصم الغيم: 15 دقيقة'));
+      expect(MessageTemplateService.render('', key, const {}, systemType: 'solar'), isEmpty);
       // Previously saved templates are automatically augmented with the new fields.
       final oldTemplate = MessageTemplateService.render(
         'السقاية: {اسم العميل}',
@@ -37,7 +42,7 @@ void main() {
       expect(oldTemplate, contains('رصيد الديزل السابق: له 12 لتر'));
       expect(oldTemplate, contains('الديزل المستهلك: 9.3 لتر'));
       expect(oldTemplate, contains('رصيد الديزل المتبقي: عليه 3.55 لتر'));
-      expect(MessageTemplateService.render(saved, key, values, systemType: 'solar'), 'رسالة خاصة\nالاسم: سالم');
+      expect(MessageTemplateService.render(saved, key, values, systemType: 'solar'), 'رسالة خاصة\nالاسم: سالم\nمدة خصم الغيم: —');
       expect(MessageTemplateService.availableFields(key, systemType: 'solar'), isNot(contains('الديزل المستهلك')));
       expect(MessageTemplateService.defaultFor(key, systemType: 'solar'), isNot(contains('ديزل')));
       final hybridDiesel = MessageTemplateService.render(saved, key, values, systemType: 'equivalent_hybrid', dieselSourceSelected: true);
@@ -47,7 +52,7 @@ void main() {
       expect(MessageTemplateService.availableFields(key, systemType: 'equivalent_hybrid'), containsAll(MessageTemplateService.dieselFields));
       expect(MessageTemplateService.defaultFor(key, systemType: 'equivalent_hybrid'), contains('{رصيد الديزل السابق}'));
       final hybridSolar = MessageTemplateService.render(saved, key, values, systemType: 'equivalent_hybrid', dieselSourceSelected: false);
-      expect(hybridSolar, 'رسالة خاصة\nالاسم: سالم');
+      expect(hybridSolar, 'رسالة خاصة\nالاسم: سالم\nمدة خصم الغيم: —');
       expect(MessageTemplateService.preview(saved, key: key, systemType: 'equivalent_hybrid'), contains('له 12.5 لتر'));
       for (final key in [MessageTemplateService.receiptKey, MessageTemplateService.paymentKey]) {
         expect(MessageTemplateService.availableFields(key, systemType: 'diesel'), isNot(contains('الديزل المستهلك')));
@@ -68,6 +73,7 @@ void main() {
           'وقت البداية': '08:00',
           'وقت النهاية': '09:30',
           'إجمالي الدقائق': '90',
+          'مدة خصم الغيم': '15 دقيقة',
           'قيمة السقاية': '2000 ريال',
           'المبلغ المدفوع': '500 ريال',
           'المتبقي من السقاية': '1500 ريال',
@@ -132,6 +138,109 @@ void main() {
           expect(MessageTemplateService.render(null, key, const {}, systemType: system), isNotEmpty);
         }
       }
+    });
+    test('quick irrigation template is editable and renders all default fields', () {
+      const key = MessageTemplateService.quickIrrigationKey;
+      final template = MessageTemplateService.defaultFor(key);
+      expect(template, contains('{مدة السقاية}'));
+      expect(MessageTemplateService.availableFields(key), containsAll([
+        'مدة السقاية', 'سعر الساعة', 'مدة خصم الغيم',
+        'قيمة السقاية', 'المبلغ المدفوع', 'المتبقي من السقاية',
+      ]));
+      final message = MessageTemplateService.render(template, key, const {
+        'اسم العميل': 'أحمد',
+        'تاريخ السقاية': '2026/12/10',
+        'مدة السقاية': 'ساعة و30 دقيقة',
+        'سعر الساعة': '2000 ريال',
+        'مدة خصم الغيم': '10 دقائق',
+        'قيمة السقاية': '3000 ريال',
+        'المبلغ المدفوع': '1000 ريال',
+        'المتبقي من السقاية': '2000 ريال',
+        'الرصيد السابق': 'عليه 500 ريال',
+        'الرصيد الحالي': 'عليه 2500 ريال',
+        'رقم العملية': '125',
+      });
+      expect(message, contains('ساعة و30 دقيقة'));
+      expect(message, contains('عليه 2500 ريال'));
+      expect(message, isNot(contains('{')));
+    });
+
+    test('default Arabic labels distinguish irrigation amount from account balance', () {
+      final quick = MessageTemplateService.defaultFor(MessageTemplateService.quickIrrigationKey);
+      final irrigation = MessageTemplateService.defaultFor(MessageTemplateService.irrigationKey);
+      final receipt = MessageTemplateService.defaultFor(MessageTemplateService.receiptKey);
+      final payment = MessageTemplateService.defaultFor(MessageTemplateService.paymentKey);
+      for (final template in [quick, irrigation]) {
+        expect(template, contains('المتبقي من قيمة السقاية:'));
+        expect(template, contains('رصيد الحساب قبل السقاية:'));
+        expect(template, contains('رصيد الحساب بعد السقاية:'));
+      }
+      expect(receipt, contains('رصيد الحساب قبل القبض:'));
+      expect(receipt, contains('رصيد الحساب بعد القبض:'));
+      expect(payment, contains('رصيد الحساب قبل الدفع:'));
+      expect(payment, contains('رصيد الحساب بعد الدفع:'));
+    });
+
+
+    test('hides account balance and irrigation remaining rows for workers and partners only', () {
+      const irrigation = MessageTemplateService.irrigationKey;
+      const custom = 'السقاية: {اسم العميل}\n'
+          'الرصيد السابق: {الرصيد السابق}\n'
+          'الرصيد الحالي: {الرصيد الحالي}\n'
+          'المتبقي من السقاية: {المتبقي من السقاية}\n'
+          'السعر السابق: {السعر السابق}\n'
+          'السعر الحالي: {السعر الحالي}\n'
+          'المبلغ المتبقي: {المبلغ المتبقي}\n'
+          'قيمة السقاية: {قيمة السقاية}';
+      final values = const {
+        'اسم العميل': 'سالم',
+        'الرصيد السابق': 'له 1000 ريال',
+        'الرصيد الحالي': 'له 1500 ريال',
+        'المتبقي من السقاية': '500 ريال',
+        'قيمة السقاية': '2000 ريال',
+      };
+      for (final partyType in ['worker', 'partner']) {
+        final message = MessageTemplateService.render(
+          custom, irrigation, values, partyType: partyType,
+        );
+        expect(message, 'السقاية: سالم\nقيمة السقاية: 2000 ريال\nمدة خصم الغيم: —');
+        final receipt = MessageTemplateService.render(
+          MessageTemplateService.defaultFor(MessageTemplateService.paymentKey),
+          MessageTemplateService.paymentKey,
+          values,
+          partyType: partyType,
+        );
+        expect(receipt, isNot(contains('الرصيد السابق')));
+        expect(receipt, isNot(contains('الرصيد الحالي')));
+      }
+      final beneficiary = MessageTemplateService.render(
+        custom, irrigation, values, partyType: 'beneficiary',
+      );
+      expect(beneficiary, contains('الرصيد السابق: له 1000 ريال'));
+      expect(beneficiary, contains('الرصيد الحالي: له 1500 ريال'));
+      expect(beneficiary, contains('المتبقي من السقاية: 500 ريال'));
+    });
+
+    test('legacy diesel templates do not duplicate fuel rows when backfilled', () {
+      const key = MessageTemplateService.irrigationKey;
+      const saved = 'السقاية: {اسم العميل}\n'
+          'السابق: {رصيد الديزل السابق}\n'
+          'المستهلك: {الديزل المستهلك}';
+      final message = MessageTemplateService.render(
+        saved,
+        key,
+        const {
+          'اسم العميل': 'سالم',
+          'رصيد الديزل السابق': 'له 12 لتر',
+          'الديزل المستهلك': '9 لتر',
+          'رصيد الديزل المتبقي': '3 لتر',
+          'مدة خصم الغيم': '—',
+        },
+        systemType: 'diesel',
+      );
+      expect('رصيد الديزل السابق:'.allMatches(message).length, 1);
+      expect('الديزل المستهلك:'.allMatches(message).length, 1);
+      expect('رصيد الديزل المتبقي:'.allMatches(message).length, 1);
     });
   });
 }

@@ -21,11 +21,37 @@ class SaqiaServer {
     _ensureFinancialStationOwnership();
     _ensurePartyDieselSchema();
     _ensureWorkerSourceSchema();
+    _ensureJerbaNumberSchema();
+    _ensurePartyEntitlementStartDateSchema();
     _ensureLoginRateLimitTable();
     _ensureSyncTables();
     _ensureDowntimeSchema();
     _ensureP1Schema();
     _ensureP2Schema();
+  }
+
+  // Older hosted SQLite files may lack jerba_number although clients already sync it.
+  // Add the nullable text column idempotently before accepting master-data events.
+  void _ensureJerbaNumberSchema() {
+    for (final table in const ['beneficiaries', 'workers', 'partners']) {
+      if (!_hasTable(table)) continue;
+      final columns = db.select('PRAGMA table_info($table)');
+      if (!columns.any((row) => row['name'] == 'jerba_number')) {
+        db.execute('ALTER TABLE $table ADD COLUMN jerba_number TEXT');
+      }
+    }
+  }
+
+  // Keep server-side master-data tables compatible with the nullable
+  // entitlement start date introduced by newer Flutter clients.
+  void _ensurePartyEntitlementStartDateSchema() {
+    for (final table in const ['workers', 'partners']) {
+      if (!_hasTable(table)) continue;
+      final columns = db.select('PRAGMA table_info($table)');
+      if (!columns.any((row) => row['name'] == 'entitlement_start_date')) {
+        db.execute('ALTER TABLE $table ADD COLUMN entitlement_start_date TEXT');
+      }
+    }
   }
 
   void _ensureLoginRateLimitTable() {
@@ -3092,8 +3118,8 @@ void _applyPartyDieselReceipt({
   }) {
     const fields = <String, Set<String>>{
       'pumps': {'name', 'system_type', 'active', 'notes'},
-      'partners': {'diesel_liters_per_hour', 'name', 'phone', 'ownership_mode', 'shares_count', 'ownership_percentage', 'active', 'notes'},
-      'workers': {'diesel_liters_per_hour', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'active', 'notes'},
+      'partners': {'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'jerba_number', 'ownership_mode', 'shares_count', 'ownership_percentage', 'active', 'notes'},
+      'workers': {'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'jerba_number', 'active', 'notes'},
       'payment_methods': {'name', 'type', 'account_number', 'bank_name', 'cashbox_id', 'ledger_account_code', 'active'},
       'cashboxes': {'name', 'currency', 'ledger_account_code', 'active'},
     };
@@ -3105,6 +3131,12 @@ void _applyPartyDieselReceipt({
     }
     if (payload.containsKey('diesel_liters_per_hour')) {
       PartyDieselRate.validate(payload['diesel_liters_per_hour']);
+    }
+    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate']) {
+      final value = payload[key];
+      if (value != null && (value is! num || value < 0 || value != value.roundToDouble())) {
+        throw StateError('سعر الساعة الخاص غير صالح: $key');
+      }
     }
     final allowed = fields[entityType];
     if (allowed == null) throw UnsupportedError('مجال البيانات الأساسية غير مدعوم');
@@ -4085,6 +4117,12 @@ void _applyPartyDieselReceipt({
     if (payload.containsKey('diesel_liters_per_hour')) {
       PartyDieselRate.validate(payload['diesel_liters_per_hour']);
     }
+    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate']) {
+      final value = payload[key];
+      if (value != null && (value is! num || value < 0 || value != value.roundToDouble())) {
+        throw StateError('سعر الساعة الخاص غير صالح: $key');
+      }
+    }
     if (const {'pumps','partners','workers','payment_methods','cashboxes'}.contains(entityType)) {
       _applySyncMasterData(station:station,entityType:entityType,entityKey:entityKey,operation:operation,payload:payload,now:now,role:role);
       return;
@@ -4213,6 +4251,7 @@ void _applyPartyDieselReceipt({
     const allowed = {
       'name', 'phone', 'address', 'location', 'jerba_number',
       'area', 'is_needy', 'notes', 'diesel_liters_per_hour',
+      'custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate',
     };
     for (final financialField in const {
       'opening_balance', 'carried_balance', 'opening_diesel_liters',

@@ -60,7 +60,14 @@ class StationRepository {
       args.addAll([pattern, pattern, pattern, pattern]);
     }
     return db.rawQuery(
-      'SELECT b.*, ($balance) balance FROM beneficiaries b WHERE $where ORDER BY b.name',
+      '''SELECT b.*, ($balance) balance,
+        (SELECT MAX(date(COALESCE(NULLIF(i.date,''),i.start_datetime)))
+         FROM irrigations i WHERE i.beneficiary_id=b.id
+           AND i.station_id=b.station_id AND i.status!='cancelled') last_irrigation_date,
+        (SELECT MAX(date(p.date)) FROM payments p
+         WHERE p.beneficiary_id=b.id AND (p.station_id=b.station_id OR p.station_id IS NULL)
+           AND p.status='posted' AND p.amount>0) last_cash_receipt_date
+        FROM beneficiaries b WHERE $where ORDER BY b.name''',
       args,
     );
   }
@@ -188,6 +195,21 @@ class StationRepository {
         if (_matchesBeneficiary(result, term)) results.add(result);
       }
     });
+    for (final row in results) {
+      final id = (row['id'] as num).toInt();
+      final activity = await db.rawQuery('''
+        SELECT
+          (SELECT MAX(date(COALESCE(NULLIF(i.date,''),i.start_datetime)))
+           FROM irrigations i WHERE i.beneficiary_id=?
+             AND i.station_id=(SELECT station_id FROM beneficiaries WHERE id=?)
+             AND i.status!='cancelled') last_irrigation_date,
+          (SELECT MAX(date(p.date)) FROM payments p
+           WHERE p.beneficiary_id=?
+             AND (p.station_id=(SELECT station_id FROM beneficiaries WHERE id=?) OR p.station_id IS NULL)
+             AND p.status='posted' AND p.amount>0) last_cash_receipt_date
+      ''', [id, id, id, id]);
+      if (activity.isNotEmpty) row.addAll(activity.first);
+    }
     results.sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
     return results;
   }
@@ -228,8 +250,12 @@ class StationRepository {
     String? notes,
     int? userId,
     double? dieselLitersPerHour,
+    int? customHourlyRate,
+    int? customSolarHourlyRate,
+    int? customDieselHourlyRate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
+    if (customHourlyRate != null && customHourlyRate < 0) throw ArgumentError('سعر الساعة الخاص لا يمكن أن يكون سالبًا');
     if (name.trim().isEmpty) throw ArgumentError('اسم المستفيد مطلوب');
     if (serverSessionActive &&
         (opening != 0 || carried != 0 || openingDiesel != 0)) {
@@ -247,6 +273,9 @@ class StationRepository {
         'location': location,
         'jerba_number': jerba,
         'area': area,
+        'custom_hourly_rate': customHourlyRate,
+        'custom_solar_hourly_rate': customSolarHourlyRate,
+        'custom_diesel_hourly_rate': customDieselHourlyRate,
         'is_needy': needy ? 1 : 0,
         'opening_balance': opening,
         'carried_balance': carried,
@@ -287,6 +316,9 @@ class StationRepository {
 
   static const Set<String> _beneficiaryEditable = {
     'diesel_liters_per_hour',
+    'custom_hourly_rate',
+    'custom_solar_hourly_rate',
+    'custom_diesel_hourly_rate',
     'name',
     'phone',
     'address',
@@ -306,6 +338,12 @@ class StationRepository {
   ) async {
     if (values.containsKey('diesel_liters_per_hour')) {
       PartyDieselRate.validate(values['diesel_liters_per_hour']);
+    }
+    for (final key in const ['custom_hourly_rate', 'custom_solar_hourly_rate', 'custom_diesel_hourly_rate']) {
+      final value = values[key];
+      if (values.containsKey(key) && value != null && (value is! num || value < 0 || value != value.roundToDouble())) {
+        throw ArgumentError('السعر الخاص يجب أن يكون عددًا صحيحًا موجبًا أو صفرًا');
+      }
     }
     final unknown = values.keys.where((k) => k != 'updated_at' && !_beneficiaryEditable.contains(k));
     if (unknown.isNotEmpty) {
@@ -564,12 +602,12 @@ class StationRepository {
             : (irrigation['saved_total'] as num).toInt()),
     };
     final events = await db.rawQuery(
-      "SELECT i.id,i.date,i.start_datetime,i.end_datetime,i.system_type,i.minutes,i.cloud_minutes,i.chargeable_minutes,i.total_amount,i.paid_amount,'s' type,i.total_amount debit,0 credit,0 lah,i.total_amount alayh,'سقاية' description,'posted' status,i.notes notes FROM irrigations i WHERE i.beneficiary_id=? AND i.status!='cancelled' "
+      "SELECT i.id,i.date,CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.start_datetime END start_datetime,CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.end_datetime END end_datetime,i.system_type,i.minutes,i.cloud_minutes,i.chargeable_minutes,i.total_amount,i.paid_amount,'s' type,i.total_amount debit,0 credit,0 lah,i.total_amount alayh,'سقاية' description,'posted' status,i.notes notes FROM irrigations i WHERE i.beneficiary_id=? AND i.status!='cancelled' "
       "UNION ALL SELECT p.id,p.date,p.date,p.date,'payment',0,0,0,0,-p.amount,'p',0,p.amount,p.amount,0,'قبض - '||COALESCE((SELECT pm.name FROM payment_methods pm WHERE pm.id=p.payment_method_id),'غير محددة'),'posted',p.notes FROM payments p WHERE p.beneficiary_id=? AND p.status='posted' "
        "UNION ALL SELECT e.id,e.date,e.date,e.date,'expense',0,0,0,0,0,'expense',e.amount,0,0,e.amount,'مصروف - طريقة الدفع: '||COALESCE(pm.name,'غير محددة'),'posted',e.notes FROM expenses e LEFT JOIN payment_methods pm ON pm.id=e.payment_method_id WHERE e.beneficiary_id=? AND e.status='posted' "
       "UNION ALL SELECT d.id,d.date,d.date,d.date,'diesel_advance',0,0,0,0,0,'a',d.amount,0,0,d.amount,'سلفة ديزل','posted',d.notes FROM diesel_movements d WHERE d.beneficiary_id=? AND d.kind='advance' AND d.irrigation_id IS NULL "
-      "UNION ALL SELECT md.id,md.date,md.date,md.date,'manual_debt',0,0,0,0,0,'manual_debt',md.amount,0,0,md.amount,'إضافة مديونية',md.status,md.notes FROM beneficiary_manual_debts md WHERE md.beneficiary_id=? "
-      "UNION ALL SELECT -md.id,md.cancelled_at,md.cancelled_at,md.cancelled_at,'manual_debt_reversal',0,0,0,0,0,'manual_debt_reversal',0,md.amount,md.amount,0,'إلغاء مديونية','cancelled',md.cancel_reason FROM beneficiary_manual_debts md WHERE md.beneficiary_id=? AND md.status='cancelled' AND md.cancelled_at IS NOT NULL "
+      "UNION ALL SELECT md.id,md.date,md.date,md.date,'manual_debt',0,0,0,0,0,'manual_debt',CASE WHEN COALESCE(md.party_owes_station,1)=1 THEN md.amount ELSE 0 END,CASE WHEN COALESCE(md.party_owes_station,1)=0 THEN md.amount ELSE 0 END,CASE WHEN COALESCE(md.party_owes_station,1)=0 THEN md.amount ELSE 0 END,CASE WHEN COALESCE(md.party_owes_station,1)=1 THEN md.amount ELSE 0 END,CASE WHEN COALESCE(md.party_owes_station,1)=1 THEN 'مديونية سابقة على المستفيد' ELSE 'مستحقات سابقة للمستفيد' END,md.status,md.notes FROM beneficiary_manual_debts md WHERE md.beneficiary_id=? "
+      "UNION ALL SELECT -md.id,md.cancelled_at,md.cancelled_at,md.cancelled_at,'manual_debt_reversal',0,0,0,0,0,'manual_debt_reversal',CASE WHEN COALESCE(md.party_owes_station,1)=0 THEN md.amount ELSE 0 END,CASE WHEN COALESCE(md.party_owes_station,1)=1 THEN md.amount ELSE 0 END,CASE WHEN COALESCE(md.party_owes_station,1)=1 THEN md.amount ELSE 0 END,CASE WHEN COALESCE(md.party_owes_station,1)=0 THEN md.amount ELSE 0 END,'إلغاء مديونية','cancelled',md.cancel_reason FROM beneficiary_manual_debts md WHERE md.beneficiary_id=? AND md.status='cancelled' AND md.cancelled_at IS NOT NULL "
       "${creditDelivery ? "UNION ALL SELECT d.id,d.date,d.date,d.date,'diesel_delivery',0,0,0,0,0,'d',0,d.amount,d.amount,0,'تسليم ديزل','posted',d.notes FROM diesel_movements d WHERE d.beneficiary_id=? AND d.kind='delivery' " : ''}"
       "ORDER BY date,id",
       [id, id, id, id, id, id, if (creditDelivery) id],
@@ -1284,7 +1322,11 @@ class StationRepository {
     if (searchClause.isNotEmpty) clauses.add(searchClause);
     final where = clauses.isEmpty ? '' : 'WHERE ${clauses.join(' AND ')}';
     return db.rawQuery(
-      "SELECT w.*, ${BalanceSql.workerPersonal('w')} balance FROM workers w $where ORDER BY w.name",
+      """SELECT w.*, ${BalanceSql.workerPersonal('w')} balance,
+        (SELECT MAX(date(COALESCE(NULLIF(i.date,''),i.start_datetime)))
+         FROM irrigations i WHERE i.worker_id=w.id
+           AND i.station_id=w.station_id AND i.status!='cancelled') last_irrigation_date
+        FROM workers w $where ORDER BY w.name""",
       args,
     );
   }
@@ -1416,8 +1458,9 @@ class StationRepository {
       _ => 'i.beneficiary_id=?',
     };
     return db.rawQuery('''
-      SELECT i.id,i.date,i.start_datetime,i.end_datetime,i.minutes,i.cloud_minutes,
-             i.chargeable_minutes,i.total_amount,i.paid_amount,i.system_type,
+      SELECT i.id,i.date,CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.start_datetime END start_datetime,
+             CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.end_datetime END end_datetime,
+             i.minutes,i.cloud_minutes,i.chargeable_minutes,i.total_amount,i.paid_amount,i.system_type,
              COALESCE(NULLIF(i.hybrid_source,''),CASE
                WHEN i.system_type='diesel' THEN 'diesel'
                WHEN i.system_type='solar' THEN 'solar'
@@ -1691,6 +1734,8 @@ class StationRepository {
     int? dieselFixedSalary,
     int? dieselHourlyRate,
     double? dieselPercentageRate,
+    String? jerba,
+    DateTime? entitlementStartDate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (name.trim().isEmpty) throw ArgumentError('اسم العامل مطلوب');
@@ -1732,12 +1777,14 @@ class StationRepository {
         'name': name.trim(),
         'diesel_liters_per_hour': dieselLitersPerHour,
         'phone': phone,
+        'jerba_number': jerba,
         'job_title': title,
         'pay_type': payType,
         'source_affiliation': sourceAffiliation,
         'fixed_salary': fixedSalary,
         'hourly_rate': hourlyRate,
         'percentage_rate': percentageRate,
+        'entitlement_start_date': entitlementStartDate?.toIso8601String(),
         'solar_pay_type': solarPayType ?? payType, 'solar_fixed_salary': solarFixedSalary ?? fixedSalary, 'solar_hourly_rate': solarHourlyRate ?? hourlyRate, 'solar_percentage_rate': solarPercentageRate ?? percentageRate,
         'diesel_pay_type': dieselPayType ?? payType, 'diesel_fixed_salary': dieselFixedSalary ?? fixedSalary, 'diesel_hourly_rate': dieselHourlyRate ?? hourlyRate, 'diesel_percentage_rate': dieselPercentageRate ?? percentageRate,
         'opening_balance': opening,
@@ -1765,11 +1812,13 @@ class StationRepository {
 
   static const Set<String> _workerEditable = {
     'diesel_liters_per_hour',
+    'jerba_number',
     'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate',
     'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'notes',
   };
   static const Set<String> _partnerEditable = {
     'diesel_liters_per_hour',
+    'jerba_number',
     'name', 'phone', 'ownership_mode', 'shares_count', 'ownership_percentage',
     'notes',
   };
@@ -1933,7 +1982,11 @@ class StationRepository {
     final searchClause = _partialSearchClause(search, ['p.name', 'p.phone'], args);
     if (searchClause.isNotEmpty) clauses.add(searchClause);
     return db.rawQuery(
-      "SELECT p.*, ${BalanceSql.partnerPersonal('p')} balance FROM partners p WHERE ${clauses.join(' AND ')} ORDER BY p.name",
+      """SELECT p.*, ${BalanceSql.partnerPersonal('p')} balance,
+        (SELECT MAX(date(COALESCE(NULLIF(i.date,''),i.start_datetime)))
+         FROM irrigations i WHERE i.partner_id=p.id
+           AND i.station_id=p.station_id AND i.status!='cancelled') last_irrigation_date
+        FROM partners p WHERE ${clauses.join(' AND ')} ORDER BY p.name""",
       args,
     );
   }
@@ -1947,6 +2000,8 @@ class StationRepository {
     int opening = 0,
     int? userId,
     double? dieselLitersPerHour,
+    String? jerba,
+    DateTime? entitlementStartDate,
   }) async {
     PartyDieselRate.validate(dieselLitersPerHour);
     if (name.trim().isEmpty) throw ArgumentError('اسم الشريك مطلوب');
@@ -1973,9 +2028,11 @@ class StationRepository {
         'name': name.trim(),
         'diesel_liters_per_hour': dieselLitersPerHour,
         'phone': phone,
+        'jerba_number': jerba,
         'ownership_mode': mode,
         'shares_count': mode == 'shares' ? shares : 0,
         'ownership_percentage': mode == 'percentage' ? percentage : 0,
+        'entitlement_start_date': entitlementStartDate?.toIso8601String(),
         'opening_balance': opening,
         'active': 1,
       });
@@ -2586,6 +2643,36 @@ class StationRepository {
         (r) => {for (final x in r) x['key'] as String: x['value'] as String},
       );
 
+  /// قبض المستفيد المستقل خلال الفترة؛ يستبعد سندات السقايات لأنها محسوبة
+  /// مسبقًا ضمن paid_amount في صف الفاتورة المرتبطة بها.
+  Future<int> invoiceStandaloneReceiptsTotal({
+    DateTime? from,
+    DateTime? to,
+  }) async {
+    final stationId = await accounting.currentStationId();
+    final where = <String>[
+      'p.station_id=?',
+      'p.beneficiary_id IS NOT NULL',
+      "p.status='posted'",
+      'p.irrigation_id IS NULL',
+      "COALESCE(p.reference_number,'') NOT LIKE 'IRR-%'",
+    ];
+    final args = <Object?>[stationId];
+    if (from != null) {
+      where.add('date(p.date)>=date(?)');
+      args.add(from.toIso8601String());
+    }
+    if (to != null) {
+      where.add('date(p.date)<=date(?)');
+      args.add(to.toIso8601String());
+    }
+    final rows = await db.rawQuery(
+      'SELECT COALESCE(SUM(p.amount),0) total FROM payments p WHERE ${where.join(' AND ')}',
+      args,
+    );
+    return (rows.first['total'] as num?)?.round() ?? 0;
+  }
+
   Future<Map<String, Object?>> systemConfiguration() async {
     final set = await settings();
     final configuredPumpId = int.tryParse(set['selected_pump_id'] ?? '');
@@ -3087,7 +3174,9 @@ class StationRepository {
                       (SELECT COALESCE(SUM(dm.liters),0) FROM diesel_movements dm WHERE dm.irrigation_id=i.id AND dm.station_id=i.station_id AND dm.kind='consumption') diesel_consumption_liters,
                       i.beneficiary_id,i.worker_id,i.partner_id,
                       COALESCE(NULLIF(TRIM(b.name),''),NULLIF(TRIM(wk.name),''),NULLIF(TRIM(pt.name),''),'غير محدد') party_name,
-                      i.start_datetime,i.end_datetime,
+                      CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.start_datetime END start_datetime,
+                      CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.end_datetime END end_datetime,
+                      COALESCE(i.is_quick,0) is_quick,
                       COALESCE(i.minutes,0) minutes,
                       COALESCE(i.cloud_minutes,0) cloud_minutes,
                       COALESCE(i.chargeable_minutes,i.minutes,0) chargeable_minutes,
@@ -3137,11 +3226,17 @@ class StationRepository {
           if (systemType != 'all') { w += ' AND i.system_type=?'; a.add(systemType); }
           return db.rawQuery(
             '''SELECT i.id irrigation_id,i.beneficiary_id,COALESCE(b.name,wk.name,pt.name,'غير محدد') party_name,
-                      i.start_datetime,i.end_datetime,i.system_type,i.minutes,i.paid_amount,i.total_amount,
+                      COALESCE(date(i.date), date(i.start_datetime)) date,
+                      CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.start_datetime END start_datetime,
+                      CASE WHEN COALESCE(i.is_quick,0)=1 THEN NULL ELSE i.end_datetime END end_datetime,
+                      COALESCE(i.is_quick,0) is_quick,i.system_type,i.minutes,i.paid_amount,i.total_amount,
                       COALESCE(i.hybrid_source,'') hybrid_source,
                       (SELECT COALESCE(SUM(dm.liters),0) FROM diesel_movements dm WHERE dm.irrigation_id=i.id AND dm.station_id=i.station_id AND dm.kind='consumption') diesel_consumption_liters,
                       COALESCE(i.cloud_minutes,0) cloud_minutes,
-                      CASE WHEN COALESCE(i.cloud_minutes,0)>0 THEN 'discounted' ELSE 'none' END cloud_status
+                      CASE WHEN COALESCE(i.cloud_minutes,0)>0 THEN 'discounted' ELSE 'none' END cloud_status,
+                      COALESCE(i.notes,'') notes,
+                      COALESCE(i.beneficiary_price_mode_snapshot,'station') beneficiary_price_mode_snapshot,
+                      COALESCE(i.beneficiary_price_value_snapshot,0) beneficiary_price_value_snapshot
                FROM irrigations i
                LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id
                LEFT JOIN workers wk ON wk.id=i.worker_id
@@ -3636,7 +3731,8 @@ class StationRepository {
               ? await _balanceSql()
               : """
                 b.opening_balance+b.carried_balance
-                +COALESCE((SELECT SUM(md.amount) FROM beneficiary_manual_debts md
+                +COALESCE((SELECT SUM(CASE WHEN COALESCE(md.party_owes_station,1)=1
+                    THEN md.amount ELSE -md.amount END) FROM beneficiary_manual_debts md
                   WHERE md.beneficiary_id=b.id AND md.status='posted' AND md.date<?),0)
                 +COALESCE((SELECT SUM(i.total_amount) FROM irrigations i
                   WHERE i.beneficiary_id=b.id AND i.status!='cancelled' AND i.date<?),0)

@@ -1,4 +1,5 @@
 import '../../core/party_diesel_rate.dart';
+import 'party_entitlement_date.dart';
 import '../maintenance/diesel_delivery_service.dart';
 import '../../core/app_clock.dart';
 import '../../core/app_prefs.dart';
@@ -1172,8 +1173,12 @@ class AccountingService {
     required int thirdRate,
     String? hybridSource,
     required int cloudMinutes,
+    bool isQuick = false,
+    int? agreedHourlyRate,
     List<Map<String, String>> cloudPeriods = const [],
     required int paidAmount,
+    int? beneficiaryAmountOverride,
+    int? partnerCalculationAmount,
     int? paymentMethodId,
     int? cashboxId,
     int? bookingId,
@@ -1190,6 +1195,8 @@ class AccountingService {
       throw ArgumentError('يجب تحديد صاحب حساب السقاية');
     }
     if (paidAmount < 0) throw ArgumentError('المبلغ المدفوع لا يمكن أن يكون سالبًا');
+    if (beneficiaryAmountOverride != null && (partyType != 'beneficiary' || beneficiaryAmountOverride < 0)) throw ArgumentError('مبلغ الرعوي المخصص غير صالح');
+    if (partnerCalculationAmount != null && (partyType != 'beneficiary' || partnerCalculationAmount < 0)) throw ArgumentError('أساس حساب الشركاء المخصص غير صالح');
     // الدفعة المرافقة للسقاية تخص المستفيد فقط؛ العامل/الشريك يُسدَّد حسابهما من شاشة الدفع.
     if (paidAmount > 0 && partyType != 'beneficiary') {
       throw ArgumentError('الدفعة المرافقة للسقاية متاحة للمستفيد فقط');
@@ -1227,7 +1234,10 @@ class AccountingService {
     final effectiveWaterRate = int.tryParse(set['diesel_hourly_water_rate'] ?? '0') ?? 0;
     final partyTable = const {'beneficiary':'beneficiaries', 'worker':'workers', 'partner':'partners'}[partyType]!;
     final ownerId = partyType == 'beneficiary' ? beneficiaryId : partyType == 'worker' ? workerId : partnerId;
-    final owner = await database.query('SELECT diesel_liters_per_hour FROM $partyTable WHERE id=? AND station_id=?', args: [ownerId, stationId]);
+    final ownerColumns = partyType == 'beneficiary'
+        ? 'diesel_liters_per_hour,custom_hourly_rate,custom_solar_hourly_rate,custom_diesel_hourly_rate'
+        : 'diesel_liters_per_hour';
+    final owner = await database.query('SELECT $ownerColumns FROM $partyTable WHERE id=? AND station_id=?', args: [ownerId, stationId]);
     if (owner.isEmpty) {
       throw StateError('صاحب السقاية لا يتبع المحطة');
     }
@@ -1424,17 +1434,32 @@ class AccountingService {
           set['third_type_cross_source_overlap_enabled'] == 'true';
       final overlap = crossSourceOverlapEnabled
           ? await tx.rawQuery(
-              "SELECT id FROM irrigations WHERE pump_id=? AND status!='cancelled' AND system_type='equivalent_hybrid' AND (hybrid_source=? OR hybrid_source IS NULL) AND start_datetime<? AND end_datetime>? LIMIT 1",
+              "SELECT i.id,COALESCE(b.name,w.name,p.name,'غير محدد') party_name "
+              "FROM irrigations i "
+              "LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id "
+              "LEFT JOIN workers w ON w.id=i.worker_id "
+              "LEFT JOIN partners p ON p.id=i.partner_id "
+              "WHERE i.pump_id=? AND i.status!='cancelled' AND i.system_type='equivalent_hybrid' "
+              "AND (i.hybrid_source=? OR i.hybrid_source IS NULL) "
+              "AND i.start_datetime<? AND i.end_datetime>? LIMIT 1",
               [pumpId, hybridSource, endDt.toIso8601String(), start.toIso8601String()],
             )
           : await tx.rawQuery(
-              "SELECT id FROM irrigations WHERE pump_id=? AND status!='cancelled' AND start_datetime<? AND end_datetime>? LIMIT 1",
+              "SELECT i.id,COALESCE(b.name,w.name,p.name,'غير محدد') party_name "
+              "FROM irrigations i "
+              "LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id "
+              "LEFT JOIN workers w ON w.id=i.worker_id "
+              "LEFT JOIN partners p ON p.id=i.partner_id "
+              "WHERE i.pump_id=? AND i.status!='cancelled' "
+              "AND i.start_datetime<? AND i.end_datetime>? LIMIT 1",
               [pumpId, runtimeEndDt.toIso8601String(), start.toIso8601String()],
             );
       if (overlap.isNotEmpty) {
-        throw StateError(crossSourceOverlapEnabled
-            ? 'يوجد تعارض زمني مع سقاية من المصدر نفسه'
-            : 'يوجد تعارض زمني على المضخة');
+        final conflict = overlap.first;
+        throw StateError(
+          'لا يمكن تسجيل السقاية؛ يوجد تداخل مع سقاية ${conflict['party_name']} '
+          '(رقم ${conflict['id']}). راجع وقت السقاية السابقة.',
+        );
       }
       final minDays = int.tryParse(set['min_wait_days'] ?? '3') ?? 3;
       final override = partyType == 'beneficiary'
@@ -1466,13 +1491,64 @@ class AccountingService {
       if (workPriceEnabled && (workMinuteRate <= 0 || workMinuteRate > 1000000)) {
         throw StateError('اضبط سعر الدقيقة الخاص قبل تفعيل فارق العمل');
       }
-      final billedWater = workPriceEnabled
-          ? ReportMinutePricing.amountAtMinuteRate(
-              calc.chargeableMinutes, workMinuteRate)
-          : calc.waterAmount;
-      final workBaseTotal = calc.waterAmount;
+      final legacyCustomHourly = partyType == 'beneficiary'
+          ? (owner.first['custom_hourly_rate'] as num?)?.toInt()
+          : null;
+      final sourceCustomHourly = partyType == 'beneficiary' && effectiveType == 'equivalent_hybrid'
+          ? ((hybridSource == 'diesel'
+                  ? owner.first['custom_diesel_hourly_rate']
+                  : owner.first['custom_solar_hourly_rate']) as num?)?.toInt() ?? legacyCustomHourly
+          : legacyCustomHourly;
+      final customHourly = sourceCustomHourly;
+      final configuredQuickHourlyRate = effectiveType == 'diesel'
+          ? effectiveWaterRate
+          : effectiveType == 'solar' || hybridSource == 'solar'
+              ? effectiveSolarRate
+              : effectiveHybridDieselRate;
+      final quickRate = agreedHourlyRate ?? configuredQuickHourlyRate;
+      if (isQuick && (quickRate < 0 || quickRate > 100000000)) {
+        throw ArgumentError('سعر الساعة المتفق عليه غير صالح');
+      }
+      if (customHourly != null && customHourly < 0) {
+        throw StateError('السعر الخاص المحفوظ للمستفيد غير صالح');
+      }
+      final customPriceMode = customHourly == null ? 'station' : effectiveType == 'equivalent_hybrid' ? (hybridSource == 'diesel' ? 'diesel_hourly' : 'solar_hourly') : 'hourly';
+      final customPriceValue = customHourly ?? 0;
+      int amountAtHourlyRate(int rate) {
+        if (rate <= 0 || calc.chargeableMinutes <= 0) return 0;
+        final hours = partialHour
+            ? calc.chargeableMinutes / 60.0
+            : (calc.chargeableMinutes ~/ 60).toDouble();
+        final raw = hours * rate;
+        return switch (rounding) {
+          'up' => raw.ceil(),
+          'down' => raw.floor(),
+          _ => raw.round(),
+        };
+      }
+      final standardBilledWater = isQuick
+          ? amountAtHourlyRate(quickRate)
+          : customHourly != null
+          ? amountAtHourlyRate(customHourly)
+          : workPriceEnabled
+              ? ReportMinutePricing.amountAtMinuteRate(
+                  calc.chargeableMinutes, workMinuteRate)
+              : calc.waterAmount;
+      final billedWater = beneficiaryAmountOverride ?? standardBilledWater;
       final totalCharged = billedWater;
-      final workDifference = billedWater - calc.waterAmount;
+      // Beneficiary custom hourly pricing is actual station revenue and is
+      // included in partner profit. Only the separate work-price policy keeps
+      // its configured difference outside the distribution basis.
+      final workDifference = partnerCalculationAmount != null
+          ? billedWater - partnerCalculationAmount
+          : workPriceEnabled && customHourly == null && !isQuick
+              ? billedWater - calc.waterAmount
+              : 0;
+      // The saved beneficiary calculation basis is the single source for
+      // worker entitlements and partner profit. Preserve the existing work-price
+      // difference policy by subtracting only its explicitly excluded margin.
+      final workBaseTotal =
+          (partnerCalculationAmount ?? (billedWater - workDifference)).toInt();
       final now = AppClock.now().toIso8601String();
       final id = await tx.insert('irrigations', {
         'station_id': stationId,
@@ -1491,13 +1567,25 @@ class AccountingService {
         'minutes': calc.minutes,
         'system_type': effectiveType,
         'hybrid_source': effectiveType == 'equivalent_hybrid' ? hybridSource : null,
+        'is_quick': isQuick ? 1 : 0,
+        'agreed_hourly_rate_snapshot': isQuick ? quickRate : 0,
         'hybrid_diesel_hourly_rate_snapshot': effectiveType == 'equivalent_hybrid' && hybridSource == 'diesel' ? effectiveHybridDieselRate : 0,
         'water_hourly_rate_snapshot': effectiveWaterRate,
         'work_minute_rate_snapshot': partyType == 'beneficiary'
             ? workMinuteRate.clamp(0, 1000000).toInt() : 0,
         'work_price_enabled_snapshot': workPriceEnabled ? 1 : 0,
         'work_base_water_amount_snapshot': calc.waterAmount,
-        'work_difference_snapshot': workPriceEnabled ? workDifference : 0,
+        'work_difference_snapshot': workDifference,
+        'custom_price_profit_margin_snapshot': !isQuick && customHourly != null
+            ? (billedWater - calc.waterAmount).clamp(0, 1000000000).toInt()
+            : 0,
+        'partner_calculation_amount_snapshot': partnerCalculationAmount ?? (billedWater - workDifference),
+        'beneficiary_amount_override_enabled_snapshot':
+            beneficiaryAmountOverride == null ? 0 : 1,
+        'partner_calculation_override_enabled_snapshot':
+            partnerCalculationAmount == null ? 0 : 1,
+        'beneficiary_price_mode_snapshot': isQuick ? 'station' : customPriceMode,
+        'beneficiary_price_value_snapshot': isQuick ? 0 : customPriceValue,
         'diesel_liters_per_hour_snapshot': effectiveLiters,
         'diesel_price_snapshot': effectiveDieselPrice,
         'solar_hourly_rate_snapshot': effectiveType == 'solar' || (effectiveType == 'equivalent_hybrid' && hybridSource == 'solar') ? effectiveSolarRate : 0,
@@ -2530,7 +2618,7 @@ class AccountingService {
 
   Future<int> _accrueWorkerIrrigationTx(Transaction tx, {required int workerId, required int irrigationId,
     required int amount, required double hours, required DateTime date, int? userId}) async {
-    final w = await tx.query('workers', columns: ['pay_type','hourly_rate','percentage_rate','source_affiliation','solar_pay_type','solar_hourly_rate','solar_percentage_rate','diesel_pay_type','diesel_hourly_rate','diesel_percentage_rate'], where: 'id=?', whereArgs: [workerId], limit: 1);
+    final w = await tx.query('workers', columns: ['pay_type','hourly_rate','percentage_rate','source_affiliation','entitlement_start_date','solar_pay_type','solar_hourly_rate','solar_percentage_rate','diesel_pay_type','diesel_hourly_rate','diesel_percentage_rate'], where: 'id=?', whereArgs: [workerId], limit: 1);
     if (w.isEmpty) throw StateError('العامل المنفّذ غير موجود');
     final system = await tx.rawQuery("SELECT value FROM settings WHERE key='system_type' LIMIT 1");
     if (system.isNotEmpty && '${system.first['value']}' == 'equivalent_hybrid') {
@@ -2550,6 +2638,9 @@ class AccountingService {
       percentageRate = (w.first[diesel ? 'diesel_percentage_rate' : 'solar_percentage_rate'] as num?)?.toDouble() ?? percentageRate;
       if (payType == 'fixed') payType = 'hybrid_fixed';
     }
+    final startDate = DateTime.tryParse(w.first['entitlement_start_date']?.toString() ?? '');
+    if ((payType.contains('hourly') || payType.contains('percentage')) &&
+        !PartyEntitlementDate.isEligible(startDate: startDate, transactionDate: date)) return 0;
     final entitlement = AccountingCalculations.workerIrrigationEntitlement(payType: payType,
       irrigationAmount: amount, hours: hours, hourlyRate: hourlyRate, percentageRate: percentageRate);
     // لا يجوز أن يتجاوز أجر العامل قيمة السقاية أو يجعل حصة الشركاء سالبة.
@@ -2578,11 +2669,16 @@ class AccountingService {
     // Use the shared allocation routine so independent percentage rounding
     // cannot allocate more than the irrigation pool (for example 3 x 33.33%
     // of a very small amount). The same rules are used by final distribution.
+    final eligiblePartners = partners.where((partner) => PartyEntitlementDate.isEligible(
+      startDate: DateTime.tryParse(partner['entitlement_start_date']?.toString() ?? ''),
+      transactionDate: date,
+    )).toList();
+    if (eligiblePartners.isEmpty) return;
     final allocations = AccountingCalculations.partnerDistributionAmounts(
       distributable: amount,
-      partners: partners,
+      partners: eligiblePartners,
     );
-    for (final p in partners) {
+    for (final p in eligiblePartners) {
       final pid = (p['id'] as num).toInt();
       final mode = '${p['ownership_mode']}';
       final value = allocations[pid] ?? 0;
@@ -2728,7 +2824,7 @@ class AccountingService {
       );
       final creationRows = await tx.rawQuery(
         """SELECT p.id,
-          COALESCE((SELECT MIN(al.created_at) FROM audit_logs al
+          COALESCE(p.entitlement_start_date,(SELECT MIN(al.created_at) FROM audit_logs al
             WHERE al.table_name='partners' AND al.record_id=p.id
               AND al.operation='create'),?) partner_created_at
           FROM partners p WHERE p.station_id=?""",
@@ -2809,7 +2905,7 @@ class AccountingService {
       );
       final partnerCreationRows = await tx.rawQuery(
         """SELECT p.id,
-          COALESCE((SELECT MIN(al.created_at) FROM audit_logs al
+          COALESCE(p.entitlement_start_date,(SELECT MIN(al.created_at) FROM audit_logs al
             WHERE al.table_name='partners' AND al.record_id=p.id
               AND al.operation='create'),?) partner_created_at
           FROM partners p WHERE p.station_id=?""",
@@ -3513,18 +3609,33 @@ class AccountingService {
       final hybridSource = '${old['hybrid_source'] ?? ''}';
       final overlap = crossSourceOverlapEnabled
           ? await tx.rawQuery(
-              "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND system_type='equivalent_hybrid' AND (hybrid_source=? OR hybrid_source IS NULL) AND start_datetime<? AND end_datetime>? LIMIT 1",
+              "SELECT i.id,i.start_datetime,i.end_datetime,COALESCE(b.name,w.name,p.name,'غير محدد') party_name "
+              "FROM irrigations i "
+              "LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id "
+              "LEFT JOIN workers w ON w.id=i.worker_id "
+              "LEFT JOIN partners p ON p.id=i.partner_id "
+              "WHERE i.id<>? AND i.pump_id=? AND i.status!='cancelled' "
+              "AND i.system_type='equivalent_hybrid' AND (i.hybrid_source=? OR i.hybrid_source IS NULL) "
+              "AND i.start_datetime<? AND i.end_datetime>? LIMIT 1",
               [id, old['pump_id'], hybridSource, end.toIso8601String(), start.toIso8601String()],
             )
           : await tx.rawQuery(
-              "SELECT id,start_datetime,end_datetime FROM irrigations WHERE id<>? AND pump_id=? AND status!='cancelled' AND start_datetime<? AND end_datetime>? LIMIT 1",
+              "SELECT i.id,i.start_datetime,i.end_datetime,COALESCE(b.name,w.name,p.name,'غير محدد') party_name "
+              "FROM irrigations i "
+              "LEFT JOIN beneficiaries b ON b.id=i.beneficiary_id "
+              "LEFT JOIN workers w ON w.id=i.worker_id "
+              "LEFT JOIN partners p ON p.id=i.partner_id "
+              "WHERE i.id<>? AND i.pump_id=? AND i.status!='cancelled' "
+              "AND i.start_datetime<? AND i.end_datetime>? LIMIT 1",
               [id, old['pump_id'], end.toIso8601String(), start.toIso8601String()],
             );
       if (overlap.isNotEmpty) {
         final conflict = overlap.first;
-        throw StateError(crossSourceOverlapEnabled
-            ? 'يتعارض الوقت المحدد مع سقاية من المصدر نفسه رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}.'
-            : 'يتعارض الوقت المحدد مع السقاية رقم ${conflict['id']} من ${conflict['start_datetime']} إلى ${conflict['end_datetime']}. اختر وقتًا لا يتداخل معها.');
+        throw StateError(
+          'يتعارض الوقت المحدد مع سقاية ${conflict['party_name']} '
+          '(رقم ${conflict['id']}) من ${conflict['start_datetime']} '
+          'إلى ${conflict['end_datetime']}. اختر وقتًا آخر.',
+        );
       }
       final rounding = cfg['rounding'] ?? 'nearest';
       final partialHour = cfg['partial_hour'] != 'false';
@@ -3646,13 +3757,88 @@ class AccountingService {
            oldWorkMinuteRate <= 0 || oldWorkMinuteRate > 1000000)) {
         throw StateError('لقطة فارق العمل غير صالحة؛ يلزم مراجعة السجل');
       }
-      final editedWorkBase = result.waterAmount + result.dieselAmount;
-      final editedBilledWater = oldWorkPriceEnabled
-          ? ReportMinutePricing.amountAtMinuteRate(
-              result.chargeableMinutes, oldWorkMinuteRate)
-          : result.waterAmount;
+      final savedCustomMode = '${old['beneficiary_price_mode_snapshot'] ?? 'station'}';
+      final savedCustomValue =
+          (old['beneficiary_price_value_snapshot'] as num?)?.toInt() ?? 0;
+      final oldBilledWater = (old['water_amount'] as num?)?.toInt() ?? 0;
+      final oldBaseWaterSnapshot =
+          (old['work_base_water_amount_snapshot'] as num?)?.toInt();
+      // Zero is the migration default for legacy rows, not a saved basis.
+      final oldBaseWater = oldBaseWaterSnapshot == null ||
+              (oldBaseWaterSnapshot == 0 && !oldWorkPriceEnabled)
+          ? oldBilledWater
+          : oldBaseWaterSnapshot;
+      final savedPartnerBasisSnapshot =
+          (old['partner_calculation_amount_snapshot'] as num?)?.toInt() ?? 0;
+      final savedPartnerBasisOverride =
+          (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1;
+      final savedPartnerBasis = savedPartnerBasisOverride ||
+              savedPartnerBasisSnapshot > 0
+          ? savedPartnerBasisSnapshot
+          : (oldWorkPriceEnabled ? oldBaseWater : oldBilledWater);
+
+      int amountAtHourlyRate(int rate, int minutes) {
+        if (rate <= 0 || minutes <= 0) return 0;
+        final hours = partialHour
+            ? minutes / 60.0
+            : (minutes ~/ 60).toDouble();
+        final raw = hours * rate;
+        return switch (rounding) {
+          'up' => raw.ceil(),
+          'down' => raw.floor(),
+          _ => raw.round(),
+        };
+      }
+
+      final customHourlyMode = const {
+        'hourly', 'solar_hourly', 'diesel_hourly',
+      }.contains(savedCustomMode);
+      final oldChargeableMinutes =
+          (old['chargeable_minutes'] as num?)?.toInt() ??
+          (old['minutes'] as num?)?.toInt() ?? 0;
+      final expectedOldBilledWater = savedCustomMode == 'flat'
+          ? savedCustomValue
+          : customHourlyMode
+              ? amountAtHourlyRate(savedCustomValue, oldChargeableMinutes)
+              : oldWorkPriceEnabled
+                  ? ReportMinutePricing.amountAtMinuteRate(
+                      oldChargeableMinutes, oldWorkMinuteRate)
+                  : oldBaseWater;
+      // A manually entered beneficiary amount is stored in water_amount. When
+      // it differs from the saved tariff result, retain it on time edits.
+      final hasManualBeneficiaryAmount =
+          (old['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
+          (partyType == 'beneficiary' &&
+              savedCustomMode != 'flat' &&
+              oldBilledWater != expectedOldBilledWater);
+      final editedBilledWater = savedCustomMode == 'flat'
+          ? savedCustomValue
+          : hasManualBeneficiaryAmount
+              ? oldBilledWater
+              : customHourlyMode
+                  ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
+                  : oldWorkPriceEnabled
+                      ? ReportMinutePricing.amountAtMinuteRate(
+                          result.chargeableMinutes, oldWorkMinuteRate)
+                      : result.waterAmount;
+      final defaultOldPartnerBasis =
+          oldWorkPriceEnabled && !customHourlyMode
+              ? oldBaseWater
+              : oldBilledWater;
+      final hasExplicitPartnerBasis =
+          (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
+          savedPartnerBasis != defaultOldPartnerBasis;
+      final editedDifference = hasExplicitPartnerBasis
+          ? editedBilledWater - savedPartnerBasis
+          : oldWorkPriceEnabled && !customHourlyMode
+              ? editedBilledWater - result.waterAmount
+              : 0;
+      final editedWorkBase = hasExplicitPartnerBasis
+          ? savedPartnerBasis
+          : oldWorkPriceEnabled && !customHourlyMode
+              ? result.waterAmount
+              : editedBilledWater;
       final editedTotal = editedBilledWater + result.dieselAmount;
-      final editedDifference = editedBilledWater - result.waterAmount;
 
       // Reverse linked wage and partner accrual rows without deleting history.
       final workerRows = await tx.query(
@@ -3761,7 +3947,17 @@ class AccountingService {
         'work_price_enabled_snapshot': oldWorkPriceEnabled ? 1 : 0,
         'work_minute_rate_snapshot': oldWorkMinuteRate,
         'work_base_water_amount_snapshot': result.waterAmount,
-        'work_difference_snapshot': oldWorkPriceEnabled ? editedDifference : 0,
+        'work_difference_snapshot': editedDifference,
+        'partner_calculation_amount_snapshot': editedWorkBase,
+        'beneficiary_amount_override_enabled_snapshot':
+            hasManualBeneficiaryAmount ? 1 : 0,
+        'partner_calculation_override_enabled_snapshot':
+            hasExplicitPartnerBasis ? 1 : 0,
+        'custom_price_profit_margin_snapshot': customHourlyMode
+            ? (editedBilledWater - result.waterAmount).clamp(0, 1000000000).toInt()
+            : 0,
+        'beneficiary_price_mode_snapshot': savedCustomMode,
+        'beneficiary_price_value_snapshot': savedCustomValue,
         'diesel_amount': result.dieselAmount,
         'total_amount': editedTotal,
         'updated_at': now,
@@ -4420,6 +4616,7 @@ class AccountingService {
     required int amount,
     required DateTime date,
     required String notes,
+    bool partyOwesStation = true,
     int? userId,
   }) async {
     if (amount <= 0) throw ArgumentError('قيمة المديونية يجب أن تكون أكبر من صفر');
@@ -4440,6 +4637,7 @@ class AccountingService {
         'beneficiary_id': beneficiaryId,
         'date': date.toIso8601String(),
         'amount': amount,
+        'party_owes_station': partyOwesStation ? 1 : 0,
         'notes': notes.trim(),
         'status': 'posted',
         'created_by': userId,
@@ -4449,15 +4647,17 @@ class AccountingService {
       final carried = await _accountIdTx(tx, '3100');
       final entryId = await _entry(
         tx,
-        description: 'إضافة مديونية سابقة للمستفيد: ${rows.first['name']}',
+        description: partyOwesStation
+            ? 'مديونية سابقة على المستفيد: ${rows.first['name']}'
+            : 'مستحقات سابقة للمستفيد: ${rows.first['name']}',
         referenceType: 'beneficiary_manual_debt',
         referenceId: debtId,
         date: date,
         stationId: stationId,
         userId: userId,
         lines: [
-          {'account_id': receivable, 'beneficiary_id': beneficiaryId, 'debit': amount, 'credit': 0, 'memo': notes.trim()},
-          {'account_id': carried, 'debit': 0, 'credit': amount, 'memo': 'مديونية سابقة غير مسجلة بالتطبيق'},
+          {'account_id': receivable, 'beneficiary_id': beneficiaryId, 'debit': partyOwesStation ? amount : 0, 'credit': partyOwesStation ? 0 : amount, 'memo': notes.trim()},
+          {'account_id': carried, 'debit': partyOwesStation ? 0 : amount, 'credit': partyOwesStation ? amount : 0, 'memo': 'مقابل رصيد سابق للمستفيد'},
         ],
       );
       await tx.update(
@@ -4478,15 +4678,18 @@ class AccountingService {
           'date': date.toIso8601String(),
           'notes': notes.trim(),
           'journal_entry_id': entryId,
+          'party_owes_station': partyOwesStation,
         },
-        reason: 'مديونية سابقة مستحقة للمحطة، دون قبض نقدي أو إثبات إيراد جديد',
+        reason: partyOwesStation
+            ? 'مديونية سابقة مستحقة للمحطة، دون قبض نقدي أو إثبات إيراد جديد'
+            : 'مستحقات سابقة للمستفيد على المحطة دون حركة نقدية',
       );
       return debtId;
     }, captureSyncTables: {'beneficiary_manual_debts'});
   }
 
   /// إضافة مديونية سابقة من مركز المدفوعات دون أي حركة صندوق.
-  /// يدعم العامل والشريك الاتجاهين؛ المستفيد تبقى مديونيته لصالح المحطة.
+  /// يدعم العامل والشريك والمستفيد اتجاهَي الرصيد وفق اختيار النموذج.
   Future<int> addPreviousPartyDebt({
     required String partyType,
     required int partyId,
@@ -4504,6 +4707,7 @@ class AccountingService {
         amount: amount,
         date: date,
         notes: notes,
+        partyOwesStation: partyOwesStation,
         userId: userId,
       );
     }
@@ -4642,6 +4846,7 @@ class AccountingService {
       final original = rows.single;
       final oldAmount = (original['amount'] as num).toInt();
       final oldNotes = '${original['notes'] ?? ''}';
+      final partyOwesStation = (original['party_owes_station'] as num?)?.toInt() != 0;
       if (oldAmount == amount && oldNotes == notes.trim()) {
         throw StateError('لم تتغير بيانات المديونية');
       }
@@ -4687,9 +4892,9 @@ class AccountingService {
         stationId: station,userId: userId,date: now,
         lines: [
           {'account_id': receivable, 'beneficiary_id': original['beneficiary_id'],
-            'debit': amount, 'credit': 0, 'memo': notes.trim()},
-          {'account_id': carried, 'debit': 0, 'credit': amount,
-            'memo': 'مقابل تصحيح مديونية سابقة'},
+            'debit': partyOwesStation ? amount : 0, 'credit': partyOwesStation ? 0 : amount, 'memo': notes.trim()},
+          {'account_id': carried, 'debit': partyOwesStation ? 0 : amount, 'credit': partyOwesStation ? amount : 0,
+            'memo': 'مقابل تصحيح رصيد سابق'},
         ]);
       final changed = await tx.update('beneficiary_manual_debts',
         {'amount': amount,'notes': notes.trim(),'journal_entry_id': correctedJournal},
@@ -4919,6 +5124,10 @@ class AccountingService {
   /// جداول النسخة المحمولة (JSON) مرتّبة بحيث تسبق الجداولُ الأمُّ جداولَها التابعة
   /// (تُدرج بهذا الترتيب وتُحذف بعكسه، فلا تنتهك المفاتيح الأجنبية).
   static const List<String> portableTables = [
+    // app_users is referenced by audit/creator columns in multiple tables.
+    // Keep it first so insertion creates parents first and reverse deletion
+    // removes every dependent row before deleting its user.
+    'app_users',
     'stations',
     'pumps',
     'beneficiaries',
@@ -4947,7 +5156,6 @@ class AccountingService {
     'notifications',
     'backup_records',
     'sync_queue',
-    'app_users',
     'accountant_reconciliation_months',
     'cash_reconciliations',
     'period_closures',

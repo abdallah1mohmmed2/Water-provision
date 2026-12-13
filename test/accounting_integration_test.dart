@@ -5,8 +5,8 @@
 // ملاحظة: كُتبت دون تشغيل (لا يوجد Flutter SDK في بيئة الكتابة) — شغّلها بـ flutter test.
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/services.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:saqia_station/data/local/database.dart';
 import 'package:saqia_station/data/repositories/repositories.dart';
@@ -15,6 +15,7 @@ import 'package:saqia_station/domain/accounting/calculations.dart';
 import 'package:saqia_station/domain/accounting/reconciliation_service.dart';
 import 'package:saqia_station/services/admin_service.dart';
 import 'package:saqia_station/services/backup_service.dart';
+import 'package:saqia_station/services/station_backup_identity.dart';
 import 'package:saqia_station/services/report_service.dart';
 import 'package:saqia_station/features/global_financial_report.dart';
 
@@ -134,6 +135,69 @@ void main() {
     );
   }
 
+
+  test('السقاية السريعة تستخدم السعر اليدوي دون تغيير سعر المستفيد أو إعداد النظام', () async {
+    final stationId = await svc.currentStationId();
+    final settings = await svc.settings();
+    final originalType = settings['system_type'] ?? 'diesel';
+    final originalRate = settings['diesel_hourly_water_rate'] ?? '0';
+    final now = DateTime.now();
+    final beneficiaryId = await db.insert('beneficiaries', {
+      'station_id': stationId,
+      'name': 'اختبار السقاية السريعة',
+      'custom_hourly_rate': 9000,
+      'status': 'active',
+      'created_at': now.toIso8601String(),
+      'updated_at': now.toIso8601String(),
+    });
+    int? quickIrrigationId;
+    try {
+      await db.update('settings', {'value': 'diesel'}, 'key=?', ['system_type']);
+      await db.update('settings', {'value': '600'}, 'key=?', ['diesel_hourly_water_rate']);
+      final pumpId = int.parse((await svc.settings())['selected_pump_id']!);
+      final start = DateTime(now.year, now.month, now.day);
+      quickIrrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: beneficiaryId,
+        start: start,
+        end: start.add(const Duration(hours: 2)),
+        actualRuntimeMinutes: 120,
+        systemType: 'diesel',
+        waterRate: 600,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+        isQuick: true,
+        agreedHourlyRate: 500,
+      );
+      final row = (await db.query(
+        'SELECT is_quick,agreed_hourly_rate_snapshot,total_amount,water_amount,beneficiary_price_mode_snapshot,beneficiary_price_value_snapshot FROM irrigations WHERE id=?',
+        args: [quickIrrigationId],
+      )).single;
+      expect(row['is_quick'], 1);
+      expect(row['agreed_hourly_rate_snapshot'], 500);
+      expect(row['total_amount'], 1000);
+      expect(row['water_amount'], 1000);
+      expect(row['beneficiary_price_mode_snapshot'], 'station');
+      expect(row['beneficiary_price_value_snapshot'], 0);
+      expect((await svc.settings())['diesel_hourly_water_rate'], '600');
+      final owner = (await db.query(
+        'SELECT custom_hourly_rate FROM beneficiaries WHERE id=?',
+        args: [beneficiaryId],
+      )).single;
+      expect(owner['custom_hourly_rate'], 9000);
+    } finally {
+      if (quickIrrigationId != null) {
+        await svc.cancelIrrigation(quickIrrigationId, 1, 'تنظيف اختبار السقاية السريعة');
+      }
+      await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
+      await db.update('settings', {'value': originalRate}, 'key=?', ['diesel_hourly_water_rate']);
+    }
+  });
 
   test('منع الشمس خارج ساعات التشغيل وإعفاء ديزل النوع الثالث', () async {
     final stationId = await svc.currentStationId();
@@ -1326,10 +1390,24 @@ void main() {
     expect(closures, greaterThan(0));
     expect(cashEvidence, greaterThan(0));
 
+    await StationBackupIdentity.ensure(await db.db);
     final json = await svc.exportStateJson();
     final backup = BackupService(svc);
     final bytes = Uint8List.fromList(utf8.encode(json));
     expect((await backup.validatePortableJson(bytes))['valid'], true);
+    final foreignStation = jsonDecode(json) as Map<String, dynamic>;
+    final foreignSettings = foreignStation['settings'] as List;
+    final identityRow = foreignSettings.cast<Map>().singleWhere(
+      (row) => row['key'] == StationBackupIdentity.settingKey,
+    );
+    identityRow['value'] = 'station-from-another-device';
+    final foreignBytes = Uint8List.fromList(utf8.encode(jsonEncode(foreignStation)));
+    expect((await backup.validatePortableJson(foreignBytes))['valid'], isTrue);
+    await backup.restorePortableJson(foreignBytes);
+    expect(
+      await StationBackupIdentity.read(await db.db),
+      'station-from-another-device',
+    );
     await backup.restorePortableJson(bytes);
     expect(await count('cloud_periods'), clouds);
     expect(await count('period_closures'), closures);
@@ -1348,7 +1426,8 @@ void main() {
     expect((await backup.validatePortableJson(oldBytes))['valid'], true);
     await backup.restorePortableJson(oldBytes);
     expect(await count('period_closures'), closures);
-    expect(await count('cash_reconciliations'), 0);
+    // Omitted optional tables are preserved, then checked for valid references.
+    expect(await count('cash_reconciliations'), cashEvidence);
     expect((await db.query('SELECT COUNT(*) n FROM journal_entries WHERE station_id IS NULL')).first['n'], 0);
   });
 
@@ -1468,6 +1547,37 @@ void main() {
       svc.cancelBeneficiaryDebt(debtId, 1, 'محاولة إلغاء مكرر'),
       throwsA(isA<StateError>()),
     );
+  });
+
+  test('اتجاه المديونية السابقة للمستفيد: له على المحطة ينعكس في الرصيد والأستاذ والكشف', () async {
+    final repo = StationRepository(db);
+    final b = await repo.createBeneficiary(name: 'مستفيد له رصيد سابق');
+    final cashBefore = await cashboxBalance(1);
+    final revenueBefore = await accountNet('4000');
+    final receivableBefore = await accountNet('1200');
+    final carriedBefore = await accountNet('3100');
+    final debtId = await svc.addPreviousPartyDebt(
+      partyType: 'beneficiary',
+      partyId: b,
+      amount: 18000,
+      date: DateTime.now(),
+      notes: 'مستحق سابق للمستفيد',
+      partyOwesStation: false,
+      userId: 1,
+    );
+    expect((await svc.beneficiaryBalance(b))['balance'], -18000);
+    expect(await accountNet('1200'), receivableBefore - 18000);
+    expect(await accountNet('3100'), carriedBefore + 18000);
+    expect(await accountNet('4000'), revenueBefore);
+    expect(await cashboxBalance(1), cashBefore);
+    final statement = await repo.beneficiaryStatement(b);
+    final row = statement.singleWhere((x) => x['type'] == 'manual_debt');
+    expect(row['id'], debtId);
+    expect(row['debit'], 0);
+    expect(row['credit'], 18000);
+    expect(row['lah'], 18000);
+    expect(row['alayh'], 0);
+    expect(statement.last['balance'], -18000);
   });
 
   test('تثبيت جديد: عمود snoozed_until موجود ويعمل تأجيل الإشعار', () async {
@@ -1776,6 +1886,52 @@ void main() {
     expect(treeIssues, isEmpty, reason: 'يجب أن تكون شجرة الحسابات الافتراضية سليمة');
   });
 
+  test('SQLite backup يعيد فتح قاعدة التشغيل بعد النجاح والفشل', () async {
+    const channel = MethodChannel('plugins.flutter.io/path_provider');
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'getTemporaryDirectory') {
+        return Directory.systemTemp.path;
+      }
+      return null;
+    });
+
+    final backupService = BackupService(svc);
+    final originalSettings = await svc.settings();
+    final originalType = originalSettings['system_type'] ?? 'diesel';
+    final originalStationName = originalSettings['station_name'] ?? '';
+    File? created;
+    try {
+      created = await backupService.createDatabaseBackup();
+      expect(await created.exists(), isTrue);
+      final identity = await StationBackupIdentity.ensure(await db.db);
+      final snapshot = await openDatabase(created.path, readOnly: true);
+      try {
+        final manifest = await snapshot.query('backup_manifest');
+        expect(manifest, hasLength(1));
+        expect(manifest.single['station_uuid'], identity);
+        expect(manifest.single['manifest_version'], 1);
+      } finally {
+        await snapshot.close();
+      }
+      expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
+      expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
+
+      // أجبر التحقق على الرفض، ثم تأكد أن finally أعاد فتح قاعدة التشغيل.
+      await db.update('settings', {'value': 'اسم اختبار فشل النسخ'}, 'key=?', ['station_name']);
+      await db.update('settings', {'value': 'invalid_backup_type'}, 'key=?', ['system_type']);
+      await expectLater(backupService.createDatabaseBackup(), throwsA(isA<StateError>()));
+      expect(await db.query('SELECT COUNT(*) FROM settings'), isNotEmpty);
+      expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
+    } finally {
+      await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
+      await db.update('settings', {'value': originalStationName}, 'key=?', ['station_name']);
+      if (created != null && await created.exists()) await created.delete();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   test('استعادة ملف SQLite سليم من النوع المطابق تعمل مع بقاء رفض النوع المختلف', () async {
     final backupService = BackupService(svc);
     final databasePath = await backupService.databasePath();
@@ -1785,6 +1941,7 @@ void main() {
     final originalType = originalSettings['system_type'] ?? 'diesel';
     final originalStationName = originalSettings['station_name'] ?? '';
     try {
+      await StationBackupIdentity.ensure(await db.db);
       await db.update('settings', {'value': 'solar'}, 'key=?', ['system_type']);
       await db.query('PRAGMA wal_checkpoint(TRUNCATE)');
       await db.close();
@@ -1792,6 +1949,14 @@ void main() {
 
       await db.db;
       await db.update('settings', {'value': 'محطة مؤقتة بعد النسخ'}, 'key=?', ['station_name']);
+      final liveUuid = await StationBackupIdentity.ensure(await db.db);
+      final liveVersion = await db.db.then((value) => value.getVersion());
+      await (await db.db).execute('CREATE TABLE IF NOT EXISTS backup_manifest (backup_id TEXT PRIMARY KEY, station_uuid TEXT NOT NULL, system_type TEXT NOT NULL, created_at_utc TEXT NOT NULL, database_user_version INTEGER NOT NULL, manifest_version INTEGER NOT NULL)');
+      await db.insert('backup_manifest', {
+        'backup_id': 'stale-live-manifest', 'station_uuid': liveUuid,
+        'system_type': 'diesel', 'created_at_utc': DateTime.now().toUtc().toIso8601String(),
+        'database_user_version': liveVersion - 1, 'manifest_version': 1,
+      });
       final wrongType = await backupService.validateDatabaseFile(
         source.path,
         expectedSystemType: 'diesel',
@@ -1808,6 +1973,7 @@ void main() {
       expect((await db.query("SELECT value FROM settings WHERE key='station_name'")).single['value'], originalStationName);
       expect((await db.query('PRAGMA integrity_check')).single.values.single, 'ok');
       expect(await db.query('PRAGMA foreign_key_check'), isEmpty);
+      expect(await db.rawQuery("SELECT name FROM sqlite_master WHERE type='table' AND name='backup_manifest'"), isEmpty);
 
       // أعد إعداد الاختبارات اللاحقة إلى قيمها الأصلية.
       await db.update('settings', {'value': originalType}, 'key=?', ['system_type']);
@@ -2373,7 +2539,7 @@ void main() {
     expect(await cashboxBalance(1), baselineCash);
   });
 
-  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 43', () async {
+  test('ترقية v17 تنشئ جداول المطابقة والحسابات العامة وسجلات الطفّي وتصل إلى الإصدار 48', () async {
     final opened = await db.db;
     await opened.execute('PRAGMA user_version=17');
     await db.close();
@@ -2395,7 +2561,7 @@ void main() {
     }));
     expect(cashIndex, isNotEmpty);
     expect(generalIndex, isNotEmpty);
-    expect((version.single.values.single as num).toInt(), 43);
+    expect((version.single.values.single as num).toInt(), 48);
     final downtimeColumns = (await upgraded.rawQuery('PRAGMA table_info(downtime_records)')).map((r) => r['name']).toSet();
     expect(downtimeColumns, containsAll({'station_id','start_datetime','end_datetime','notes','created_at','updated_at'}));
     final dieselColumns = (await upgraded.rawQuery('PRAGMA table_info(diesel_movements)')).map((r) => r['name']).toSet();
@@ -3925,6 +4091,207 @@ void main() {
     expect((row['uncollected_difference'] as num) - (baseline['uncollected_difference'] as num), 3000);
     expect((row['beneficiary_receivable'] as num) - (baseline['beneficiary_receivable'] as num), 3000);
   });
+
+  test('سعر المستفيد الخاص ومبلغ الرعوي وأساس حسابه تصل إلى الترحيل وأرباح السقاية', () async {
+    final stationId = await svc.currentStationId();
+    final settings = await svc.settings();
+    final pumpId = int.parse(settings['selected_pump_id']!);
+    final settingKeys = [
+      'system_type', 'solar_hourly_rate', 'hybrid_diesel_hourly_rate',
+      'partial_hour', 'rounding', 'work_price_difference_enabled',
+    ];
+    final previousSettings = <String, String>{};
+    for (final key in settingKeys) {
+      previousSettings[key] = settings[key] ?? '';
+    }
+    final oldWorkers = await db.query(
+      'SELECT id,active FROM workers WHERE station_id=?', args: [stationId],
+    );
+    final oldPartners = await db.query(
+      'SELECT id,active FROM partners WHERE station_id=?', args: [stationId],
+    );
+    int? workerId;
+    int? partnerId;
+    int? specialIrrigationId;
+    int? specialPricedIrrigationId;
+    int? generalIrrigationId;
+    try {
+      await db.update('settings', {'value': 'equivalent_hybrid'}, 'key=?', ['system_type']);
+      await db.update('settings', {'value': '6000'}, 'key=?', ['solar_hourly_rate']);
+      await db.update('settings', {'value': '9000'}, 'key=?', ['hybrid_diesel_hourly_rate']);
+      await db.update('settings', {'value': 'true'}, 'key=?', ['partial_hour']);
+      await db.update('settings', {'value': 'nearest'}, 'key=?', ['rounding']);
+      await db.update('settings', {'value': 'false'}, 'key=?', ['work_price_difference_enabled']);
+      await db.update('workers', {'active': 0}, 'station_id=?', [stationId]);
+      await db.update('partners', {'active': 0}, 'station_id=?', [stationId]);
+
+      final repo = StationRepository(db);
+      workerId = await repo.createWorker(
+        name: 'عامل أساس الرعوي للاختبار',
+        payType: 'percentage',
+        percentageRate: 10,
+      );
+      partnerId = await repo.createPartner(
+        name: 'شريك أساس الرعوي للاختبار',
+        mode: 'shares',
+        shares: 1,
+      );
+      final specialBeneficiary = await repo.createBeneficiary(
+        name: 'مستفيد بسعر شمسي خاص',
+        customSolarHourlyRate: 9000,
+      );
+      final start = DateTime(2054, 8, 12, 8);
+      final revenueBefore = await accountNet('4000');
+      specialIrrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: specialBeneficiary,
+        start: start,
+        end: start.add(const Duration(hours: 1)),
+        systemType: 'equivalent_hybrid',
+        hybridSource: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+        beneficiaryAmountOverride: 10000,
+        partnerCalculationAmount: 7000,
+      );
+      var special = (await db.query(
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_price_mode_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [specialIrrigationId],
+      )).single;
+      expect(special['water_amount'], 10000);
+      expect(special['total_amount'], 10000);
+      expect(special['partner_calculation_amount_snapshot'], 7000);
+      expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
+      expect(special['partner_calculation_override_enabled_snapshot'], 1);
+      expect(special['beneficiary_price_mode_snapshot'], 'solar_hourly');
+      expect((await accountNet('4000')) - revenueBefore, -10000);
+      expect((await svc.workerBalance(workerId))['balance'], 700);
+      expect((await svc.partnerBalance(partnerId))['balance'], 6300);
+
+      // Time edits must reverse and recreate the same saved amount and basis.
+      await svc.updateIrrigationBasic(
+        id: specialIrrigationId,
+        start: start,
+        end: start.add(const Duration(hours: 2)),
+        userId: 1,
+      );
+      special = (await db.query(
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [specialIrrigationId],
+      )).single;
+      expect(special['water_amount'], 10000);
+      expect(special['total_amount'], 10000);
+      expect(special['partner_calculation_amount_snapshot'], 7000);
+      expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
+      expect(special['partner_calculation_override_enabled_snapshot'], 1);
+      expect((await svc.workerBalance(workerId))['balance'], 700);
+      expect((await svc.partnerBalance(partnerId))['balance'], 6300);
+      expect((await accountNet('4000')) - revenueBefore, -10000);
+
+      // With no per-irrigation override, the source-specific special rate
+      // itself is billed and becomes the default partner/worker basis.
+      final pricedBeneficiary = await repo.createBeneficiary(
+        name: 'مستفيد بالسعر الخاص دون override',
+        customSolarHourlyRate: 9000,
+      );
+      specialPricedIrrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: pricedBeneficiary,
+        start: start.add(const Duration(hours: 2)),
+        end: start.add(const Duration(hours: 3)),
+        systemType: 'equivalent_hybrid',
+        hybridSource: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      );
+      final priced = (await db.query(
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [specialPricedIrrigationId],
+      )).single;
+      expect(priced['water_amount'], 9000);
+      expect(priced['total_amount'], 9000);
+      expect(priced['partner_calculation_amount_snapshot'], 9000);
+      expect(priced['beneficiary_amount_override_enabled_snapshot'], 0);
+      expect(priced['partner_calculation_override_enabled_snapshot'], 0);
+      expect((await svc.workerBalance(workerId))['balance'], 1600);
+      expect((await svc.partnerBalance(partnerId))['balance'], 14400);
+      expect((await accountNet('4000')) - revenueBefore, -19000);
+
+      final generalBeneficiary = await repo.createBeneficiary(
+        name: 'مستفيد بالسعر العام للاختبار',
+      );
+      generalIrrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: generalBeneficiary,
+        start: start.add(const Duration(hours: 4)),
+        end: start.add(const Duration(hours: 5)),
+        systemType: 'equivalent_hybrid',
+        hybridSource: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      );
+      final general = (await db.query(
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [generalIrrigationId],
+      )).single;
+      expect(general['water_amount'], 6000);
+      expect(general['total_amount'], 6000);
+      expect(general['partner_calculation_amount_snapshot'], 6000);
+      expect((await svc.workerBalance(workerId))['balance'], 2200);
+      expect((await svc.partnerBalance(partnerId))['balance'], 19800);
+      expect((await accountNet('4000')) - revenueBefore, -25000);
+    } finally {
+      if (generalIrrigationId != null) {
+        await svc.cancelIrrigation(generalIrrigationId, 1, 'تنظيف اختبار أساس الرعوي');
+      }
+      if (specialPricedIrrigationId != null) {
+        await svc.cancelIrrigation(specialPricedIrrigationId, 1, 'تنظيف اختبار أساس الرعوي');
+      }
+      if (specialIrrigationId != null) {
+        await svc.cancelIrrigation(specialIrrigationId, 1, 'تنظيف اختبار أساس الرعوي');
+      }
+      if (workerId != null) {
+        await db.update('workers', {'active': 0}, 'id=?', [workerId]);
+      }
+      if (partnerId != null) {
+        await db.update('partners', {'active': 0}, 'id=?', [partnerId]);
+      }
+      for (final row in oldWorkers) {
+        await db.update('workers', {'active': row['active']}, 'id=?', [row['id']]);
+      }
+      for (final row in oldPartners) {
+        await db.update('partners', {'active': row['active']}, 'id=?', [row['id']]);
+      }
+      for (final entry in previousSettings.entries) {
+        if (entry.value.isNotEmpty) {
+          await db.update('settings', {'value': entry.value}, 'key=?', [entry.key]);
+        }
+      }
+    }
+  });
+
 
 
 }

@@ -164,10 +164,10 @@ void main() {
         expect(text, contains('صاحب السقاية'));
         expect(text, contains('08:00 ص'));
         expect(text, contains('09:00 ص'));
-        expect(text, contains('القيمة: 6000 ريال'));
-        expect(text, contains('المدفوع: 300 ريال'));
-        expect(text, contains('الرصيد الحالي: عليه 5700 ريال'));
-        expect(text, contains('الرصيد السابق:'));
+        expect(text, contains('قيمة السقاية: 6000 ريال'));
+        expect(text, contains('المبلغ المدفوع: 300 ريال'));
+        expect(text, contains('رصيد الحساب بعد السقاية: عليه 5700 ريال'));
+        expect(text, contains('رصيد الحساب قبل السقاية:'));
         // Reconstructed operational balance is now shown instead of the old placeholder.
         expect(text, contains('رقم العملية: $id'));
         if (type == 'diesel') {

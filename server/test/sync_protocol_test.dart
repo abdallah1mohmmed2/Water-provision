@@ -910,6 +910,44 @@ void main() {
     ).first['version'],1);
   });
 
+  test('two devices: stale offline edit cannot overwrite newer server value', () async {
+    const globalId = 'abababab-abab-4bab-8bab-abababababab';
+    final created = await postEvents(stationOneToken,
+      [event(globalId: globalId, payload: {'name': 'Initial value'})],
+      device: 'device-a',
+    );
+    expect((created['results'] as List).single['status'], 'accepted');
+    final latest = await postEvents(stationOneToken, [
+      event(id: '12121212-1212-4212-8212-121212121212',
+        globalId: globalId, baseVersion: 1, operation: 'update',
+        payload: {'name': 'Newer value from device A'}),
+    ], device: 'device-a');
+    expect((latest['results'] as List).single['status'], 'accepted');
+    final stale = await postEvents(stationOneToken, [
+      event(id: '34343434-3434-4434-8434-343434343434',
+        globalId: globalId, baseVersion: 1, operation: 'update',
+        payload: {'name': 'Stale value from offline device B'}),
+    ], device: 'device-b');
+    expect((stale['results'] as List).single['status'], 'conflict');
+    final stored = database.select(
+      'SELECT name FROM beneficiaries WHERE station_id=1 AND name=?',
+      ['Newer value from device A'],
+    );
+    expect(stored, hasLength(1));
+    expect(database.select(
+      'SELECT version FROM sync_entity_versions WHERE station_id=1 AND entity_key=?',
+      ['beneficiaries:$globalId'],
+    ).single['version'], 2);
+    final rejectedLog = database.select(
+      "SELECT status,source_device,base_version,server_version FROM sync_event_log WHERE event_id=?",
+      ['34343434-3434-4434-8434-343434343434'],
+    );
+    expect(rejectedLog, hasLength(1));
+    expect(rejectedLog.single['status'], 'conflict');
+    expect(rejectedLog.single['source_device'], 'device-b');
+    expect(rejectedLog.single['base_version'], 1);
+    expect(rejectedLog.single['server_version'], 2);
+  });
   test('inbox is isolated by authenticated station', () async {
     await postEvents(stationOneToken,[event()]);
     final one = await getInbox(stationOneToken);

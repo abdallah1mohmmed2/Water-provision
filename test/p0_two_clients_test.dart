@@ -571,6 +571,270 @@ void main() {
       await peerSync.pull();
       expect(await peerSync.applyInbox(), 0);
       expect(await db.query('sync_queue'), isEmpty);
+
+      // Device B creates a local change while its network endpoint is unavailable.
+      final peerOnlyId = await db.insert('beneficiaries', {
+        'name': 'P0 peer offline then reconnect',
+        'created_at': now.toIso8601String(),
+        'updated_at': now.toIso8601String(),
+      });
+      final offlineSync = SyncService.withInboxHandler(
+        ApiClient('http://127.0.0.1:1', token: connection['token'] as String),
+        database: db,
+        applyIncoming: SyncInboxApplier.apply,
+      );
+      await expectLater(offlineSync.push(), throwsA(anything));
+      final queuedOffline = await db.query(
+        "SELECT id,status,attempts,event_id FROM sync_queue WHERE table_name='beneficiaries' AND record_id=?",
+        args: [peerOnlyId],
+      );
+      expect(queuedOffline, hasLength(1));
+      expect(queuedOffline.single['status'], 'pending');
+      expect(queuedOffline.single['attempts'], 1);
+      final offlineEventId = queuedOffline.single['event_id'];
+
+      // Reconnect: the exact durable event is accepted, not recreated.
+      await peerSync.push();
+      expect(await db.query("SELECT * FROM sync_queue WHERE status<>'acknowledged'"), isEmpty);
+      final acknowledged = await db.query(
+        'SELECT event_id,status FROM sync_queue WHERE id=?',
+        args: [queuedOffline.single['id']],
+      );
+      expect(acknowledged.single['event_id'], offlineEventId);
+      expect(acknowledged.single['status'], 'acknowledged');
+      await peerSync.push();
+      expect(await db.query("SELECT * FROM sync_queue WHERE status<>'acknowledged'"), isEmpty);
+
+      // Device A pulls the peer's change and applies it to its own database.
+      await db.close();
+      await databaseFactory.setDatabasesPath(origin.path);
+      await db.db;
+      final originInboxSync = SyncService.withInboxHandler(
+        newClient(),
+        database: db,
+        applyIncoming: SyncInboxApplier.apply,
+      );
+      await originInboxSync.pull();
+      while (await originInboxSync.applyInbox() > 0) {}
+      final returnedPeerRecord = await db.query(
+        'beneficiaries',
+        where: 'name=?',
+        whereArgs: ['P0 peer offline then reconnect'],
+      );
+      expect(returnedPeerRecord, hasLength(1));
+      expect(returnedPeerRecord.single['id'], isNot(peerOnlyId));
+      expect(await db.query("SELECT * FROM sync_inbox WHERE status<>'applied'"), isEmpty);
+      expect(await originInboxSync.pull(), 0);
+      while (await originInboxSync.applyInbox() > 0) {}
+      expect(
+        await db.query('beneficiaries', where: 'name=?', whereArgs: ['P0 peer offline then reconnect']),
+        hasLength(1),
+      );
+      // Device A updates the shared beneficiary while device B still holds v1.
+      final originPartyId = (returnedPeerRecord.single['id'] as num).toInt();
+      final originGlobalId = (await db.query(
+        "SELECT global_id FROM sync_global_identities WHERE table_name='beneficiaries' AND local_id=?",
+        args: [originPartyId],
+      )).single['global_id'] as String;
+      final originKnownVersionRows = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(originKnownVersionRows, hasLength(1),
+          reason: 'يجب أن يعرف الجهاز A إصدار السجل الذي سحبه قبل تعديله');
+      final originBaseVersion =
+          (originKnownVersionRows.single['server_version'] as num).toInt();
+      await db.update(
+        'beneficiaries',
+        {'name': 'P0 newer edit from device A'},
+        'id=?',
+        [originPartyId],
+      );
+      // AppDatabase.update captures the SQL trigger change and writes one
+      // durable Outbox event in the same transaction. Do not enqueue a second
+      // copy manually: that duplicate would be accepted once, then correctly
+      // rejected as stale by the server.
+      final originPendingUpdates = await db.query(
+        "SELECT id,base_version,status,payload FROM sync_queue "
+        "WHERE table_name='beneficiaries' AND record_id=? AND status='pending' "
+        "ORDER BY id",
+        args: [originPartyId],
+      );
+      expect(originPendingUpdates, hasLength(1),
+          reason: 'يجب أن ينتج تعديل الجهاز A حدث Outbox واحداً فقط');
+      expect(originPendingUpdates.single['base_version'], originBaseVersion);
+      await originSync.push();
+      final originUpdateStatus = await db.query(
+        "SELECT status FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
+        args: [originPartyId],
+      );
+      final originDebug = await newClient().get(
+        '/__test/sync-debug?entity_key=beneficiaries:$originGlobalId',
+      );
+      expect(originUpdateStatus.single['status'], 'acknowledged',
+          reason: 'يجب قبول تعديل الجهاز A قبل اختبار تعديل الجهاز B القديم. '
+              'baseVersion=$originBaseVersion; localVersion=$originKnownVersionRows; '
+              'queue=$originUpdateStatus; server=$originDebug');
+      final originVersion = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      final winningVersion =
+          (originVersion.single['server_version'] as num).toInt();
+      expect(winningVersion, originBaseVersion + 1);
+
+      // Device B edits the same record from its stale v1 copy.
+      await db.close();
+      await databaseFactory.setDatabasesPath(peer.path);
+      await db.db;
+      final peerSharedParty = (await db.query(
+        'beneficiaries',
+        where: 'name=?',
+        whereArgs: ['P0 peer offline then reconnect'],
+      )).single;
+      final peerSharedPartyId = (peerSharedParty['id'] as num).toInt();
+      final peerKnownVersionRows = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(peerKnownVersionRows, hasLength(1));
+      final peerBaseVersion =
+          (peerKnownVersionRows.single['server_version'] as num).toInt();
+      expect(peerBaseVersion, lessThan(winningVersion),
+          reason: 'يجب أن يحتفظ الجهاز B بنسخة أقدم من تعديل الجهاز A');
+      await db.update(
+        'beneficiaries',
+        {'name': 'P0 stale edit from device B'},
+        'id=?',
+        [peerSharedPartyId],
+      );
+      // The database transaction already creates the durable Outbox event.
+      // Assert its version instead of enqueueing a duplicate conflict event.
+      final peerPendingUpdates = await db.query(
+        "SELECT event_id,base_version,status,payload FROM sync_queue "
+        "WHERE table_name='beneficiaries' AND record_id=? AND status='pending' "
+        "ORDER BY id",
+        args: [peerSharedPartyId],
+      );
+      expect(peerPendingUpdates, hasLength(1),
+          reason: 'يجب أن ينتج تعديل الجهاز B حدث Outbox واحداً فقط');
+      expect(peerPendingUpdates.single['base_version'], peerBaseVersion);
+      await peerSync.push();
+      final conflictRow = (await db.query(
+        "SELECT event_id,status,base_version,conflict_version,last_error,payload FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
+        args: [peerSharedPartyId],
+      )).single;
+      final peerConflictDebug = await newClient().get(
+        '/__test/sync-debug?entity_key=beneficiaries:$originGlobalId',
+      );
+      expect(conflictRow['status'], 'conflict',
+          reason: 'يجب رفض تعديل B بإصدار قديم. peerBaseVersion=$peerBaseVersion; '
+              'winningVersion=$winningVersion; queue=$conflictRow; '
+              'server=$peerConflictDebug');
+      expect(conflictRow['conflict_version'], winningVersion);
+      expect('${conflictRow['last_error']}', contains('تعارض'));
+
+      // The winning event reaches B, but cannot overwrite B's unsaved edit.
+      await peerSync.pull();
+      expect(await peerSync.applyInbox(), 0);
+      final heldLocalValue = await db.query(
+        'beneficiaries',
+        columns: ['name'],
+        where: 'id=?',
+        whereArgs: [peerSharedPartyId],
+      );
+      expect(heldLocalValue.single['name'], 'P0 stale edit from device B');
+      final inboxConflict = await db.query(
+        "SELECT status FROM sync_inbox WHERE entity_type='beneficiaries' AND entity_key=? ORDER BY server_sequence DESC LIMIT 1",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(inboxConflict.single['status'], 'conflict');
+
+      // Explicitly merge the local intent with the winning server version.
+      await peerSync.resolveConflict(
+        conflictRow['event_id'] as String,
+        resolvedPayload: {
+          '_global_id': originGlobalId,
+          'name': 'P0 merged edit from both devices',
+        },
+      );
+      final mergePendingRows = await db.query(
+        "SELECT event_id,base_version,status FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? AND status='pending'",
+        args: [peerSharedPartyId],
+      );
+      expect(
+        mergePendingRows,
+        hasLength(1),
+        reason: 'حل التعارض يجب أن ينشئ حدث دمج واحداً فقط دون حدث Outbox تابع من تحديث السجل المحلي',
+      );
+      await peerSync.push();
+      final mergedQueueDebug = await db.query(
+        "SELECT event_id,status,base_version,conflict_version,last_error,payload FROM sync_queue WHERE table_name='beneficiaries' AND record_id=? ORDER BY id DESC LIMIT 1",
+        args: [peerSharedPartyId],
+      );
+      final mergedVersionDebug = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(
+        mergedQueueDebug.single['status'],
+        'acknowledged',
+        reason: 'حدث الدمج لم يُقبل. winningVersion=$winningVersion; '
+            'conflict=$conflictRow; mergedQueue=$mergedQueueDebug; '
+            'localVersion=$mergedVersionDebug; '
+            'payload=${mergedQueueDebug.single['payload']}',
+      );
+
+      // A receives the next version; both clients converge to the explicitly merged value.
+      await db.close();
+      await databaseFactory.setDatabasesPath(origin.path);
+      await db.db;
+      final activeOriginBeneficiaryQueue = await db.query(
+        "SELECT id,event_id,record_id,status,payload FROM sync_queue WHERE table_name='beneficiaries' AND status IN ('pending','sending','conflict') ORDER BY id",
+      );
+      final mergedInboxCount = await originSync.pull();
+      expect(mergedInboxCount, greaterThan(0),
+          reason: 'يجب أن يصل حدث الدمج من الجهاز B إلى Inbox الجهاز A');
+      while (await originSync.applyInbox() > 0) {}
+      final mergedInboxRows = await db.query(
+        "SELECT event_id,server_version,source_device,status,last_error FROM sync_inbox WHERE entity_type='beneficiaries' AND entity_key=? ORDER BY server_sequence",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      final mergedServerVersion = await db.query(
+        "SELECT server_version FROM sync_entity_versions WHERE entity_type='beneficiaries' AND entity_key=?",
+        args: ['beneficiaries:$originGlobalId'],
+      );
+      expect(
+        mergedInboxRows.where((row) => row['server_version'] == winningVersion + 1),
+        hasLength(1),
+        reason: 'يجب أن يصل حدث الدمج بالإصدار ${winningVersion + 1} إلى Inbox الجهاز A؛ الأحداث: $mergedInboxRows',
+      );
+      expect(
+        mergedInboxRows.singleWhere((row) => row['server_version'] == winningVersion + 1)['status'],
+        'applied',
+        reason: 'يجب تطبيق حدث الدمج بالإصدار ${winningVersion + 1} على الجهاز A؛ الأحداث: $mergedInboxRows؛ طابور المستفيدين المحلي النشط: $activeOriginBeneficiaryQueue',
+      );
+      expect(mergedServerVersion.single['server_version'], winningVersion + 1,
+          reason: 'يجب أن يثبت الجهاز A إصدار الدمج بعد استلامه');
+      final convergedOrigin = await db.query(
+        'beneficiaries',
+        columns: ['name'],
+        where: 'id=?',
+        whereArgs: [originPartyId],
+      );
+      expect(convergedOrigin.single['name'], 'P0 merged edit from both devices');
+      await db.close();
+      await databaseFactory.setDatabasesPath(peer.path);
+      await db.db;
+      final convergedPeer = await db.query(
+        'beneficiaries',
+        columns: ['name'],
+        where: 'id=?',
+        whereArgs: [peerSharedPartyId],
+      );
+      expect(convergedPeer.single['name'], 'P0 merged edit from both devices');
+      expect(await db.query('PRAGMA integrity_check').then((r) => r.single.values.single), 'ok');
+      expect(await db.query('PRAGMA foreign_key_check'), isEmpty);
     },
     timeout: const Timeout(Duration(minutes: 3)),
   );

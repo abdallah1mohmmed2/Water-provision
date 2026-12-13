@@ -8,7 +8,12 @@ import 'package:saqia_station/services/diesel_report_columns.dart';
 class InvoiceRepository extends StationRepository {
   final List<Map<String, Object?>> records;
   final String systemType;
-  InvoiceRepository(this.records, {this.systemType = 'solar'});
+  final int standaloneReceipts;
+  InvoiceRepository(this.records, {this.systemType = 'solar', this.standaloneReceipts = 0});
+
+  @override
+  Future<int> invoiceStandaloneReceiptsTotal({DateTime? from, DateTime? to}) async =>
+      standaloneReceipts;
 
   @override
   Future<Map<String, String>> settings() async => {'system_type': systemType};
@@ -104,6 +109,22 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets('invoice delivered card includes independent receipts without duplicating irrigation payments', (tester) async {
+    tester.view.physicalSize = const Size(2200, 2400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repo = InvoiceRepository(
+      [invoice('مستفيد', 'solar', 0)],
+      standaloneReceipts: 2500,
+    );
+    await tester.pumpWidget(MaterialApp(home: InvoicesReportPage(repo, autoSelectPeriod: false)));
+    await tester.pumpAndSettle();
+    expect(find.text('3,500 ريال'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   test('invoice cloud visibility follows solar hybrid and diesel including empty reports', () {
     for (final type in ['solar', 'equivalent_hybrid', 'diesel']) {

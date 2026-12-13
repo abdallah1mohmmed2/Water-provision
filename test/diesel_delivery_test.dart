@@ -44,6 +44,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final app = AppDatabase.instance;
   late Directory folder;
+  late Directory testFolder;
   late StationRepository repo;
   late DieselDeliveryService service;
   late Map<String, int> ids;
@@ -55,8 +56,18 @@ void main() {
     await databaseFactory.setDatabasesPath(folder.path);
   });
   setUp(() async {
+    // Every test gets a private SQLite directory. The Flutter test runner may
+    // execute test cases concurrently; deleting one shared DB file here could
+    // close another test's connection and leave its widget future hanging.
     await app.close();
-    await databaseFactory.deleteDatabase('${folder.path}/saqia_station_v2.db');
+    testFolder = Directory(
+      '${folder.path}/case-${DateTime.now().microsecondsSinceEpoch}',
+    );
+    await testFolder.create();
+    await databaseFactory.setDatabasesPath(testFolder.path);
+    await databaseFactory.deleteDatabase(
+      '${testFolder.path}/saqia_station_v2.db',
+    );
     await app.db;
     repo = StationRepository(app);
     service = DieselDeliveryService(app);
@@ -82,6 +93,12 @@ void main() {
       shares: 1,
     );
     ids = {'beneficiary': beneficiary, 'worker': worker, 'partner': partner};
+  });
+  tearDown(() async {
+    await app.close();
+    if (await testFolder.exists()) {
+      await testFolder.delete(recursive: true);
+    }
   });
   tearDownAll(() async {
     await app.close();
@@ -561,12 +578,17 @@ void main() {
     }
   });
 
-  test('creation stores personal rates and version 34 upgrade preserves records through current schema 42', () async {
-    final b = await repo.createBeneficiary(name: 'معدل مستفيد', dieselLitersPerHour: 5);
+  test('creation stores personal rates and version 34 upgrade preserves records through current schema 48', () async {
+    final b = await repo.createBeneficiary(name: 'معدل مستفيد', dieselLitersPerHour: 5, customSolarHourlyRate: 850, customDieselHourlyRate: 1250);
     final w = await repo.createWorker(name: 'معدل عامل', payType: 'fixed', dieselLitersPerHour: 4.65);
     final p = await repo.createPartner(name: 'معدل شريك', mode: 'shares', shares: 1, dieselLitersPerHour: 4.5);
     for (final entry in {'beneficiaries': b, 'workers': w, 'partners': p}.entries) {
-      expect((await app.query(entry.key, where: 'id=?', whereArgs: [entry.value])).single['diesel_liters_per_hour'], isNotNull);
+      final row = (await app.query(entry.key, where: 'id=?', whereArgs: [entry.value])).single;
+      expect(row['diesel_liters_per_hour'], isNotNull);
+      if (entry.key == 'beneficiaries') {
+        expect(row['custom_solar_hourly_rate'], 850);
+        expect(row['custom_diesel_hourly_rate'], 1250);
+      }
     }
     final db = await app.db;
     for (final table in ['beneficiaries', 'workers', 'partners']) {
@@ -575,7 +597,7 @@ void main() {
     await db.execute('PRAGMA user_version=34');
     await app.close();
     final upgraded = await app.db;
-    expect(await upgraded.getVersion(), 43);
+    expect(await upgraded.getVersion(), 48);
     for (final entry in {'beneficiaries': b, 'workers': w, 'partners': p}.entries) {
       final row = (await app.query(entry.key, where: 'id=?', whereArgs: [entry.value])).single;
       expect(row['diesel_liters_per_hour'], isNull);
@@ -712,7 +734,8 @@ void main() {
         expect(button, findsOneWidget);
         await tester.ensureVisible(button);
         await tester.tap(button);
-        await tester.pumpAndSettle();
+        // The destination page may contain an indeterminate progress indicator.
+        // Do not wait for every animation to settle; wait for the actual form.
         await waitForUi(
           tester,
           () => find.text('الاسم').evaluate().isNotEmpty,
@@ -725,7 +748,13 @@ void main() {
           find.byType(DropdownButtonFormField<int>).first,
         );
         expect(personSelector.initialValue, target);
-        expect(find.text('إضافة تسليم ديزل'), findsOneWidget);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.text('إضافة تسليم ديزل'),
+          ),
+          findsOneWidget,
+        );
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox());
       },

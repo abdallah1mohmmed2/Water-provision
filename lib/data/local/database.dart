@@ -5,6 +5,7 @@ import 'global_identity.dart';
 import 'business_sync_payload.dart';
 import 'package:uuid/uuid.dart';
 import 'package:flutter/foundation.dart';
+import 'package:workmanager/workmanager.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
@@ -17,8 +18,76 @@ class AppDatabase {
   final _irrigationChanges = StreamController<void>.broadcast();
   Stream<void> get irrigationChanges => _irrigationChanges.stream;
   Database? _db;
-  Future<Database> get db async {
-    if (_db != null) return _db!;
+  Future<Database>? _opening;
+  Future<void>? _closing;
+
+  /// Share a single open operation between concurrent UI/background callers.
+  /// The previous getter could launch multiple openDatabase calls while _db was
+  /// still null, then retain a handle closed by a backup/restore operation.
+  Completer<void>? _maintenanceGate;
+
+  Future<Database> get db => _getDatabase(waitForMaintenance: true);
+
+  /// Bypasses the maintenance gate only for the exclusive restore operation.
+  Future<Database> get maintenanceDb => _getDatabase(waitForMaintenance: false);
+
+  Future<Database> _getDatabase({required bool waitForMaintenance}) async {
+    if (waitForMaintenance) {
+      while (_maintenanceGate != null) {
+        await _maintenanceGate!.future;
+      }
+    }
+    final closing = _closing;
+    if (closing != null) await closing;
+    // Maintenance may have started while this caller was awaiting a close.
+    // Re-check before returning or opening a handle.
+    if (waitForMaintenance) {
+      while (_maintenanceGate != null) {
+        await _maintenanceGate!.future;
+      }
+    }
+    final current = _db;
+    if (current != null && current.isOpen) return current;
+
+    final pending = _opening;
+    if (pending != null) return pending;
+
+    final opening = _openDatabase();
+    _opening = opening;
+    try {
+      final opened = await opening;
+      _db = opened;
+      return opened;
+    } finally {
+      if (identical(_opening, opening)) _opening = null;
+    }
+  }
+
+  /// Prevents new app/background callers from opening the database while a
+  /// file-level restore closes and replaces it.
+  Future<T> runExclusiveMaintenance<T>(Future<T> Function() action) async {
+    while (_maintenanceGate != null) {
+      await _maintenanceGate!.future;
+    }
+    final gate = Completer<void>();
+    _maintenanceGate = gate;
+    try {
+      final opening = _opening;
+      if (opening != null) {
+        try {
+          await opening;
+        } catch (_) {
+          // The maintenance action will report any subsequent open failure.
+        }
+      }
+      return await action();
+    } finally {
+      if (identical(_maintenanceGate, gate)) _maintenanceGate = null;
+      if (!gate.isCompleted) gate.complete();
+    }
+  }
+
+  Future<Database> _openDatabase() async {
     if (kIsWeb) {
       databaseFactory = databaseFactoryFfiWeb;
     } else if (defaultTargetPlatform == TargetPlatform.windows ||
@@ -29,9 +98,9 @@ class AppDatabase {
     }
     final dir = await getDatabasesPath();
     final path = p.join(dir, 'saqia_station_v2.db');
-    _db = await openDatabase(
+    return openDatabase(
       path,
-      version: 43,
+      version: 48,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -43,10 +112,21 @@ class AppDatabase {
         // already current while a newer station-scoped table is absent.
         // Repair this idempotently on every open before any repository writes.
         await _ensureStationSettingsSchema(d);
+        await _ensureBeneficiarySourcePriceSchema(d);
+        await _ensureQuickIrrigationSchema(d);
+        await _ensurePartyEntitlementStartDateSchema(d);
         await GlobalIdentity.ensure(d);
       },
     );
-    return _db!;
+  }
+
+  Future<void> _ensurePartyEntitlementStartDateSchema(Database d) async {
+    for (final table in ['workers', 'partners']) {
+      final columns = await d.rawQuery('PRAGMA table_info($table)');
+      if (!columns.any((row) => row['name'] == 'entitlement_start_date')) {
+        await d.execute('ALTER TABLE $table ADD COLUMN entitlement_start_date TEXT');
+      }
+    }
   }
 
   Future<void> _ensureStationSettingsSchema(Database d) async {
@@ -70,6 +150,42 @@ class AppDatabase {
     }
   }
 
+  Future<void> _ensureBeneficiarySourcePriceSchema(Database d) async {
+    final cols = await d.rawQuery('PRAGMA table_info(beneficiaries)');
+    for (final item in const {
+      'custom_solar_hourly_rate': 'INTEGER CHECK(custom_solar_hourly_rate IS NULL OR custom_solar_hourly_rate>=0)',
+      'custom_diesel_hourly_rate': 'INTEGER CHECK(custom_diesel_hourly_rate IS NULL OR custom_diesel_hourly_rate>=0)',
+    }.entries) {
+      if (!cols.any((row) => row['name'] == item.key)) {
+        await d.execute('ALTER TABLE beneficiaries ADD COLUMN ${item.key} ${item.value}');
+      }
+    }
+    final irrigationCols = await d.rawQuery('PRAGMA table_info(irrigations)');
+    for (final item in const {
+      'partner_calculation_amount_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+      'custom_price_profit_margin_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+      'beneficiary_amount_override_enabled_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+      'partner_calculation_override_enabled_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+    }.entries) {
+      if (!irrigationCols.any((row) => row['name'] == item.key)) {
+        await d.execute('ALTER TABLE irrigations ADD COLUMN ${item.key} ${item.value}');
+      }
+    }
+  }
+
+  Future<void> _ensureQuickIrrigationSchema(Database d) async {
+    final columns = await d.rawQuery('PRAGMA table_info(irrigations)');
+    const additions = {
+      'is_quick': 'INTEGER NOT NULL DEFAULT 0',
+      'agreed_hourly_rate_snapshot': 'INTEGER NOT NULL DEFAULT 0',
+    };
+    for (final entry in additions.entries) {
+      if (!columns.any((row) => row['name'] == entry.key)) {
+        await d.execute('ALTER TABLE irrigations ADD COLUMN ${entry.key} ${entry.value}');
+      }
+    }
+  }
+
   @visibleForTesting
   static Future<void> repairStationSettingsSchemaForTest(Database database) =>
       instance._ensureStationSettingsSchema(database);
@@ -81,6 +197,7 @@ class AppDatabase {
       if (s.isNotEmpty) await d.execute(s);
     }
     await _createHelpers(d);
+    await _ensureQuickIrrigationSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await d.execute('CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))');
@@ -96,6 +213,7 @@ class AppDatabase {
     // Repair backups whose user_version is newer than v23 but whose schema
     // is incomplete. This MUST run before v40 writes station_settings.
     await _ensureStationSettingsSchema(d);
+    await _ensureQuickIrrigationSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await _ensureSyncSchema(d);
@@ -650,7 +768,7 @@ class AppDatabase {
       'CREATE TABLE IF NOT EXISTS period_closures (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL, period_start TEXT NOT NULL, period_end TEXT NOT NULL, period_end_exclusive TEXT, closed_at TEXT NOT NULL, closed_by INTEGER NOT NULL, opening_transfer INTEGER NOT NULL DEFAULT 0, close_journal_entry_id INTEGER, net_profit INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT \'locked\', reconciliation_json TEXT, reopened_at TEXT, reopened_by INTEGER, reopen_reason TEXT, reopen_journal_entry_id INTEGER, notes TEXT)',
     );
     await d.execute(
-      "CREATE TABLE IF NOT EXISTS beneficiary_manual_debts (id INTEGER PRIMARY KEY, beneficiary_id INTEGER NOT NULL REFERENCES beneficiaries(id), date TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0), notes TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'posted' CHECK(status IN ('posted','cancelled')), journal_entry_id INTEGER REFERENCES journal_entries(id), created_by INTEGER REFERENCES app_users(id), created_at TEXT NOT NULL, cancelled_at TEXT, cancel_reason TEXT)",
+      "CREATE TABLE IF NOT EXISTS beneficiary_manual_debts (id INTEGER PRIMARY KEY, beneficiary_id INTEGER NOT NULL REFERENCES beneficiaries(id), date TEXT NOT NULL, amount INTEGER NOT NULL CHECK(amount>0), party_owes_station INTEGER NOT NULL DEFAULT 1 CHECK(party_owes_station IN (0,1)), notes TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'posted' CHECK(status IN ('posted','cancelled')), journal_entry_id INTEGER REFERENCES journal_entries(id), created_by INTEGER REFERENCES app_users(id), created_at TEXT NOT NULL, cancelled_at TEXT, cancel_reason TEXT)",
     );
     await d.execute(
       'CREATE INDEX IF NOT EXISTS idx_beneficiary_manual_debts_party_date ON beneficiary_manual_debts(beneficiary_id,date,id)',
@@ -667,6 +785,9 @@ class AppDatabase {
       await d.execute('ALTER TABLE accountant_reconciliation_months ADD COLUMN opening_details TEXT');
     }
     final manualDebtCols = await d.rawQuery('PRAGMA table_info(beneficiary_manual_debts)');
+    if (!manualDebtCols.any((x) => x['name'] == 'party_owes_station')) {
+      await d.execute('ALTER TABLE beneficiary_manual_debts ADD COLUMN party_owes_station INTEGER NOT NULL DEFAULT 1 CHECK(party_owes_station IN (0,1))');
+    }
     if (!manualDebtCols.any((x) => x['name'] == 'cancelled_at')) {
       await d.execute('ALTER TABLE beneficiary_manual_debts ADD COLUMN cancelled_at TEXT');
     }
@@ -684,6 +805,21 @@ class AppDatabase {
       final fields = await d.rawQuery('PRAGMA table_info($table)');
       if (!fields.any((row) => row['name'] == 'diesel_liters_per_hour')) {
         await d.execute('ALTER TABLE $table ADD COLUMN diesel_liters_per_hour REAL CHECK(diesel_liters_per_hour IS NULL OR diesel_liters_per_hour>0)');
+      }
+    }
+
+    // V44: optional beneficiary tariffs plus immutable invoice snapshots.
+    for (final item in const [
+      ['beneficiaries', 'custom_irrigation_price', 'INTEGER CHECK(custom_irrigation_price IS NULL OR custom_irrigation_price>=0)'],
+      ['beneficiaries', 'custom_hourly_rate', 'INTEGER CHECK(custom_hourly_rate IS NULL OR custom_hourly_rate>=0)'],
+      ['partners', 'jerba_number', 'TEXT'],
+      ['workers', 'jerba_number', 'TEXT'],
+      ['irrigations', 'beneficiary_price_mode_snapshot', "TEXT NOT NULL DEFAULT 'station'"],
+      ['irrigations', 'beneficiary_price_value_snapshot', 'INTEGER NOT NULL DEFAULT 0'],
+    ]) {
+      final cols = await d.rawQuery('PRAGMA table_info(${item[0]})');
+      if (!cols.any((row) => row['name'] == item[1])) {
+        await d.execute('ALTER TABLE ${item[0]} ADD COLUMN ${item[1]} ${item[2]}');
       }
     }
 
@@ -1023,6 +1159,96 @@ class AppDatabase {
   Future<int> delete(String table, String where, List<Object?> args) async =>
       transaction((tx) => tx.delete(table, where: where, whereArgs: args));
 
+  /// Clears a backup marker only when both the first-dirty timestamp and
+  /// the latest-mutation revision still match the values captured for upload.
+  /// The revision changes on every business edit without postponing the
+  /// three-hour window, so edits during snapshot/upload cannot be lost.
+  Future<bool> clearBackupDirtyIfUnchanged(
+    String capturedUtc, {
+    String? capturedRevisionUtc,
+  }) async {
+    final database = await db;
+    return database.transaction((tx) async {
+      final rows = await tx.query(
+        'settings',
+        columns: ['value'],
+        where: 'key=?',
+        whereArgs: ['backup_dirty_since_utc'],
+        limit: 1,
+      );
+      if (rows.isEmpty || rows.first['value'] != capturedUtc) return false;
+      if (capturedRevisionUtc != null) {
+        final revisions = await tx.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: ['backup_dirty_revision_utc'],
+          limit: 1,
+        );
+        if (revisions.isEmpty || revisions.first['value'] != capturedRevisionUtc) {
+          return false;
+        }
+      }
+      await tx.delete(
+        'settings',
+        where: 'key=? AND value=?',
+        whereArgs: ['backup_dirty_since_utc', capturedUtc],
+      );
+      if (capturedRevisionUtc != null) {
+        await tx.delete(
+          'settings',
+          where: 'key=? AND value=?',
+          whereArgs: ['backup_dirty_revision_utc', capturedRevisionUtc],
+        );
+      }
+      return true;
+    });
+  }
+
+  /// The central destination has its own revision so a personal Drive success
+  /// can never clear central work, or vice versa.
+  Future<bool> clearCentralBackupDirtyIfUnchanged(
+    String capturedUtc, {
+    String? capturedRevisionUtc,
+  }) async {
+    final database = await db;
+    return database.transaction((tx) async {
+      final rows = await tx.query(
+        'settings',
+        columns: ['value'],
+        where: 'key=?',
+        whereArgs: ['central_backup_dirty_since_utc'],
+        limit: 1,
+      );
+      if (rows.isEmpty || rows.first['value'] != capturedUtc) return false;
+      if (capturedRevisionUtc != null) {
+        final revisions = await tx.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: ['central_backup_revision_utc'],
+          limit: 1,
+        );
+        if (revisions.isEmpty || revisions.first['value'] != capturedRevisionUtc) {
+          return false;
+        }
+      }
+      await tx.delete(
+        'settings',
+        where: 'key=? AND value=?',
+        whereArgs: ['central_backup_dirty_since_utc', capturedUtc],
+      );
+      if (capturedRevisionUtc != null) {
+        await tx.delete(
+          'settings',
+          where: 'key=? AND value=?',
+          whereArgs: ['central_backup_revision_utc', capturedRevisionUtc],
+        );
+      }
+      return true;
+    });
+  }
+
   /// Saves domain mutations and their Outbox events in one SQLite transaction.
   Future<T> transaction<T>(
     Future<T> Function(Transaction tx) action, {
@@ -1032,9 +1258,68 @@ class AppDatabase {
   }) async {
     final database = await db;
     var irrigationChanged = false;
+    var backupBecameDirty = false;
     final committed = await database.transaction((tx) async {
       await tx.delete('sync_change_log');
       final result = await action(tx);
+      final changedRows = await tx.rawQuery("""
+        SELECT 1 FROM sync_change_log
+        WHERE operation!='noop'
+          AND table_name NOT IN ('sync_queue','sync_change_log','sync_entity_versions',
+            'sync_global_identities','audit_logs','backup_records')
+        LIMIT 1
+      """);
+      // A business-data change starts a persistent backup-dirty window. Keep
+      // the first timestamp until a verified cloud upload clears it, so
+      // repeated edits do not postpone the three-hour backup indefinitely.
+      if (changedRows.isNotEmpty) {
+        final dirty = await tx.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: ['backup_dirty_since_utc'],
+          limit: 1,
+        );
+        final changedAt = DateTime.now().toUtc().toIso8601String();
+        if (dirty.isEmpty) {
+          backupBecameDirty = true;
+          await tx.insert('settings', {
+            'key': 'backup_dirty_since_utc',
+            'value': changedAt,
+            'updated_at': changedAt,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+        // Keep a separate pending marker for the central destination. A
+        // successful personal Drive upload must not clear the central queue.
+        final centralDirty = await tx.query(
+          'settings',
+          columns: ['value'],
+          where: 'key=?',
+          whereArgs: ['central_backup_dirty_since_utc'],
+          limit: 1,
+        );
+        if (centralDirty.isEmpty) {
+          await tx.insert('settings', {
+            'key': 'central_backup_dirty_since_utc',
+            'value': changedAt,
+            'updated_at': changedAt,
+          }, conflictAlgorithm: ConflictAlgorithm.ignore);
+        }
+
+        // Revisions advance on EVERY business mutation while first-dirty
+        // timestamps remain stable. This closes the race where an edit during
+        // upload used to be cleared together with the older snapshot.
+        await tx.insert('settings', {
+          'key': 'backup_dirty_revision_utc',
+          'value': changedAt,
+          'updated_at': changedAt,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        await tx.insert('settings', {
+          'key': 'central_backup_revision_utc',
+          'value': changedAt,
+          'updated_at': changedAt,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
       irrigationChanged = (await tx.rawQuery(
         "SELECT 1 FROM sync_change_log WHERE table_name='irrigations' AND operation!='noop' LIMIT 1",
       )).isNotEmpty;
@@ -1139,12 +1424,47 @@ class AppDatabase {
     if (irrigationChanged) {
       _irrigationChanges.add(null);
     }
+    // Schedule the first pending change exactly three hours later. The durable
+    // SQLite marker remains the queue if WorkManager or the network is absent;
+    // a periodic worker is also registered as a safety net on app startup.
+    if (backupBecameDirty && !kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      try {
+        await Workmanager().registerOneOffTask(
+          'saqia-personal-drive-backup-every-3h',
+          'saqia.automatic_personal_drive_backup',
+          initialDelay: const Duration(hours: 3),
+          constraints: Constraints(networkType: NetworkType.connected),
+          existingWorkPolicy: ExistingWorkPolicy.keep,
+          backoffPolicy: BackoffPolicy.exponential,
+          backoffPolicyDelay: const Duration(minutes: 1),
+        );
+      } catch (_) {
+        // Keep the SQLite queue intact; the periodic schedule retries later.
+      }
+    }
     return committed;
   }
   Future<void> close() async {
+    final alreadyClosing = _closing;
+    if (alreadyClosing != null) {
+      await alreadyClosing;
+      return;
+    }
+    final opening = _opening;
+    if (opening != null) {
+      try { await opening; } catch (_) {}
+    }
     final d = _db;
     _db = null;
-    if (d != null) await d.close();
+    if (d == null || !d.isOpen) return;
+
+    final closing = d.close();
+    _closing = closing;
+    try {
+      await closing;
+    } finally {
+      if (identical(_closing, closing)) _closing = null;
+    }
   }
 
   Future<void> auditTx(

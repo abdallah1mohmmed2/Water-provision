@@ -1,11 +1,23 @@
 # خطة التطوير الشاملة — النسخ الاحتياطي السحابي التلقائي والاستعادة
 
 - المستودع: `abdallah1mohmmed2/Water-provision`
-- الفرع الذي أُضيفت إليه هذه الخطة: `feature/app-audio-system`
-- الحالة: **وثيقة تصميم وخطة تنفيذ مستقبلية فقط؛ لم يبدأ تنفيذ النسخ السحابي بهذه الوثيقة.**
+- الفرع الحالي لتطوير النسخ الاحتياطي: `feature/ai-development`
+- الحالة: **الرفع الشخصي التلقائي قائم. أضيف الآن مسار النسخ المركزي UID-only إلى كود الفرع، مع مجلد حساب مشترك بين الأجهزة ومجلد فرعي لنوع المنظومة. نشر Apps Script وبناء APK واختبار الرفع الفعلي ما زالت خطوات تشغيل مطلوبة. واجهة الاستعادة المركزية على جهاز جديد ليست موصولة بعد.**
 - قاعدة التشغيل: SQLite محلية وOffline-First. النسخ السحابي لا يصبح اعتماداً لتشغيل التطبيق.
 - أنواع المنظومة المسموحة: `diesel` و`solar` و`equivalent_hybrid`.
-- **هوية المحطة ونوع المنظومة ثابتان ولا يجوز تغييرهُما أو تجاوز التحقق منهما في النسخ/الاستعادة.**
+- قرار المنتج المعتمد بتاريخ 9 ديسمبر 2026: حساب Firebase هو مجلد الملكية المركزي؛ UID يحدد مجلد الحساب، ونوع المنظومة يحدد المجلد الفرعي. Station UUID بيانات محلية وصفية فقط ولا يُستخدم كشرط وصول أو كشرط للاستعادة.
+- الاستعادة المحلية أو المركزية لا تقارن Station UUID بالجهاز الحالي. تظل فحوص سلامة الملف وSQLite ووجود نوع منظومة صالح قائمة.
+
+
+## قرار التصميم الحالي — 9 ديسمبر 2026 (يتقدم على أي وصف قديم أدناه)
+
+1. كل حساب Firebase له مجلد مستقل: `App_Central_Backups/uid_<UID>/`.
+2. داخل مجلد الحساب توجد مجلدات الأنواع: `diesel` و`solar` و`equivalent_hybrid`.
+3. أي جهاز يسجل الدخول بالحساب نفسه يستخدم مجلد UID نفسه؛ لا نربط النسخ بجهاز ولا نطلب StationBindings.
+4. طلبات الجسر ترسل UID فقط كمعرّف مجلد، ولا ترسل Firebase ID Token ولا تستخدم `FIREBASE_WEB_API_KEY` أو `CENTRAL_BINDINGS_SPREADSHEET_ID`.
+5. لا تستخدم Station UUID للتحقق من صلاحية الاستعادة. يمكن الاحتفاظ به كبيانات وصفية داخل النسخة، لكنه لا يمنع الاستعادة على جهاز آخر.
+6. الاستعادة المحلية تستعيد قاعدة النسخة ونوع منظومتها دون مقارنة بهوية الجهاز أو نوعه الحالي. تبقى فحوص سلامة SQLite والعلاقات وبنية الملف.
+7. لا تُعدّل النسخة الشخصية على Google Drive ضمن هذا القرار؛ التغيير يخص الجسر المركزي ومسارات استعادة SQLite/JSON.
 
 ## 1. الهدف والنتيجة المطلوبة
 
@@ -47,6 +59,30 @@
 - JSON portable backup.
 
 هذه القدرات المحلية تحتاج مراجعة وتوسعة/اختبارات قبل دمجها في نظام Cloud. لا تعِد كتابتها بلا فحص. ولا يعني وجودها أن Google Drive upload، المراقبة، الإصلاح، أو الاستعادة التلقائية على جهاز جديد موجودة.
+
+## 3.1 حالة التنفيذ الحالية وقاعدة النسخ التلقائي (4 ديسمبر 2026)
+
+**ما هو موجود في الشيفرة الآن:**
+- النسخ الشخصي اليدوي إلى Google Drive، باسم ملف عربي وبصيغة مشفرة `.saqia`, مع OAuth محدود `drive.file`.
+- استعادة النسخ الشخصية وفحص هوية المحطة ونوع المنظومة ضمن تدفق الاستعادة المحمي.
+- عند إتمام معاملة SQLite تحمل تغييرات أعمال فعلية، يسجل التطبيق `backup_dirty_since_utc` داخل المعاملة نفسها. لا تُنشأ العلامة لعمليات القراءة أو التغييرات الصامتة أو سجلات المزامنة/النسخ وحدها.
+- يحتفظ التطبيق بأول وقت تغيير غير منسوخ، ولا يعيد ضبطه مع كل تعديل؛ لذلك كثرة العمليات لا تؤجل النسخة بلا نهاية.
+- `AutomaticBackupPolicy` يحدد الاستحقاق بعد مرور 3 ساعات من أول تعديل غير منسوخ، ويمنع النسخ عند عدم وجود علامة تغيّر. توجد اختبارات لهذه الحالات.
+
+**الإكمال الحالي للرفع الشخصي التلقائي:**
+- \`lib/services/automatic_drive_backup.dart\` يسجل مهمة Android WorkManager دورية كل 3 ساعات، مع شرط اتصال الإنترنت. يضيف فحصًا فوريًا عند تفعيل الميزة.
+- التفعيل يتطلب اختيار المستخدم لحساب Google ومنح \`drive.file\`، وتعيين كلمة مرور النسخة؛ تحفظ كلمة المرور في \`flutter_secure_storage\` على الجهاز فقط، ولا تحفظ في SQLite أو ترفع إلى Drive. يجب على المستخدم الاحتفاظ بها لاستعادة النسخة على جهاز آخر.
+- عامل الخلفية يقرأ \`backup_dirty_since_utc\`، ولا يرفع عند عدم وجود تغيير أو قبل مرور 3 ساعات. عند انقطاع الشبكة تبقى علامة التغيير في SQLite وتؤجل WorkManager المهمة حتى يتوفر الاتصال؛ وتُعاد محاولة فشل النقل وفق سياسة WorkManager.
+- بعد نجاح الرفع، يحذف العامل العلامة فقط إذا بقيت مطابقة لوقت التغيير الذي التقطه قبل النسخ؛ أي تعديل جديد أثناء الرفع يبقى في الطابور.
+- تعرض شاشة النسخ حالة التفعيل وآخر نجاح أو سبب الحاجة إلى إعادة ربط Drive.
+
+**حدود التشغيل:** Android WorkManager يضمن جدولة دائمة بعد إعادة تشغيل التطبيق/الجهاز لكنه best-effort؛ قد يؤخر Doze أو قيود الشركة المصنعة التنفيذ عن الموعد الدقيق. لا يمكن للنسخ التلقائي تجاوز انتهاء موافقة Google أو الحاجة إلى تفاعل المستخدم؛ تظهر الحالة ويجب إعادة ربط Drive من داخل التطبيق.
+
+**ما لم يكتمل بعد:**
+- كود الرفع المركزي عبر Apps Script أصبح موجودًا على فرع التطوير ويستخدم UID فقط، لكن لم يتم نشر نسخة Apps Script الجديدة أو اختبارها على Drive بعد.
+- واجهة استعادة النسخة المركزية على جهاز جديد، والتحقق السحابي المستقل من سلامة الملف بعد الرفع، ما زالت مراحل لاحقة.
+
+**قاعدة المنتج المعتمدة:** لا رفع بلا تعديل؛ بعد أول تعديل غير منسوخ تُسجل مهمة مؤجلة 3 ساعات. يبقى الاستحقاق محفوظًا عند انقطاع الإنترنت أو إغلاق التطبيق، ويُصفّر فقط بعد تأكيد رفع نسخة صحيحة. وإذا طرأ تعديل أثناء إنشاء/رفع النسخة، فلا يمسح نجاح النسخة علامة التعديل الأحدث. WorkManager قد يؤخر التنفيذ بسبب قيود النظام.
 
 ## 4. البنية المقترحة
 
@@ -407,10 +443,73 @@ Required before release (unit + integration + CI; Android device tests for backg
 - All CI workflows pass on the exact release commit and APK artifact verified.
 - This plan document updated with implementation progress and links to code/tests/CI; separate implementation ledger entries created for each phase.
 
-## 21. Recommended order and immediate next step
+## 21. Approved implementation order and decision log
 
-Do not start with Google Drive upload first. The safe sequence is:
+### قرار التنفيذ المعتمد — 2026-12-03
 
-**Phase 0 audit → local snapshot/encryption/identity foundation → user Drive → central backend/owner Drive → scheduler/repair → auto restore → retention/monitoring → release.**
+- يبدأ التنفيذ بوجهة **Google Drive الشخصية للمستخدم**، ثم تضاف الوجهة المركزية بعد ثبات الرفع والاستعادة الشخصية.
+- نبني من البداية عقداً موحداً متعدد الوجهات (Destination interface + حالة مستقلة لكل وجهة)، بحيث تكون الوجهة المركزية إضافة لا إعادة كتابة.
+- لا نطلق الوجهتين معاً في أول مرحلة؛ ذلك يضاعف متغيرات OAuth والصلاحيات والفشل ويصعب تحديد مصدر الخلل.
+- المرشح الأول للخادم المركزي هو **Google Apps Script** بدلاً من اعتماد Cloud Run مسبقاً. لم يُحسم نشره بعد؛ يمر باختبار حدود التنفيذ والحصص، حجم النسخ ورفع الملفات، المصادقة، وعزل المحطات. إذا فشل في المتطلبات، نقارن ببديل قبل أي نشر.
+- لا يتطلب رفع النسخة الشخصية خادماً مركزياً في مرحلته الأولى؛ الخادم مطلوب لاحقاً لإدارة وجهة المالك المركزية وربط المحطة والتحقق من الصلاحيات ومفتاح الاستعادة وفق التصميم الأمني.
 
-The first implementation task should be Phase 0: audit current branch's backup, station identity/type, authentication, isolation, DB schema, and Android background scheduling. It must produce a precise file-level plan and tests before code changes. This document is planning/specification only.
+### ترتيب التنفيذ
+
+**تدقيق Phase 0 (مكتمل كمراجعة مصدر موثقة، وليس اختبار تشغيل) → أساس الهوية واللقطة المحلية الآمنة → Google Drive المستخدم → اختبار أجهزة وOAuth → خدمة مركزية Apps Script (بعد التحقق) → الجدولة والإصلاح → الاستعادة التلقائية → الاحتفاظ والمراقبة → الإطلاق.**
+
+### بوابة البداية التالية
+
+قبل كتابة كود Drive، نراجع ونختبر أساس `BackupService` الحالي ونحدد الملفات/الاختبارات المطلوبة لإضافة: snapshot آمنة دون إرباك قاعدة SQLite العاملة، manifest ثابت، ربط backup بهوية المحطة والنوع، وحزمة قابلة للتحقق. لا نكرر وظائف النسخ المحلية الموجودة ولا نضع OAuth أو أسراراً في التطبيق أو المستودع.
+
+### سجل التنفيذ
+
+- **Phase 0:** تمت مراجعة المصدر وتوثيق الهوية والمصادقة والخادم وقاعدة البيانات وجدولة Android في `docs/PHASE_0_BACKUP_RESTORE_AUDIT.md`، commit `46c0a0c0b6d48104dbcb11074ba3d48cfc85ba5b`. لم تُنفذ اختبارات تشغيلية أو مراجعة إعدادات Google Cloud/النشر بعد.
+- **المرحلة الحالية:** اعتماد التدرج الشخصي ثم المركزي، وتثبيت Apps Script كمرشح أول مشروط، وتحديد بوابة فحص أساس النسخة المحلية.
+- هذا السجل لا يعني أن رفع Drive أو النسخ المركزي أو الاستعادة التلقائية قد نُفذت.
+
+
+## 22. تنفيذ أساس الهوية والـ Manifest — 2026-12-03
+
+- أضيفت خدمة `lib/services/station_backup_identity.dart` لتثبيت UUID محلي ثابت في إعداد SQLite `backup_station_uuid`.
+- أصبح snapshot النسخة يحتوي جدول `backup_manifest` بهوية المحطة والنوع ووقت UTC وإصدار قاعدة البيانات ومعرّف نسخة فريد.
+- التحقق من النسخة يراجع اكتمال manifest واتساق نوع المنظومة، ويقارن UUID المتوقع عند إنشاء النسخة.
+- أضيف اختبار تكامل يفحص manifest وهوية المحطة داخل ملف النسخة.
+- تفاصيل التنفيذ وحدوده الأمنية في `docs/BACKUP_PHASE_1_IDENTITY_MANIFEST.md`. هذا UUID محلي وليس بعدُ binding موثوقاً من الخادم؛ لم يُنفذ Drive أو OAuth أو تشفير الحزمة.
+
+## 23. Phase 2 — Personal Google Drive backup first implementation (2026-12-03)
+
+**Status: implementation committed; CI and real Google OAuth/Drive operation remain pending verification. This is an on-demand first slice, not automatic cloud backup completion.**
+
+### Delivered in source
+- Google sign-in 7.x uses the Web OAuth client already present in the Android Firebase config; user-facing actions request only the narrow drive.file scope.
+- PersonalDriveApi uses Drive REST through the existing HTTP dependency. It creates/reuses an app-owned folder, streams a resumable upload, and queries the newest backup scoped to the current station UUID.
+- A portable encrypted container is created before upload. Format v1 uses AES-256-GCM authenticated chunks (1 MiB), PBKDF2-HMAC-SHA256 (310,000 iterations), a fresh salt and nonce per chunk, and authenticated header fields for station UUID/type/total length. The passphrase must be at least 12 characters. Manual upload asks each time; auto mode stores it in device secure storage only, and users must retain it for cross-device restore.
+- Backup screen provides user-triggered Drive upload, download-and-restore of the latest backup for the same station UUID, and Google authorization disconnect. Existing local snapshot/SQLite validation and rollback remain in use.
+- The Drive file is an encrypted .saqia package; raw SQLite is not uploaded.
+
+### Scope and limitations
+- Manual upload/restore remains available. Automatic personal Drive backup is now implemented on the development branch with a durable SQLite dirty marker, a delayed WorkManager task, network constraints, and WorkManager retry for transport failures. It still requires explicit first-time user setup and valid Google authorization. Repair/retention, central owner Drive, Apps Script, and automatic recovery for a newly installed device are not implemented.
+- Restore currently requires the current local station UUID and system type to match. New-device recovery must wait for trusted station registration/binding; do not bypass this check or accept a station UUID from an arbitrary downloaded file.
+- The user must keep the backup passphrase separately. Losing it makes the encrypted file unrecoverable.
+- OAuth approval, upload/download, account revocation, and restore must be exercised on the user's Android device. CI compilation/tests alone cannot prove the Google account flow works.
+
+### Implementation files
+- lib/services/personal_drive_backup_service.dart
+- lib/services/backup_encryption_service.dart
+- lib/features/app.dart
+- pubspec.yaml
+- test/personal_drive_backup_service_test.dart
+- test/backup_encryption_service_test.dart
+
+
+
+## 24. Apps Script central bridge client — implementation added (2026-12-04)
+
+- Added `CentralAppsScriptBackupApi` targeting the deployed Apps Script endpoint configured for this station build.
+- The client uploads the already-encrypted `.saqia` package as opaque bytes (Base64 JSON); it does not send plaintext SQLite or the encryption password.
+- Request fields match the bridge contract: Firebase ID token, stable station UUID, immutable `systemType`, and fixed `base_snapshot.saqia` filename. Apps Script stores the object under the authenticated Firebase UID / station UUID / system type folders.
+- The local database now maintains a separate `central_backup_dirty_since_utc` marker. Personal Drive success cannot acknowledge or erase the central queue. Central marker clears only after the bridge returns success and a file ID/size check, and only if no newer business mutation changed the marker.
+- The existing Android WorkManager 3-hour, network-constrained backup worker attempts both destinations independently using the same encrypted snapshot. Central-only pending work can be retried after the personal marker has cleared; the backup screen displays the last successful central upload.
+- Added protocol tests for request metadata/encoded payload, unsupported system type, and rejected bridge response.
+- **Verification status:** GitHub Actions analyze and APK build are running against the current branch commit; do not install/release until both complete successfully. A successful CI run verifies compilation/tests only, not real Apps Script upload or restore on the user's device.
+- **Remaining runtime gate:** Confirm the deployed Apps Script version is updated to the revised `Code.gs` contract (POST `action`, `stationUuid`, `systemType`, `fileBase64`), sign in to the station's Firebase account, and perform one real central upload. Base64 request size/quota limits still need measurement with the station's actual encrypted backup size. The central bridge is upload-only in this phase; central restore/new-device recovery remains a separate protected step.

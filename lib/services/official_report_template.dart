@@ -43,6 +43,12 @@ class OfficialReportTemplate {
   static const PdfColor tableHeaderBg = PdfColor.fromInt(0xFFC5D5E4);
   static const PdfColor innerBoxBg = PdfColor.fromInt(0xFFF5F5F5);
 
+  // Shared typography baseline: every PDF report uses the same readable
+  // table size as the Global Financial Report.
+  static const double standardTableFontSize = 11.5;
+  static const double standardTableVerticalPadding = 6.0;
+  static const bool standardLargeText = true;
+
   static Future<pw.Font> _loadFont(String assetPath) async {
     final data = await rootBundle.load(assetPath);
     return pw.Font.ttf(data);
@@ -63,13 +69,14 @@ class OfficialReportTemplate {
     List<String>? footerTotalRow,
     List<OfficialReportTableSection> additionalSections = const [],
     Uint8List? emblemImageBytes,
-    String thirdSignatureLabel = 'الاعتماد والختم: ....................',
+    String thirdSignatureLabel = 'اعتماد وتوقيع مدير المحطة: ....................',
     String? fileName,
     int minTableRows = 7,
     PdfPageFormat pageFormat = PdfPageFormat.a4,
     int preferredRowsPerPage = 30,
     bool printAfterGenerate = true,
     bool cardsOnly = false,
+    bool largeText = standardLargeText,
   }) async {
     if (columns.isEmpty && !cardsOnly) {
       throw ArgumentError.value(columns, 'columns', 'يجب توفير عمود واحد على الأقل.');
@@ -84,9 +91,10 @@ class OfficialReportTemplate {
     while (normalizedRows.length < minTableRows) {
       normalizedRows.add(List<String>.filled(columns.length, ''));
     }
-    final density = preferredRowsPerPage.clamp(1, 40).toInt();
-    final cellFontSize = density >= 26 ? 7.5 : density >= 16 ? 8.2 : 9.0;
-    final cellVerticalPadding = density >= 26 ? 2.5 : density >= 16 ? 3.5 : 5.0;
+    // Retain preferredRowsPerPage for existing callers, but never let a
+    // report-specific density setting shrink its font below the shared size.
+    final cellFontSize = standardTableFontSize;
+    final cellVerticalPadding = standardTableVerticalPadding;
 
     final arabicFont = await _loadFont(
       'assets/fonts/NotoNaskhArabic-Regular.ttf',
@@ -157,13 +165,18 @@ class OfficialReportTemplate {
         footer: (context) => pw.Container(
           alignment: pw.Alignment.center,
           padding: const pw.EdgeInsets.only(top: 6),
-          child: pw.Text(
-            'صفحة ${context.pageNumber} / ${context.pagesCount}',
-            style: pw.TextStyle(
-              font: arabicFont,
-              fontSize: 8,
-              color: PdfColors.grey700,
-            ),
+          child: pw.Column(
+            mainAxisSize: pw.MainAxisSize.min,
+            children: [
+              pw.Text(
+                'صفحة ${context.pageNumber} / ${context.pagesCount}',
+                style: pw.TextStyle(
+                  font: arabicFont,
+                  fontSize: largeText ? 9 : 8,
+                  color: PdfColors.grey700,
+                ),
+              ),
+            ],
           ),
         ),
         theme: pw.ThemeData.withFont(
@@ -182,6 +195,7 @@ class OfficialReportTemplate {
             attachments: localizeCurrency(attachments),
             emblemBytes: defaultEmblemBytes,
             boldFont: arabicBold,
+            largeText: largeText,
           ),
           pw.SizedBox(height: 14),
           pw.Center(
@@ -190,14 +204,14 @@ class OfficialReportTemplate {
               textAlign: pw.TextAlign.center,
               style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                 font: arabicBold,
-                fontSize: 18,
+                fontSize: largeText ? 21 : 19,
                 color: PdfColors.black,
               ),
             ),
           ),
           pw.SizedBox(height: 14),
           if (localizedBoxes.isNotEmpty) ...[
-            _buildStatsGrid(localizedBoxes, arabicFont, arabicBold),
+            _buildStatsGrid(localizedBoxes, arabicFont, arabicBold, largeText: largeText),
             pw.SizedBox(height: 18),
           ],          if (!cardsOnly) _buildOfficialTable(
               columns: localizedColumns,
@@ -210,13 +224,13 @@ class OfficialReportTemplate {
             ),
 if (!cardsOnly) ...localizedSections.expand((section) => [
             pw.SizedBox(height: 12),
-            pw.Text(section.title, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicBold, fontSize: 14)),
+            pw.Text(section.title, textDirection: pw.TextDirection.rtl, style: pw.TextStyle(font: arabicBold, fontSize: largeText ? 16.5 : 15)),
             pw.SizedBox(height: 6),
             _buildOfficialTable(columns: section.columns, rows: section.rows.map((row) => _fitRow(row, section.columns.length)).toList(), footerRow: null, font: arabicFont, boldFont: arabicBold, cellFontSize: cellFontSize, cellVerticalPadding: cellVerticalPadding),
           ]),
           if (!cardsOnly) pw.SizedBox(height: 35),
           if (!cardsOnly)
-            _buildOfficialSignatures(arabicBold, thirdLabel: localizeCurrency(thirdSignatureLabel)),
+            _buildOfficialSignatures(arabicBold, managerName: stationSettings['manager_name'] ?? '', thirdLabel: localizeCurrency(thirdSignatureLabel), largeText: largeText),
         ],
       ),
     );
@@ -251,8 +265,9 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     required String attachments,
     required Uint8List? emblemBytes,
     required pw.Font boldFont,
+    required bool largeText,
   }) {
-    final headerTextStyle = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10);
+    final headerTextStyle = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: largeText ? 12 : 11);
 
     pw.Widget headerColumn(List<String> lines) => pw.Expanded(
           child: pw.Column(
@@ -295,7 +310,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                     textAlign: pw.TextAlign.center,
                     style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                       font: boldFont,
-                      fontSize: 8,
+                      fontSize: 9,
                       color: PdfColors.grey700,
                     ),
                   ),
@@ -314,8 +329,9 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
   static pw.Widget _buildStatsGrid(
     List<StatBoxData> boxes,
     pw.Font font,
-    pw.Font boldFont,
-  ) {
+    pw.Font boldFont, {
+    required bool largeText,
+  }) {
     final widgets = <pw.Widget>[];
     for (var i = 0; i < boxes.length; i += 3) {
       final chunk = boxes.skip(i).take(3).toList();
@@ -329,7 +345,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                 if (j > 0) pw.SizedBox(width: 12),
                 pw.Expanded(
                   child: j < chunk.length
-                      ? _buildSingleStatCard(chunk[j], font, boldFont)
+                      ? _buildSingleStatCard(chunk[j], font, boldFont, largeText: largeText)
                       : pw.SizedBox(),
                 ),
               ],
@@ -344,8 +360,9 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
   static pw.Widget _buildSingleStatCard(
     StatBoxData data,
     pw.Font font,
-    pw.Font boldFont,
-  ) {
+    pw.Font boldFont, {
+    required bool largeText,
+  }) {
     final bgColor = data.isBlueTint ? blueCardBg : greyCardBg;
     final borderColor = data.isBlueTint ? blueBorder : greyBorder;
     final cardHeight = data.isLarge ? 76.0 : 60.0;
@@ -376,7 +393,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   maxLines: 2,
                   style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                     font: boldFont,
-                    fontSize: data.isLarge ? 9 : 9.5,
+                    fontSize: largeText ? (data.isLarge ? 11 : 11.5) : (data.isLarge ? 10 : 10.5),
                     height: 1.15,
                   ),
                 ),
@@ -394,7 +411,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   fit: pw.BoxFit.scaleDown,
                   child: pw.Text(
                     data.value,
-                    style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10),
+                    style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 11),
                   ),
                 ),
               ),
@@ -415,7 +432,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
             ),
             child: pw.Text(
               data.number,
-              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 9),
+              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: largeText ? 11 : 10),
             ),
           ),
         ),
@@ -541,17 +558,30 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
 
   static pw.Widget _buildOfficialSignatures(
     pw.Font boldFont, {
+    required String managerName,
     required String thirdLabel,
+    required bool largeText,
   }) {
-    final style = pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: 10.5);
+    final style = pw.TextStyle(
+      fontFallback: [pw.Font.helvetica()],
+      font: boldFont,
+      fontSize: largeText ? 12.5 : 11.5,
+    );
+    final reviewer = managerName.trim().isEmpty
+        ? 'مراجعة المدير: ....................'
+        : 'مراجعة المدير: ${managerName.trim()}';
     return pw.Row(
       crossAxisAlignment: pw.CrossAxisAlignment.start,
       children: [
         pw.Expanded(
-          child: pw.Text('إعداد: ....................', style: style),
+          child: pw.Text('إعداد تطبيق منظومة.', style: style),
         ),
         pw.Expanded(
-          child: pw.Text('المراجعة: ....................', style: style),
+          child: pw.Text(
+            reviewer,
+            textDirection: pw.TextDirection.rtl,
+            style: style,
+          ),
         ),
         pw.Expanded(
           child: pw.Text(thirdLabel, style: style),

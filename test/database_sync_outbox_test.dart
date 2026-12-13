@@ -7,6 +7,7 @@ import 'package:saqia_station/services/sync_service.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:sqflite/sqflite.dart';
 
 import 'package:saqia_station/data/local/database.dart';
 import 'package:saqia_station/data/repositories/repositories.dart';
@@ -94,6 +95,84 @@ void main() {
     await database.delete('partners', "name LIKE 'SYNC-TEST-PREVIOUS-DEBT-%'", const []);
     await database.delete('beneficiaries', "name LIKE 'SYNC-TEST-%'", const []);
     await database.delete('sync_queue', '1=1', const []);
+  });
+
+  test('backup dirty revisions retain edits made while an older snapshot uploads', () async {
+    await database.delete(
+      'settings',
+      "key IN ('backup_dirty_since_utc','backup_dirty_revision_utc','central_backup_dirty_since_utc','central_backup_revision_utc')",
+      const [],
+    );
+    final now = DateTime.now().toIso8601String();
+    final id = await database.insert('beneficiaries', {
+      'name': 'SYNC-TEST-backup-revision',
+      'status': 'active',
+      'created_at': now,
+      'updated_at': now,
+    });
+
+    final dirty = await database.query(
+      'settings',
+      columns: ['value'],
+      where: 'key=?',
+      whereArgs: ['backup_dirty_since_utc'],
+      limit: 1,
+    );
+    final firstRevision = await database.query(
+      'settings',
+      columns: ['value'],
+      where: 'key=?',
+      whereArgs: ['backup_dirty_revision_utc'],
+      limit: 1,
+    );
+    expect(dirty, isNotEmpty);
+    expect(firstRevision, isNotEmpty);
+
+    await Future<void>.delayed(const Duration(milliseconds: 2));
+    await database.update(
+      'beneficiaries',
+      {'phone': '777000222', 'updated_at': DateTime.now().toIso8601String()},
+      'id=?',
+      [id],
+    );
+
+    final latestRevision = await database.query(
+      'settings',
+      columns: ['value'],
+      where: 'key=?',
+      whereArgs: ['backup_dirty_revision_utc'],
+      limit: 1,
+    );
+    expect(latestRevision, isNotEmpty);
+    expect(latestRevision.single['value'], isNot(firstRevision.single['value']));
+
+    final clearedOldSnapshot = await database.clearBackupDirtyIfUnchanged(
+      dirty.single['value'] as String,
+      capturedRevisionUtc: firstRevision.single['value'] as String,
+    );
+    expect(clearedOldSnapshot, isFalse);
+    expect(
+      await database.query(
+        'settings',
+        where: 'key=?',
+        whereArgs: ['backup_dirty_since_utc'],
+      ),
+      isNotEmpty,
+    );
+
+    final clearedLatestSnapshot = await database.clearBackupDirtyIfUnchanged(
+      dirty.single['value'] as String,
+      capturedRevisionUtc: latestRevision.single['value'] as String,
+    );
+    expect(clearedLatestSnapshot, isTrue);
+    expect(
+      await database.query(
+        'settings',
+        where: 'key=?',
+        whereArgs: ['backup_dirty_since_utc'],
+      ),
+      isEmpty,
+    );
   });
 
   test('create, update and delete writes each create an atomic outbox event', () async {
@@ -762,6 +841,29 @@ void main() {
       await tx.delete('sync_queue', where: 'table_name=? AND record_id=?', whereArgs: ['downtime_records', id]);
       await tx.delete('sync_global_identities', where: 'table_name=? AND local_id=?', whereArgs: ['downtime_records', id]);
     }, captureSync: false);
+  });
+
+
+  test('backup dirty marker clears only for the uploaded snapshot timestamp', () async {
+    const first = '2026-12-04T10:00:00.000Z';
+    const newer = '2026-12-04T11:00:00.000Z';
+    await database.insert(
+      'settings',
+      {'key': 'backup_dirty_since_utc', 'value': first, 'updated_at': first},
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+    expect(await database.clearBackupDirtyIfUnchanged('not-the-captured-value'), isFalse);
+    expect(
+      (await database.query('settings', where: 'key=?', whereArgs: ['backup_dirty_since_utc'])).single['value'],
+      first,
+    );
+    await database.update('settings', {'value': newer, 'updated_at': newer}, 'key=?', ['backup_dirty_since_utc']);
+    expect(await database.clearBackupDirtyIfUnchanged(first), isFalse);
+    expect(
+      (await database.query('settings', where: 'key=?', whereArgs: ['backup_dirty_since_utc'])).single['value'],
+      newer,
+    );
+    expect(await database.clearBackupDirtyIfUnchanged(newer), isTrue);
   });
 
 }

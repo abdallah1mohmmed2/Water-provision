@@ -912,6 +912,107 @@ class MainActivity : FlutterFragmentActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "saqia/app_shortcut")
+            .setMethodCallHandler { call, result ->
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                    result.error("SHORTCUT_UNSUPPORTED", "تتطلب اختصارات الشاشة الرئيسية Android 8 أو أحدث", null)
+                    return@setMethodCallHandler
+                }
+                val preferences = getSharedPreferences("saqia_home_shortcut", MODE_PRIVATE)
+                val shortcutId = "saqia_custom_home_shortcut"
+                val customIconFile = File(filesDir, "saqia_home_shortcut_icon.png")
+
+                fun submitShortcut(label: String): Boolean {
+                    val shortcutManager = getSystemService(android.content.pm.ShortcutManager::class.java)
+                        ?: return false
+                    if (!shortcutManager.isRequestPinShortcutSupported) return false
+                    val launchIntent = Intent(this, MainActivity::class.java).apply {
+                        action = Intent.ACTION_MAIN
+                        addCategory(Intent.CATEGORY_LAUNCHER)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    val iconBitmap = if (customIconFile.isFile) {
+                        android.graphics.BitmapFactory.decodeFile(customIconFile.absolutePath)
+                    } else null
+                    val icon = if (iconBitmap != null) {
+                        android.graphics.drawable.Icon.createWithBitmap(iconBitmap)
+                    } else {
+                        android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher)
+                    }
+                    val shortcut = android.content.pm.ShortcutInfo.Builder(this, shortcutId)
+                        .setShortLabel(label.take(10))
+                        .setLongLabel(label)
+                        .setIcon(icon)
+                        .setIntent(launchIntent)
+                        .build()
+                    val accepted = if (shortcutManager.pinnedShortcuts.any { it.id == shortcutId }) {
+                        shortcutManager.updateShortcuts(listOf(shortcut))
+                    } else {
+                        shortcutManager.requestPinShortcut(shortcut, null)
+                    }
+                    if (accepted) preferences.edit().putString("label", label).apply()
+                    return accepted
+                }
+
+                when (call.method) {
+                    "getShortcutLabel" -> {
+                        val defaultLabel = applicationInfo.loadLabel(packageManager).toString()
+                        result.success(preferences.getString("label", defaultLabel) ?: defaultLabel)
+                    }
+                    "getShortcutIcon" -> {
+                        result.success(if (customIconFile.isFile) customIconFile.readBytes() else null)
+                    }
+                    "setShortcutLabel" -> {
+                        val label = call.argument<String>("label")?.trim()
+                        if (label.isNullOrEmpty() || label.length > 40) {
+                            result.error("INVALID_SHORTCUT_LABEL", "اسم الاختصار يجب أن يكون بين حرف واحد و40 حرفًا", null)
+                            return@setMethodCallHandler
+                        }
+                        result.success(submitShortcut(label))
+                    }
+                    "setShortcutIcon" -> {
+                        val bytes = call.argument<ByteArray>("imageBytes")
+                        if (bytes == null || bytes.isEmpty() || bytes.size > 8 * 1024 * 1024) {
+                            result.error("INVALID_SHORTCUT_ICON", "الصورة غير صالحة أو أكبر من 8 ميجابايت", null)
+                            return@setMethodCallHandler
+                        }
+                        val source = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (source == null) {
+                            result.error("INVALID_SHORTCUT_ICON", "تعذر قراءة الصورة المختارة", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val side = minOf(source.width, source.height)
+                            val square = android.graphics.Bitmap.createBitmap(
+                                source,
+                                (source.width - side) / 2,
+                                (source.height - side) / 2,
+                                side,
+                                side
+                            )
+                            val normalized = android.graphics.Bitmap.createScaledBitmap(square, 384, 384, true)
+                            val saved = customIconFile.outputStream().use { output ->
+                                normalized.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output)
+                            }
+                            if (normalized !== square) normalized.recycle()
+                            if (square !== source) square.recycle()
+                            if (!saved) {
+                                result.error("ICON_SAVE_FAILED", "تعذر حفظ صورة الأيقونة", null)
+                                return@setMethodCallHandler
+                            }
+                        } catch (error: Exception) {
+                            result.error("ICON_PROCESS_FAILED", error.message ?: "تعذر تجهيز الصورة", null)
+                            return@setMethodCallHandler
+                        } finally {
+                            if (!source.isRecycled) source.recycle()
+                        }
+                        val defaultLabel = applicationInfo.loadLabel(packageManager).toString()
+                        val label = preferences.getString("label", defaultLabel) ?: defaultLabel
+                        result.success(submitShortcut(label))
+                    }
+                    else -> result.notImplemented()
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channel).setMethodCallHandler { call, result ->
             if (call.method == "openNotificationSettings") {
                 val settingsIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
