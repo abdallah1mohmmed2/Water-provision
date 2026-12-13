@@ -3577,6 +3577,9 @@ class AccountingService {
     required DateTime start,
     required DateTime end,
     int? cloudMinutesOverride,
+    int? beneficiaryAmountOverride,
+    int? partnerCalculationAmount,
+    bool updateAmountOverrides = false,
     int? userId,
     Future<void> Function(Transaction tx)? beforeChange,
   }) async {
@@ -3806,38 +3809,54 @@ class AccountingService {
                   : oldBaseWater;
       // A manually entered beneficiary amount is stored in water_amount. When
       // it differs from the saved tariff result, retain it on time edits.
-      final hasManualBeneficiaryAmount =
-          (old['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
-          (partyType == 'beneficiary' &&
-              savedCustomMode != 'flat' &&
-              oldBilledWater != expectedOldBilledWater);
-      final editedBilledWater = savedCustomMode == 'flat'
+      final hasManualBeneficiaryAmount = updateAmountOverrides
+          ? beneficiaryAmountOverride != null
+          : (old['beneficiary_amount_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
+              (partyType == 'beneficiary' &&
+                  savedCustomMode != 'flat' &&
+                  oldBilledWater != expectedOldBilledWater);
+      final calculatedEditedBilledWater = savedCustomMode == 'flat'
           ? savedCustomValue
-          : hasManualBeneficiaryAmount
-              ? oldBilledWater
-              : customHourlyMode
-                  ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
-                  : oldWorkPriceEnabled
-                      ? ReportMinutePricing.amountAtMinuteRate(
-                          result.chargeableMinutes, oldWorkMinuteRate)
-                      : result.waterAmount;
+          : customHourlyMode
+              ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
+              : oldWorkPriceEnabled
+                  ? ReportMinutePricing.amountAtMinuteRate(
+                      result.chargeableMinutes, oldWorkMinuteRate)
+                  : result.waterAmount;
+      final editedBilledWater = updateAmountOverrides && beneficiaryAmountOverride != null
+          ? beneficiaryAmountOverride
+          : updateAmountOverrides
+              ? calculatedEditedBilledWater
+              : savedCustomMode == 'flat'
+                  ? savedCustomValue
+                  : hasManualBeneficiaryAmount
+                      ? oldBilledWater
+                      : customHourlyMode
+                          ? amountAtHourlyRate(savedCustomValue, result.chargeableMinutes)
+                          : oldWorkPriceEnabled
+                              ? ReportMinutePricing.amountAtMinuteRate(
+                                  result.chargeableMinutes, oldWorkMinuteRate)
+                              : result.waterAmount;
       final defaultOldPartnerBasis =
           oldWorkPriceEnabled && !customHourlyMode
               ? oldBaseWater
               : oldBilledWater;
-      final hasExplicitPartnerBasis =
-          (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
-          savedPartnerBasis != defaultOldPartnerBasis;
+      final hasExplicitPartnerBasis = updateAmountOverrides
+          ? partnerCalculationAmount != null
+          : (old['partner_calculation_override_enabled_snapshot'] as num?)?.toInt() == 1 ||
+              savedPartnerBasis != defaultOldPartnerBasis;
+      final editedWorkBase = updateAmountOverrides && partnerCalculationAmount != null
+          ? partnerCalculationAmount
+          : hasExplicitPartnerBasis
+              ? savedPartnerBasis
+              : oldWorkPriceEnabled && !customHourlyMode
+                  ? result.waterAmount
+                  : editedBilledWater;
       final editedDifference = hasExplicitPartnerBasis
-          ? editedBilledWater - savedPartnerBasis
+          ? editedBilledWater - editedWorkBase
           : oldWorkPriceEnabled && !customHourlyMode
               ? editedBilledWater - result.waterAmount
               : 0;
-      final editedWorkBase = hasExplicitPartnerBasis
-          ? savedPartnerBasis
-          : oldWorkPriceEnabled && !customHourlyMode
-              ? result.waterAmount
-              : editedBilledWater;
       final editedTotal = editedBilledWater + result.dieselAmount;
 
       // Reverse linked wage and partner accrual rows without deleting history.
@@ -4108,7 +4127,7 @@ class AccountingService {
       }
       await database.auditTx(tx, userId: userId, operation: 'update',
         table: 'irrigations', recordId: id, oldValues: old,
-        newValues: values, reason: 'تعديل وقت السقاية وإعادة ترحيل قيدها');
+        newValues: values, reason: 'تعديل وقت ومبالغ السقاية وإعادة ترحيل قيودها واستحقاقاتها');
       return editedTotal;
     }, captureSyncTables: const {'irrigations'});
   }

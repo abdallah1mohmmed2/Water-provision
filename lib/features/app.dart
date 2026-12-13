@@ -15067,11 +15067,80 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
       if (minutes != _n(row['cloud_minutes'])) cloudOverride = minutes;
     }
 
+    final beneficiaryAmountInput = TextEditingController(
+      text: _n(row['beneficiary_amount_override_enabled_snapshot']) == 1
+          ? '${_n(row['water_amount'] ?? row['total_amount'])}'
+          : '',
+    );
+    final partnerBasisInput = TextEditingController(
+      text: _n(row['partner_calculation_override_enabled_snapshot']) == 1
+          ? '${_n(row['partner_calculation_amount_snapshot'])}'
+          : '',
+    );
+    final amountsConfirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('تعديل مبالغ السقاية'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: beneficiaryAmountInput,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'كم سيحسب للرعوي',
+                  helperText: 'المبلغ الفعلي للسقاية. اتركه فارغًا للحساب التلقائي.',
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: partnerBasisInput,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(
+                  labelText: 'كم سيحسب للشركاء',
+                  helperText: 'أساس توزيع الاستحقاقات فقط، ولا يضاف إلى إيراد المحطة. اتركه فارغًا للحساب التلقائي.',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('متابعة')),
+        ],
+      ),
+    );
+    if (amountsConfirmed != true || !mounted) {
+      beneficiaryAmountInput.dispose();
+      partnerBasisInput.dispose();
+      return;
+    }
+    int? parseOptionalAmount(TextEditingController input) {
+      final value = input.text.trim();
+      if (value.isEmpty) return null;
+      return int.tryParse(value);
+    }
+    final beneficiaryAmountOverride = parseOptionalAmount(beneficiaryAmountInput);
+    final partnerCalculationAmount = parseOptionalAmount(partnerBasisInput);
+    final invalidAmount = (beneficiaryAmountInput.text.trim().isNotEmpty &&
+            (beneficiaryAmountOverride == null || beneficiaryAmountOverride < 0)) ||
+        (partnerBasisInput.text.trim().isNotEmpty &&
+            (partnerCalculationAmount == null || partnerCalculationAmount < 0));
+    beneficiaryAmountInput.dispose();
+    partnerBasisInput.dispose();
+    if (invalidAmount) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('أدخل مبالغ صحيحة، أو اترك الحقل فارغًا للحساب التلقائي')),
+      );
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
         title: const Text('تأكيد تعديل السقاية'),
-        content: Text('سيعاد احتساب مدة السقاية وقيمتها وإعادة ترحيل قيدها.\nمن: ${DateFormat('yyyy/MM/dd HH:mm').format(start)}\nإلى: ${DateFormat('yyyy/MM/dd HH:mm').format(end)}'),
+        content: Text('سيعاد احتساب مدة السقاية ومبالغها وقيودها واستحقاقاتها.\nمن: ${DateFormat('yyyy/MM/dd HH:mm').format(start)}\nإلى: ${DateFormat('yyyy/MM/dd HH:mm').format(end)}'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
           FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('تأكيد التعديل')),
@@ -15082,7 +15151,13 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
 
     try {
       final newTotal = await widget.r.accounting.updateIrrigationBasic(
-        id: id, start: start, end: end, cloudMinutesOverride: cloudOverride,
+        id: id,
+        start: start,
+        end: end,
+        cloudMinutesOverride: cloudOverride,
+        beneficiaryAmountOverride: beneficiaryAmountOverride,
+        partnerCalculationAmount: partnerCalculationAmount,
+        updateAmountOverrides: true,
       );
       if (!mounted) return;
       final paid = _n(row['paid_amount']);

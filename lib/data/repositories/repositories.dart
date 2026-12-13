@@ -3193,6 +3193,7 @@ class StationRepository {
                       COALESCE(i.partner_calculation_amount_snapshot,0) partner_calculation_amount_snapshot,
                       COALESCE(i.beneficiary_amount_override_enabled_snapshot,0) beneficiary_amount_override_enabled_snapshot,
                       COALESCE(i.partner_calculation_override_enabled_snapshot,0) partner_calculation_override_enabled_snapshot,
+                      COALESCE(i.water_amount,0) water_amount,
                       COALESCE(i.diesel_amount,0) diesel_amount,
                       COALESCE(i.total_amount,0) total_amount,
                       COALESCE(i.paid_amount,0) paid_amount,

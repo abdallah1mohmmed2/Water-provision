@@ -4202,6 +4202,39 @@ void main() {
       expect((await svc.partnerBalance(partnerId))['balance'], 6300);
       expect((await accountNet('4000')) - revenueBefore, -10000);
 
+      // Editing the two per-irrigation amounts must replace the old values,
+      // reverse old entitlements, and rebuild worker/partner balances.
+      await svc.updateIrrigationBasic(
+        id: specialIrrigationId,
+        start: start,
+        end: start.add(const Duration(hours: 2)),
+        beneficiaryAmountOverride: 12000,
+        partnerCalculationAmount: 8000,
+        updateAmountOverrides: true,
+        userId: 1,
+      );
+      special = (await db.query(
+        'SELECT water_amount,total_amount,partner_calculation_amount_snapshot,beneficiary_amount_override_enabled_snapshot,partner_calculation_override_enabled_snapshot '
+        'FROM irrigations WHERE id=?',
+        args: [specialIrrigationId],
+      )).single;
+      expect(special['water_amount'], 12000);
+      expect(special['total_amount'], 12000);
+      expect(special['partner_calculation_amount_snapshot'], 8000);
+      expect(special['beneficiary_amount_override_enabled_snapshot'], 1);
+      expect(special['partner_calculation_override_enabled_snapshot'], 1);
+      expect((await svc.workerBalance(workerId))['balance'], 800);
+      expect((await svc.partnerBalance(partnerId))['balance'], 7200);
+      expect((await accountNet('4000')) - revenueBefore, -12000);
+      final editedInvoice = (await repo.report(
+        'invoices',
+        beneficiaryId: specialBeneficiary,
+        systemType: 'equivalent_hybrid',
+      )).singleWhere((row) => row['invoice_id'] == specialIrrigationId);
+      expect(editedInvoice['total_amount'], 12000);
+      expect(editedInvoice['water_amount'], 12000);
+      expect(editedInvoice['partner_calculation_amount_snapshot'], 8000);
+
       // With no per-irrigation override, the source-specific special rate
       // itself is billed and becomes the default partner/worker basis.
       final pricedBeneficiary = await repo.createBeneficiary(
