@@ -1359,7 +1359,7 @@ class ReportService {
       return waterAmount + n(row['diesel_amount']);
     }
     int amountAtHourlyRate(Map<String, Object?> row, {required bool beforeCloud}) {
-      if (n(row['partner_calculation_override_enabled_snapshot']) == 1) {
+      if (row.containsKey('partner_calculation_amount_snapshot')) {
         return n(row['partner_calculation_amount_snapshot']);
       }
       final rate = hourlyRate(row);
