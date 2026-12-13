@@ -3177,8 +3177,11 @@ test('legacy beneficiary rows receive a stable global identity on first API read
       },
     ]);
 
-    expect((result['results'] as List).map((row) => row['status']),
-      everyElement('accepted'));
+    expect(
+      (result['results'] as List).map((row) => row['status']),
+      everyElement('accepted'),
+      reason: 'مزامنة السعر الشخصي رُفضت: ${result['results']}',
+    );
     expect(database.select(
       'SELECT partner_hourly_rate FROM workers WHERE station_id=1').single['partner_hourly_rate'], 650);
     expect(database.select(
