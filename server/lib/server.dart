@@ -3138,6 +3138,7 @@ void _applyPartyDieselReceipt({
       'cashboxes': {'name', 'currency', 'ledger_account_code', 'active'},
     };
     _ensurePartyFuelRates();
+    _ensurePartyHourlyRateSchema();
     if (entityType == 'workers') _ensureWorkerSourceSchema();
     if (payload.containsKey('source_affiliation') &&
         !const {'solar', 'diesel', 'shared'}.contains(payload['source_affiliation'])) {
