@@ -15122,10 +15122,9 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     }
     final beneficiaryAmountOverride = parseOptionalAmount(beneficiaryAmountInput);
     final invalidAmount = (beneficiaryAmountInput.text.trim().isNotEmpty &&
-            (beneficiaryAmountOverride == null || beneficiaryAmountOverride < 0)) ||
+            (beneficiaryAmountOverride == null || beneficiaryAmountOverride < 0));
 
     beneficiaryAmountInput.dispose();
-    partnerBasisInput.dispose();
     if (invalidAmount) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('أدخل مبلغًا صحيحًا غير سالب، أو اتركه فارغًا للحساب التلقائي')),
