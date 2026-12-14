@@ -2303,6 +2303,75 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     expect(database.select('SELECT current_balance FROM cashboxes WHERE id=1').single['current_balance'],4500);
   });
 
+  test('daily expense accrual is idempotent across devices with stale base versions', () async {
+    prepareExpenseAndTransferFixture();
+    const categoryId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+    final category = await postEvents(stationOneToken,[{
+      'event_id':'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeef',
+      'entity_type':'expense_categories',
+      'entity_key':'expense_categories:$categoryId',
+      'operation':'create',
+      'base_version':0,
+      'payload':{
+        '_global_id':categoryId,
+        'name':'استحقاق يومي مشترك',
+        'input_type':'daily',
+        'hourly_rate':null,
+        'daily_rule':'always',
+        'daily_amount':125,
+        'payment_method_id':1,
+        'cashbox_id':1,
+        'expense_account_code':'5030',
+        'active':true,
+        '_global_refs':{
+          'payment_method_id':{'table':'payment_methods','global_id':'11111111-1111-4111-8111-111111111111'},
+          'cashbox_id':{'table':'cashboxes','global_id':'22222222-2222-4222-8222-222222222222'},
+        },
+      },
+    }]);
+    expect((category['results'] as List).single['status'],'accepted');
+
+    const expenseId = 'eeeeeeee-eeee-5eee-8eee-eeeeeeeeeeee';
+    final payload = {
+      '_global_id':expenseId,
+      'category':'other',
+      'title':'استحقاق يومي - استحقاق يومي مشترك',
+      'amount':125,
+      'date':'2026-11-08T00:00:00.000',
+      'status':'posted',
+      'payment_method_id':1,
+      'cashbox_id':1,
+      'category_id':1,
+      'category_name_snapshot':'استحقاق يومي مشترك',
+      'calculation_type_snapshot':'daily',
+      'unit_rate_snapshot':125,
+      'accrual_date':'2026-11-08',
+      'accrual_rule_snapshot':'always',
+      '_global_refs':{
+        'payment_method_id':{'table':'payment_methods','global_id':'11111111-1111-4111-8111-111111111111'},
+        'cashbox_id':{'table':'cashboxes','global_id':'22222222-2222-4222-8222-222222222222'},
+        'category_id':{'table':'expense_categories','global_id':categoryId},
+      },
+    };
+    final first = await postEvents(stationOneToken,[{
+      'event_id':'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeea',
+      'entity_type':'expenses','entity_key':'expenses:$expenseId',
+      'operation':'create','base_version':0,'payload':payload,
+    }]);
+    expect((first['results'] as List).single['status'],'accepted');
+    expect(database.select('SELECT current_balance FROM cashboxes WHERE id=1').single['current_balance'],4875);
+
+    final concurrent = await postEvents(stationOneToken,[{
+      'event_id':'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeeb',
+      'entity_type':'expenses','entity_key':'expenses:$expenseId',
+      'operation':'create','base_version':0,'payload':payload,
+    }]);
+    expect((concurrent['results'] as List).single['status'],'accepted');
+    expect(database.select('SELECT COUNT(*) AS n FROM expenses').single['n'],1);
+    expect(database.select('SELECT current_balance FROM cashboxes WHERE id=1').single['current_balance'],4875);
+    expect(database.select("SELECT COUNT(*) AS n FROM journal_entries WHERE reference_type='expense'").single['n'],1);
+  });
+
   test('sync cancellation refunds expense cashbox and posts one balanced reversal', () async {
     prepareExpenseAndTransferFixture();
     const globalId = 'aaaaaaaa-1111-4111-8111-111111111111';
