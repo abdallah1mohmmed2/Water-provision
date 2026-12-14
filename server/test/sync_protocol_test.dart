@@ -2058,7 +2058,6 @@ test('legacy beneficiary rows receive a stable global identity on first API read
       },
     };
     final first = await postEvents(stationOneToken,[event]);
-    print('daily accrual first response: ${first['results']}');
     expect((first['results'] as List).single['status'],'accepted');
     expect(database.select('SELECT SUM(liters) AS stock FROM diesel_movements WHERE station_id=1').single['stock'],20);
     expect(database.select('SELECT COUNT(*) AS n FROM journal_entries').single['n'],1);
@@ -2359,6 +2358,7 @@ test('legacy beneficiary rows receive a stable global identity on first API read
       'entity_type':'expenses','entity_key':'expenses:$expenseId',
       'operation':'create','base_version':0,'payload':payload,
     }]);
+    print('DAILY_EXPENSE_RESULT: ${first['results']}');
     expect((first['results'] as List).single['status'],'accepted');
     expect(database.select('SELECT current_balance FROM cashboxes WHERE id=1').single['current_balance'],4875);
 
