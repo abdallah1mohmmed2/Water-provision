@@ -3294,6 +3294,7 @@ class StationRepository {
                       COALESCE(i.work_base_water_amount_snapshot,0) work_base_water_amount_snapshot,
                       COALESCE(i.work_difference_snapshot,0) work_difference_snapshot,
                       COALESCE(i.partner_calculation_amount_snapshot,0) partner_calculation_amount_snapshot,
+                      COALESCE(i.partner_hourly_rate_snapshot,0) partner_hourly_rate_snapshot,
                       COALESCE(i.beneficiary_amount_override_enabled_snapshot,0) beneficiary_amount_override_enabled_snapshot,
                       COALESCE(i.partner_calculation_override_enabled_snapshot,0) partner_calculation_override_enabled_snapshot,
                       COALESCE(i.water_amount,0) water_amount,
