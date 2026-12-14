@@ -11042,6 +11042,14 @@ class _ExpensesState extends State<ExpensesPage> {
     String scope = 'general';
     String expenseSystemType = 'shared';
     int? selectedPartnerId;
+    Map<String, Object?>? selectedCustomCategory;
+    final hours = TextEditingController(text: '0');
+    final minutes = TextEditingController(text: '0');
+    int hourlyExpenseAmount() {
+      final rate = (selectedCustomCategory?['hourly_rate'] as num?)?.toInt() ?? 0;
+      final totalMinutes = (int.tryParse(hours.text) ?? 0) * 60 + (int.tryParse(minutes.text) ?? 0);
+      return (rate * totalMinutes / 60).round();
+    }
     int? pm = methods.isEmpty ? null : methods.first['id'] as int;
     int? cb = cashboxForMethod(methods, cash, pm, null);
     final title = TextEditingController(),
@@ -11116,15 +11124,26 @@ class _ExpensesState extends State<ExpensesPage> {
                 onChanged: (v) => s(() => cat = v!),
                 decoration: const InputDecoration(labelText: 'التصنيف'),
               ),
-              TextField(
-                controller: title,
-                decoration: const InputDecoration(labelText: 'بيان المصروف'),
-              ),
-              TextField(
-                controller: amount,
-                keyboardType: TextInputType.number,
-                decoration: const InputDecoration(labelText: 'المبلغ'),
-              ),
+              if (categories.any((item) => item['input_type'] != 'daily'))
+                DropdownButtonFormField<int>(
+                  initialValue: (selectedCustomCategory?['id'] as num?)?.toInt(),
+                  decoration: const InputDecoration(labelText: 'فئة مخصصة (اختياري)'),
+                  items: [
+                    for (final item in categories.where((x) => x['input_type'] != 'daily'))
+                      DropdownMenuItem(value: (item['id'] as num).toInt(), child: Text('${item['name']}')),
+                  ],
+                  onChanged: (value) => s(() {
+                    selectedCustomCategory = value == null ? null : categories.firstWhere((x) => (x['id'] as num).toInt() == value);
+                    cat = 'other';
+                  }),
+                ),
+              TextField(controller: title, decoration: const InputDecoration(labelText: 'بيان المصروف')),
+              if (selectedCustomCategory?['input_type'] == 'hourly') ...[
+                TextField(controller: hours, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الساعات')),
+                TextField(controller: minutes, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'الدقائق (0–59)')),
+                Align(alignment: Alignment.centerRight, child: Text('سعر الساعة: ${selectedCustomCategory?['hourly_rate'] ?? 0} • الإجمالي: ${money(hourlyExpenseAmount())}')),
+              ] else
+                TextField(controller: amount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المبلغ')),
               ...methodCashboxFields(
                 methods: methods,
                 cash: cash,
@@ -11150,7 +11169,9 @@ class _ExpensesState extends State<ExpensesPage> {
               onPressed: () => Navigator.pop(
                 c,
                 title.text.trim().isNotEmpty &&
-                    int.tryParse(amount.text) != null &&
+                    (selectedCustomCategory?['input_type'] == 'hourly'
+                      ? (int.tryParse(hours.text) ?? -1) >= 0 && (int.tryParse(minutes.text) ?? -1) >= 0 && (int.tryParse(minutes.text) ?? 60) < 60 && hourlyExpenseAmount() > 0
+                      : (int.tryParse(amount.text) ?? 0) > 0) &&
                     pm != null &&
                     cb != null &&
                     (scope == 'general' || selectedPartnerId != null),
@@ -11166,7 +11187,7 @@ class _ExpensesState extends State<ExpensesPage> {
         await widget.r.accounting.addExpense(
           category: cat,
           title: title.text,
-          amount: int.parse(amount.text),
+          amount: selectedCustomCategory?['input_type'] == 'hourly' ? hourlyExpenseAmount() : int.parse(amount.text),
           date: AppClock.now(),
           paymentMethodId: pm!,
           cashboxId: cb!,
@@ -11174,6 +11195,12 @@ class _ExpensesState extends State<ExpensesPage> {
           userId: widget.userId,
           notes: note.text,
           expenseSystemType: hybridSystem ? expenseSystemType : 'shared',
+          categoryId: (selectedCustomCategory?['id'] as num?)?.toInt(),
+          categoryNameSnapshot: selectedCustomCategory?['name']?.toString(),
+          calculationTypeSnapshot: selectedCustomCategory?['input_type']?.toString(),
+          unitRateSnapshot: (selectedCustomCategory?['hourly_rate'] as num?)?.toInt(),
+          quantityHoursSnapshot: selectedCustomCategory?['input_type'] == 'hourly' ? int.parse(hours.text) : null,
+          quantityMinutesSnapshot: selectedCustomCategory?['input_type'] == 'hourly' ? int.parse(minutes.text) : null,
         );
         unawaited(ErpAlertAudioService.announceExpense(int.parse(amount.text), enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
         await load();
