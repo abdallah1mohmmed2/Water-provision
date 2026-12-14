@@ -4610,6 +4610,8 @@ void main() {
   test('الاستحقاق اليومي المشروط بالسقاية idempotent ويُعكس عند إلغاء آخر سقاية', () async {
     final stationId = await svc.currentStationId();
     final repo = StationRepository(db);
+    final originalSystemType = (await svc.settings())['system_type'] ?? 'diesel';
+    await db.update('settings', {'value': 'diesel'}, 'key=?', ['system_type']);
     final now = DateTime.now();
     final start = now.subtract(const Duration(minutes: 15));
     final end = now;
@@ -4682,6 +4684,7 @@ void main() {
         active: false,
       );
       await db.update('beneficiaries', {'status': 'inactive'}, 'id=?', [beneficiaryId]);
+      await db.update('settings', {'value': originalSystemType}, 'key=?', ['system_type']);
     }
   });
 
