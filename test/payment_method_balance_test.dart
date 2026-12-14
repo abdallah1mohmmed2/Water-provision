@@ -34,6 +34,18 @@ void main() {
       expect(balance.directionLabel, 'عليه للمنظومة');
     });
 
+    test('outgoing method transfer is له and incoming method transfer is عليه', () {
+      final balance = PaymentMethodBalance.fromMovements([
+        {'movement_group': 'تحويل صادر', 'amount': 100000},
+        {'movement_group': 'تحويل وارد', 'amount': 80000},
+      ]);
+
+      expect(balance.totalLah, 100000);
+      expect(balance.totalAlayh, 80000);
+      expect(balance.netOwedToStation, -20000);
+      expect(balance.directionLabel, 'له على المنظومة');
+    });
+
     test('equal totals are balanced', () {
       const balance = PaymentMethodBalance(totalLah: 50000, totalAlayh: 50000);
 
