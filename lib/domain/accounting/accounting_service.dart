@@ -2768,6 +2768,101 @@ class AccountingService {
     );
   }, captureSyncTables: const {'cashbox_transfers'});
 
+  /// Transfer funds between two payment methods without recording income or expense.
+  /// The method-level movement is stored in cashbox_transfers so it is synced with
+  /// the existing transfer stream and can be shown from both method statements.
+  Future<void> transferBetweenPaymentMethods({
+    required int fromPaymentMethodId,
+    required int toPaymentMethodId,
+    required int amount,
+    required DateTime date,
+    int? userId,
+    String? reference,
+    String? notes,
+  }) async => database.transaction((tx) async {
+    await _assertPeriodOpen(tx, date);
+    if (amount <= 0) throw ArgumentError('قيمة التحويل يجب أن تكون أكبر من صفر');
+    if (fromPaymentMethodId == toPaymentMethodId) {
+      throw ArgumentError('لا يمكن التحويل إلى طريقة الدفع نفسها');
+    }
+    final stationId = await _selectedStationIdTx(tx);
+    final methods = await tx.rawQuery(
+      'SELECT id,name,cashbox_id FROM payment_methods WHERE station_id=? AND active=1 AND id IN (?,?)',
+      [stationId, fromPaymentMethodId, toPaymentMethodId],
+    );
+    if (methods.length != 2) {
+      throw StateError('طريقة الدفع المصدر أو الوجهة غير موجودة أو غير مفعّلة');
+    }
+    Map<String, Object?>? source;
+    Map<String, Object?>? target;
+    for (final method in methods) {
+      if ((method['id'] as num).toInt() == fromPaymentMethodId) source = method;
+      if ((method['id'] as num).toInt() == toPaymentMethodId) target = method;
+    }
+    if (source == null || target == null) throw StateError('تعذر تحديد طريقتي الدفع');
+    final fromCashbox = (source['cashbox_id'] as num?)?.toInt();
+    final toCashbox = (target['cashbox_id'] as num?)?.toInt();
+    if ((fromCashbox == null) != (toCashbox == null)) {
+      throw StateError('اربط طريقتي الدفع بصندوقين أو اتركهما دون ربط قبل التحويل');
+    }
+    if (fromCashbox != null && toCashbox != null && fromCashbox != toCashbox) {
+      await _assertCashboxCanSpend(tx, fromCashbox, amount);
+      final fromRows = await tx.query(
+        'cashboxes', columns: ['id','currency','active'],
+        where: 'id=? AND station_id=?', whereArgs: [fromCashbox, stationId], limit: 1,
+      );
+      final toRows = await tx.query(
+        'cashboxes', columns: ['id','currency','active'],
+        where: 'id=? AND station_id=?', whereArgs: [toCashbox, stationId], limit: 1,
+      );
+      if (fromRows.isEmpty || toRows.isEmpty ||
+          (fromRows.first['active'] as num?)?.toInt() != 1 ||
+          (toRows.first['active'] as num?)?.toInt() != 1) {
+        throw StateError('الصندوق المرتبط بإحدى طريقتي الدفع غير متاح');
+      }
+      if ('${fromRows.first['currency']}' != '${toRows.first['currency']}') {
+        throw StateError('لا يمكن التحويل بين صندوقين بعملتين مختلفتين');
+      }
+    }
+    final transferId = await tx.insert('cashbox_transfers', {
+      'station_id': stationId,
+      'from_cashbox_id': fromCashbox,
+      'to_cashbox_id': toCashbox,
+      'from_payment_method_id': fromPaymentMethodId,
+      'to_payment_method_id': toPaymentMethodId,
+      'amount': amount,
+      'date': date.toIso8601String(),
+      'is_opening_transfer': 0,
+      'reference': reference,
+      'notes': notes,
+      'created_by': userId,
+    });
+    if (fromCashbox != null && toCashbox != null && fromCashbox != toCashbox) {
+      await tx.rawUpdate(
+        'UPDATE cashboxes SET current_balance=current_balance-? WHERE id=?',
+        [amount, fromCashbox],
+      );
+      await tx.rawUpdate(
+        'UPDATE cashboxes SET current_balance=current_balance+? WHERE id=?',
+        [amount, toCashbox],
+      );
+      final toAccount = await _accountIdTx(tx, await _cashboxLedgerCode(tx, toCashbox));
+      final fromAccount = await _accountIdTx(tx, await _cashboxLedgerCode(tx, fromCashbox));
+      await _entry(
+        tx,
+        description: 'تحويل بين طريقتي الدفع: ${source['name']} إلى ${target['name']}',
+        referenceType: 'cashbox_transfer',
+        referenceId: transferId,
+        lines: [
+          {'account_id': toAccount, 'debit': amount, 'credit': 0},
+          {'account_id': fromAccount, 'debit': 0, 'credit': amount},
+        ],
+        userId: userId,
+        date: date,
+      );
+    }
+  }, captureSyncTables: const {'cashbox_transfers'});
+
   Future<String> _workerExpenseCodeTx(Transaction tx, int workerId) async {
     final settings = await tx.rawQuery("SELECT value FROM settings WHERE key='system_type' LIMIT 1");
     if (settings.isEmpty || '${settings.first['value']}' != 'equivalent_hybrid') return '5000';

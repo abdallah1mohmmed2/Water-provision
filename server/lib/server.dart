@@ -185,6 +185,17 @@ class SaqiaServer {
     }
       final cols = db.select('PRAGMA table_info($table)');
       if (!cols.any((x) => x['name'] == 'station_id')) db.execute('ALTER TABLE $table ADD COLUMN station_id INTEGER REFERENCES stations(id)');
+      if (table == 'cashbox_transfers') {
+        final transferColumns = db.select('PRAGMA table_info(cashbox_transfers)');
+        if (!transferColumns.any((x) => x['name'] == 'from_payment_method_id')) {
+          db.execute('ALTER TABLE cashbox_transfers ADD COLUMN from_payment_method_id INTEGER');
+        }
+        if (!transferColumns.any((x) => x['name'] == 'to_payment_method_id')) {
+          db.execute('ALTER TABLE cashbox_transfers ADD COLUMN to_payment_method_id INTEGER');
+        }
+        db.execute('CREATE INDEX IF NOT EXISTS idx_method_transfers_from ON cashbox_transfers(from_payment_method_id,date,id)');
+        db.execute('CREATE INDEX IF NOT EXISTS idx_method_transfers_to ON cashbox_transfers(to_payment_method_id,date,id)');
+      }
       db.execute('CREATE INDEX IF NOT EXISTS idx_${table}_station_date ON $table(station_id,date)');
     }
     if (!tables.every(_hasTable) || !['stations','cashboxes','payment_methods','beneficiaries','workers','partners','irrigations'].every(_hasTable)) return;
@@ -966,8 +977,10 @@ class SaqiaServer {
         if (row['cashbox_id'] != null) boxes.add((row['cashbox_id'] as num).toInt());
       } else if (entityType == 'cashbox_transfers') {
         final row = db.select('SELECT from_cashbox_id,to_cashbox_id,is_opening_transfer FROM cashbox_transfers WHERE id=? AND station_id=?', [businessId, station]).single;
-        if (row['from_cashbox_id'] != null && row['is_opening_transfer'] != 1) boxes.add((row['from_cashbox_id'] as num).toInt());
-        boxes.add((row['to_cashbox_id'] as num).toInt());
+        final fromId = (row['from_cashbox_id'] as num?)?.toInt();
+        final toId = (row['to_cashbox_id'] as num?)?.toInt();
+        if (fromId != null && fromId != toId && row['is_opening_transfer'] != 1) boxes.add(fromId);
+        if (toId != null && toId != fromId) boxes.add(toId);
       }
       // Metadata-only updates have no new journal/cash movement. Their empty
       // manifest must not cause a second balance projection.
@@ -1413,6 +1426,87 @@ class SaqiaServer {
       return;
     }
     if (operation != 'create' || links.isNotEmpty) throw StateError('هوية التحويل مستخدمة أو العملية غير مدعومة');
+    if (payload['from_payment_method_id'] != null || payload['to_payment_method_id'] != null) {
+      final refs = payload['_global_refs'];
+      if (refs is! Map) throw StateError('مراجع طريقتي الدفع العالمية مفقودة');
+      if (payload['from_payment_method_id'] == null || payload['to_payment_method_id'] == null) {
+        throw StateError('يجب تحديد طريقة الدفع المصدر والوجهة');
+      }
+      final fromMethodId = _resolveSyncReference(
+        station:station, entityType:'payment_methods',
+        column:'from_payment_method_id', references:refs,
+      );
+      final toMethodId = _resolveSyncReference(
+        station:station, entityType:'payment_methods',
+        column:'to_payment_method_id', references:refs,
+      );
+      if (fromMethodId == toMethodId) throw StateError('لا يمكن التحويل إلى طريقة الدفع نفسها');
+      final methods = db.select(
+        'SELECT id,name,cashbox_id FROM payment_methods WHERE station_id=? AND active=1 AND id IN (?,?)',
+        [station,fromMethodId,toMethodId],
+      );
+      if (methods.length != 2) throw StateError('طريقة الدفع المصدر أو الوجهة غير نشطة أو لا تتبع المحطة');
+      Map? source;
+      Map? target;
+      for (final method in methods) {
+        if ((method['id'] as num).toInt() == fromMethodId) source = method;
+        if ((method['id'] as num).toInt() == toMethodId) target = method;
+      }
+      if (source == null || target == null) throw StateError('تعذر تحديد طريقتي الدفع');
+      final fromId = (source['cashbox_id'] as num?)?.toInt();
+      final toId = (target['cashbox_id'] as num?)?.toInt();
+      if ((fromId == null) != (toId == null)) {
+        throw StateError('اربط طريقتي الدفع بصندوقين أو اتركهما دون ربط');
+      }
+      final amountValue = payload['amount'];
+      if (amountValue is! num || amountValue <= 0 || amountValue != amountValue.round()) {
+        throw StateError('قيمة التحويل يجب أن تكون عدداً صحيحاً أكبر من صفر');
+      }
+      final amount = amountValue.toInt();
+      final date = DateTime.tryParse((payload['date'] ?? '').toString());
+      if (date == null) throw StateError('تاريخ التحويل غير صالح');
+      if (fromId != null && toId != null && fromId != toId) {
+        final sourceBox = db.select(
+          'SELECT active,currency,current_balance FROM cashboxes WHERE id=? AND station_id=? LIMIT 1',
+          [fromId,station],
+        );
+        final targetBox = db.select(
+          'SELECT active,currency FROM cashboxes WHERE id=? AND station_id=? LIMIT 1',
+          [toId,station],
+        );
+        if (sourceBox.isEmpty || targetBox.isEmpty ||
+            (sourceBox.first['active'] as num?)?.toInt() != 1 ||
+            (targetBox.first['active'] as num?)?.toInt() != 1) {
+          throw StateError('الصندوق المرتبط بإحدى طريقتي الدفع غير متاح');
+        }
+        if (sourceBox.first['currency'] != targetBox.first['currency']) {
+          throw StateError('لا يمكن التحويل بين صندوقين بعملتين مختلفتين');
+        }
+        if ((sourceBox.first['current_balance'] as num).toDouble() < amount) {
+          throw StateError('رصيد صندوق المصدر غير كافٍ للتحويل');
+        }
+      }
+      db.execute(
+        'INSERT INTO cashbox_transfers(station_id,from_cashbox_id,to_cashbox_id,from_payment_method_id,to_payment_method_id,amount,date,is_opening_transfer,reference,notes,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+        [station,fromId,toId,fromMethodId,toMethodId,amount,date.toIso8601String(),0,payload['reference'],payload['notes'],userId],
+      );
+      final transferId = db.lastInsertRowId;
+      if (fromId != null && toId != null && fromId != toId) {
+        db.execute('UPDATE cashboxes SET current_balance=current_balance-? WHERE id=? AND station_id=? AND active=1',[amount,fromId,station]);
+        if ((db.select('SELECT changes() AS n').first['n'] as num).toInt()!=1) throw StateError('تعذر تحديث رصيد صندوق المصدر');
+        db.execute('UPDATE cashboxes SET current_balance=current_balance+? WHERE id=? AND station_id=? AND active=1',[amount,toId,station]);
+        if ((db.select('SELECT changes() AS n').first['n'] as num).toInt()!=1) throw StateError('تعذر تحديث رصيد صندوق الوجهة');
+        final debitAccount = _accountId(_syncCashboxLedgerCode(station,toId));
+        final creditAccount = _accountId(_syncCashboxLedgerCode(station,fromId));
+        _journal(
+          description:'تحويل بين طريقتي الدفع: ${source['name']} إلى ${target['name']}',
+          referenceType:'cashbox_transfer',referenceId:transferId,userId:userId,date:date,
+          lines:[{'account_id':debitAccount,'debit':amount,'credit':0},{'account_id':creditAccount,'debit':0,'credit':amount}],
+        );
+      }
+      db.execute("INSERT INTO sync_entity_links(station_id,entity_type,global_id,local_id,created_at) VALUES(?,'cashbox_transfers',?,?,?)",[station,globalId,transferId,now]);
+      return;
+    }
     final refs = payload['_global_refs'];
     if (refs is! Map) throw StateError('مراجع التحويل العالمية مفقودة');
     final toId = _resolveSyncReference(station:station,entityType:'cashboxes',column:'to_cashbox_id',references:refs);

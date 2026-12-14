@@ -114,6 +114,7 @@ class AppDatabase {
         await _ensureStationSettingsSchema(d);
         await _ensureBeneficiarySourcePriceSchema(d);
         await _ensureQuickIrrigationSchema(d);
+        await _ensurePaymentMethodTransferSchema(d);
         await _ensurePartyEntitlementStartDateSchema(d);
         await _ensurePartnerHourlyRateSchema(d);
         await _ensureExpenseCategorySchema(d);
@@ -183,6 +184,28 @@ class AppDatabase {
     await d.execute('CREATE INDEX IF NOT EXISTS idx_expense_categories_station_active ON expense_categories(station_id,active,name)');
     await d.execute('DROP INDEX IF EXISTS idx_expense_daily_accrual_unique');
     await d.execute("CREATE UNIQUE INDEX idx_expense_daily_accrual_unique ON expenses(station_id,category_id,accrual_date) WHERE category_id IS NOT NULL AND accrual_date IS NOT NULL AND status='posted'");
+  }
+
+  Future<void> _ensurePaymentMethodTransferSchema(Database d) async {
+    final existing = await d.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='cashbox_transfers'",
+    );
+    if (existing.isEmpty) return;
+    final columns = await d.rawQuery('PRAGMA table_info(cashbox_transfers)');
+    for (final entry in const {
+      'from_payment_method_id': 'INTEGER REFERENCES payment_methods(id)',
+      'to_payment_method_id': 'INTEGER REFERENCES payment_methods(id)',
+    }.entries) {
+      if (!columns.any((row) => row['name'] == entry.key)) {
+        await d.execute('ALTER TABLE cashbox_transfers ADD COLUMN ${entry.key} ${entry.value}');
+      }
+    }
+    await d.execute(
+      'CREATE INDEX IF NOT EXISTS idx_method_transfers_from ON cashbox_transfers(from_payment_method_id,date,id)',
+    );
+    await d.execute(
+      'CREATE INDEX IF NOT EXISTS idx_method_transfers_to ON cashbox_transfers(to_payment_method_id,date,id)',
+    );
   }
 
   Future<void> _ensurePartnerHourlyRateSchema(Database d) async {
@@ -274,6 +297,7 @@ class AppDatabase {
     await _createHelpers(d);
     await _ensureQuickIrrigationSchema(d);
     await _ensureExpenseCategorySchema(d);
+    await _ensurePaymentMethodTransferSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await d.execute('CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))');
@@ -291,6 +315,7 @@ class AppDatabase {
     await _ensureStationSettingsSchema(d);
     await _ensureQuickIrrigationSchema(d);
     await _ensureExpenseCategorySchema(d);
+    await _ensurePaymentMethodTransferSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await _ensureSyncSchema(d);
