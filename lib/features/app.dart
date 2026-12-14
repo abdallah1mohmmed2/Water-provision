@@ -11014,6 +11014,12 @@ class _ExpensesState extends State<ExpensesPage> {
   String q = '';
   Future<void> load() async {
     final generation = ++_searchGeneration;
+    try {
+      await widget.r.accounting.processDailyExpenseAccruals(userId: widget.userId);
+    } catch (error) {
+      if (mounted) msg('تعذر ترحيل الاستحقاق اليومي: ${friendlyError(error)}');
+    }
+    if (!mounted || generation != _searchGeneration) return;
     final a = await widget.r.expenses(search: q);
     if (!mounted || generation != _searchGeneration) return;
     final b = await widget.r.cashboxes(),
