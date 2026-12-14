@@ -458,6 +458,7 @@ class SaqiaApp extends StatefulWidget {
 class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
   Timer? _oilReminderTimer;
   bool _oilReminderCheckInProgress = false;
+  bool _dailyExpenseCheckInProgress = false;
 
   @override
   void initState() {
@@ -478,6 +479,7 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound && AppPrefs.current.welcomeVoice));
       unawaited(_checkOilReminder());
+      unawaited(_checkDailyExpenseAccruals());
     }
   }
 
@@ -490,10 +492,25 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
     if (!mounted) return;
     unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound && AppPrefs.current.welcomeVoice));
     unawaited(_checkOilReminder());
+    unawaited(_checkDailyExpenseAccruals());
     _oilReminderTimer ??= Timer.periodic(
       const Duration(minutes: 15),
       (_) => unawaited(_checkOilReminder()),
     );
+  }
+
+  Future<void> _checkDailyExpenseAccruals() async {
+    if (_dailyExpenseCheckInProgress) return;
+    _dailyExpenseCheckInProgress = true;
+    try {
+      final repository = StationRepository();
+      await repository.accounting.processDailyExpenseAccruals();
+    } catch (_) {
+      // Keep startup/resume resilient; the expense screen reports any pending
+      // accrual error and retries the same idempotent category/day operation.
+    } finally {
+      _dailyExpenseCheckInProgress = false;
+    }
   }
 
   Future<void> _checkOilReminder() async {
