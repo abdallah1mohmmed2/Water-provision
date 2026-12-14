@@ -17,7 +17,16 @@ class PaymentMethodBalance {
     var alayh = 0;
     for (final row in rows) {
       final amount = (row['amount'] as num?)?.round() ?? 0;
-      final movement = '${row['movement_group'] ?? row['description'] ?? ''}';
+      final explicitMovement = '${row['movement_group'] ?? row['description'] ?? ''}'.trim();
+      // Prefer explicit source classification; when a caller supplies raw
+      // payments rows, the beneficiary/worker/partner identity is authoritative.
+      final movement = explicitMovement.isNotEmpty && explicitMovement != 'null'
+          ? explicitMovement
+          : row['beneficiary_id'] != null
+              ? 'مقبوضات'
+              : row['worker_id'] != null || row['partner_id'] != null
+                  ? 'مسلّمات'
+                  : '';
       if (movement == 'مقبوضات' || movement == 'قبض' || movement == 'receipt') {
         alayh += amount;
       } else if (movement == 'مسلّمات' || movement == 'صرف' || movement == 'disbursement') {

@@ -1183,7 +1183,13 @@ class ReportService {
            SELECT p.id,p.date,p.amount,
                   COALESCE(NULLIF(TRIM(b.name),''),NULLIF(TRIM(w.name),''),
                            NULLIF(TRIM(pt.name),''),'غير محدد') party_name,
-                  'قبض' description,'مقبوضات' movement_group,p.notes
+                  CASE WHEN p.beneficiary_id IS NOT NULL THEN 'قبض'
+                       WHEN p.worker_id IS NOT NULL OR p.partner_id IS NOT NULL THEN 'صرف'
+                       ELSE 'غير مصنف' END description,
+                  CASE WHEN p.beneficiary_id IS NOT NULL THEN 'مقبوضات'
+                       WHEN p.worker_id IS NOT NULL OR p.partner_id IS NOT NULL THEN 'مسلّمات'
+                       ELSE 'غير مصنف' END movement_group,
+                  p.notes
            FROM payments p
            LEFT JOIN beneficiaries b ON b.id=p.beneficiary_id
            LEFT JOIN workers w ON w.id=p.worker_id

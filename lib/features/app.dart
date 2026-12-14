@@ -3252,7 +3252,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                       CASE
                         WHEN p.beneficiary_id IS NOT NULL THEN 'مقبوضات'
                         WHEN p.worker_id IS NOT NULL OR p.partner_id IS NOT NULL THEN 'مسلّمات'
-                        ELSE 'مقبوضات'
+                        ELSE 'غير مصنف'
                       END movement_group
                FROM payments p
                LEFT JOIN beneficiaries b ON b.id=p.beneficiary_id

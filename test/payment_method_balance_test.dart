@@ -21,6 +21,19 @@ void main() {
       expect(balance.directionLabel, 'له على المنظومة');
     });
 
+    test('raw payment rows classify beneficiary receipts as عليه and worker/partner payouts as له', () {
+      final balance = PaymentMethodBalance.fromMovements([
+        {'beneficiary_id': 8, 'amount': 100000},
+        {'worker_id': 4, 'amount': 20000},
+        {'partner_id': 3, 'amount': 10000},
+      ]);
+
+      expect(balance.totalAlayh, 100000);
+      expect(balance.totalLah, 30000);
+      expect(balance.netOwedToStation, 70000);
+      expect(balance.directionLabel, 'عليه للمنظومة');
+    });
+
     test('equal totals are balanced', () {
       const balance = PaymentMethodBalance(totalLah: 50000, totalAlayh: 50000);
 
