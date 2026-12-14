@@ -100,7 +100,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     return openDatabase(
       path,
-      version: 50,
+      version: 51,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -114,10 +114,33 @@ class AppDatabase {
         await _ensureStationSettingsSchema(d);
         await _ensureBeneficiarySourcePriceSchema(d);
         await _ensureQuickIrrigationSchema(d);
+        await _ensurePaymentMethodTransferSchema(d);
         await _ensurePartyEntitlementStartDateSchema(d);
         await _ensurePartnerHourlyRateSchema(d);
         await GlobalIdentity.ensure(d);
       },
+    );
+  }
+
+  Future<void> _ensurePaymentMethodTransferSchema(Database d) async {
+    final existing = await d.rawQuery(
+      "SELECT name FROM sqlite_master WHERE type='table' AND name='cashbox_transfers'",
+    );
+    if (existing.isEmpty) return;
+    final columns = await d.rawQuery('PRAGMA table_info(cashbox_transfers)');
+    for (final entry in const {
+      'from_payment_method_id': 'INTEGER REFERENCES payment_methods(id)',
+      'to_payment_method_id': 'INTEGER REFERENCES payment_methods(id)',
+    }.entries) {
+      if (!columns.any((row) => row['name'] == entry.key)) {
+        await d.execute('ALTER TABLE cashbox_transfers ADD COLUMN ${entry.key} ${entry.value}');
+      }
+    }
+    await d.execute(
+      'CREATE INDEX IF NOT EXISTS idx_method_transfers_from ON cashbox_transfers(from_payment_method_id,date,id)',
+    );
+    await d.execute(
+      'CREATE INDEX IF NOT EXISTS idx_method_transfers_to ON cashbox_transfers(to_payment_method_id,date,id)',
     );
   }
 
@@ -209,6 +232,7 @@ class AppDatabase {
     }
     await _createHelpers(d);
     await _ensureQuickIrrigationSchema(d);
+    await _ensurePaymentMethodTransferSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await d.execute('CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))');
@@ -225,6 +249,7 @@ class AppDatabase {
     // is incomplete. This MUST run before v40 writes station_settings.
     await _ensureStationSettingsSchema(d);
     await _ensureQuickIrrigationSchema(d);
+    await _ensurePaymentMethodTransferSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await _ensureSyncSchema(d);
