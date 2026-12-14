@@ -15439,8 +15439,6 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
     if (!end.isAfter(start)) {
       end = end.add(const Duration(days: 1));
     }
-    if (!end.isAfter(start)) {
-
     final isSolar = '${row['system_type']}' == 'solar' ||
         ('${row['system_type']}' == 'equivalent_hybrid' && row['hybrid_source'] == 'solar');
     int? cloudOverride;
