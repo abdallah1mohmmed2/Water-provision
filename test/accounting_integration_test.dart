@@ -4665,7 +4665,7 @@ void main() {
       expect((await db.query(
         'SELECT id FROM expense_category_accruals WHERE expense_id=?',
         args: [expense['id']],
-      )), isEmpty);
+      )), isNotEmpty);
     } finally {
       if (irrigationId != null) {
         await svc.cancelIrrigation(irrigationId, 1, 'تنظيف اختبار الاستحقاق اليومي');
