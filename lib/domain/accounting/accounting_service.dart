@@ -6,6 +6,7 @@ import '../../core/app_prefs.dart';
 import '../../core/period_ranges.dart';
 import 'dart:convert';
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 import 'calculations.dart';
 import 'report_minute_pricing.dart';
 import '../../data/local/database.dart';
@@ -2099,7 +2100,7 @@ class AccountingService {
       if (amount <= 0 || methodId == null || cashboxId == null) {
         throw StateError('إعداد الاستحقاق اليومي غير مكتمل للفئة: ${category['name']}');
       }
-      final created = DateTime.tryParse('${category['created_at'] ?? ''}') ?? end;
+      final created = (DateTime.tryParse('${category['created_at'] ?? ''}') ?? end).toLocal();
       var day = DateTime(created.year, created.month, created.day);
       final lastDay = DateTime(end.year, end.month, end.day);
       while (!day.isAfter(lastDay)) {
@@ -2122,6 +2123,18 @@ class AccountingService {
           }
           if (rule == 'always' || irrigationId != null) {
             final categoryId = (category['id'] as num).toInt();
+            final categoryIdentity = await database.query(
+              'SELECT global_id FROM sync_global_identities WHERE table_name=? AND local_id=? LIMIT 1',
+              args: ['expense_categories', categoryId],
+            );
+            if (categoryIdentity.isEmpty) throw StateError('الهوية العالمية لفئة المصروف مفقودة');
+            // All devices use the same global expense identity for this
+            // category/day pair. This lets the central server accept a
+            // concurrent retry as the same posting rather than a second cost.
+            final dailyExpenseGlobalId = Uuid().v5(
+              Uuid.NAMESPACE_URL,
+              'saqia-daily-expense:${categoryIdentity.first['global_id']}:$dayText',
+            );
             await addExpense(
               category: 'other',
               title: 'استحقاق يومي - ${category['name']}',
@@ -2138,6 +2151,12 @@ class AccountingService {
               accrualRuleSnapshot: rule,
               accrualIrrigationId: irrigationId,
               afterPosting: (tx, expenseId) async {
+                await tx.insert('sync_global_identities', {
+                  'table_name': 'expenses',
+                  'local_id': expenseId,
+                  'global_id': dailyExpenseGlobalId,
+                  'created_at': AppClock.now().toUtc().toIso8601String(),
+                }, conflictAlgorithm: ConflictAlgorithm.ignore);
                 await tx.insert('expense_category_accruals', {
                   'station_id': stationId,
                   'category_id': categoryId,
