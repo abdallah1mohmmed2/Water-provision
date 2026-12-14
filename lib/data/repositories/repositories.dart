@@ -2337,7 +2337,7 @@ class StationRepository {
   }
 
   Future<List<Map<String, Object?>>> transfers() => db.rawQuery(
-    'SELECT t.*,f.name from_cashbox,tb.name to_cashbox FROM cashbox_transfers t LEFT JOIN cashboxes f ON f.id=t.from_cashbox_id LEFT JOIN cashboxes tb ON tb.id=t.to_cashbox_id ORDER BY t.date DESC',
+    'SELECT t.*,f.name from_cashbox,tb.name to_cashbox FROM cashbox_transfers t LEFT JOIN cashboxes f ON f.id=t.from_cashbox_id LEFT JOIN cashboxes tb ON tb.id=t.to_cashbox_id WHERE (t.from_payment_method_id IS NULL AND t.to_payment_method_id IS NULL) OR (t.from_cashbox_id IS NOT NULL AND t.to_cashbox_id IS NOT NULL AND t.from_cashbox_id<>t.to_cashbox_id) ORDER BY t.date DESC',
   );
 
   Future<List<Map<String, Object?>>> journal({
