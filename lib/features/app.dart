@@ -458,7 +458,6 @@ class SaqiaApp extends StatefulWidget {
 class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
   Timer? _oilReminderTimer;
   bool _oilReminderCheckInProgress = false;
-  bool _dailyExpenseCheckInProgress = false;
 
   @override
   void initState() {
@@ -479,7 +478,6 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound && AppPrefs.current.welcomeVoice));
       unawaited(_checkOilReminder());
-      unawaited(_checkDailyExpenseAccruals());
     }
   }
 
@@ -492,25 +490,10 @@ class _SaqiaAppState extends State<SaqiaApp> with WidgetsBindingObserver {
     if (!mounted) return;
     unawaited(ErpAlertAudioService.welcomeOnce(enabled: AppPrefs.current.sound && AppPrefs.current.welcomeVoice));
     unawaited(_checkOilReminder());
-    unawaited(_checkDailyExpenseAccruals());
     _oilReminderTimer ??= Timer.periodic(
       const Duration(minutes: 15),
       (_) => unawaited(_checkOilReminder()),
     );
-  }
-
-  Future<void> _checkDailyExpenseAccruals() async {
-    if (_dailyExpenseCheckInProgress) return;
-    _dailyExpenseCheckInProgress = true;
-    try {
-      final repository = StationRepository();
-      await repository.accounting.processDailyExpenseAccruals();
-    } catch (_) {
-      // Keep startup/resume resilient; the expense screen reports any pending
-      // accrual error and retries the same idempotent category/day operation.
-    } finally {
-      _dailyExpenseCheckInProgress = false;
-    }
   }
 
   Future<void> _checkOilReminder() async {
@@ -1098,7 +1081,7 @@ class AdminShell extends StatefulWidget {
   State<AdminShell> createState() => _ShellState();
 }
 
-class _ShellState extends State<AdminShell> {
+class _ShellState extends State<AdminShell> with WidgetsBindingObserver {
   final repo = StationRepository();
   final GlobalKey<ScaffoldState> _shellScaffoldKey = GlobalKey<ScaffoldState>();
   final GlobalKey<_BeneficiariesState> _beneficiariesKey =
@@ -1155,6 +1138,7 @@ class _ShellState extends State<AdminShell> {
   OverlayEntry? _alertOverlay;
   Timer? _alertTimer;
   bool _exitBackupInProgress = false;
+  bool _dailyExpenseCheckInProgress = false;
 
   Future<void> _requestExitWithBackup() async {
     if (_exitBackupInProgress || !mounted) return;
@@ -1295,6 +1279,8 @@ class _ShellState extends State<AdminShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_checkDailyExpenseAccruals());
     _floatingBubbleChannel.setMethodCallHandler((call) async {
       if (call.method == 'quickAction' && call.arguments is String) {
         _handleFloatingAction(call.arguments as String);
@@ -1313,6 +1299,7 @@ class _ShellState extends State<AdminShell> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _alertSub?.cancel();
     _alertTimer?.cancel();
     _alertOverlay?.remove();
@@ -1321,6 +1308,25 @@ class _ShellState extends State<AdminShell> {
     _floatingBubbleChannel.setMethodCallHandler(null);
     menuSearch.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkDailyExpenseAccruals());
+    }
+  }
+
+  Future<void> _checkDailyExpenseAccruals() async {
+    if (_dailyExpenseCheckInProgress) return;
+    _dailyExpenseCheckInProgress = true;
+    try {
+      await repo.accounting.processDailyExpenseAccruals(userId: widget.userId);
+    } catch (_) {
+      // The expenses screen surfaces pending posting errors and retries safely.
+    } finally {
+      _dailyExpenseCheckInProgress = false;
+    }
   }
 
   Future<void> _consumePendingFloatingAction() async {
