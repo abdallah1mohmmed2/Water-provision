@@ -382,11 +382,25 @@ class SaqiaServer {
       hourly_rate INTEGER CHECK(hourly_rate IS NULL OR hourly_rate>=0),
       daily_rule TEXT CHECK(daily_rule IS NULL OR daily_rule IN ('always','if_irrigation')),
       expense_account_code TEXT NOT NULL DEFAULT '5030',
+      daily_amount INTEGER CHECK(daily_amount IS NULL OR daily_amount>0),
+      payment_method_id INTEGER REFERENCES payment_methods(id) ON DELETE SET NULL,
+      cashbox_id INTEGER REFERENCES cashboxes(id) ON DELETE SET NULL,
       active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL,
       UNIQUE(station_id,name)
     )''');
+    final categoryColumns = db.select('PRAGMA table_info(expense_categories)').map((row) => row['name'].toString()).toSet();
+    const categoryAdditions = <String,String>{
+      'daily_amount': 'INTEGER',
+      'payment_method_id': 'INTEGER REFERENCES payment_methods(id) ON DELETE SET NULL',
+      'cashbox_id': 'INTEGER REFERENCES cashboxes(id) ON DELETE SET NULL',
+    };
+    for (final entry in categoryAdditions.entries) {
+      if (!categoryColumns.contains(entry.key)) {
+        db.execute('ALTER TABLE expense_categories ADD COLUMN ' + entry.key + ' ' + entry.value);
+      }
+    }
     // Some focused sync tests and lightweight server installations do not
     // provision the accounting tables. Keep category master-data schema
     // available there, but only migrate expense snapshots when expenses exists.
@@ -3260,7 +3274,7 @@ void _applyPartyDieselReceipt({
       'workers': {'partner_hourly_rate', 'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'jerba_number', 'active', 'notes'},
       'payment_methods': {'name', 'type', 'account_number', 'bank_name', 'cashbox_id', 'ledger_account_code', 'active'},
       'cashboxes': {'name', 'currency', 'ledger_account_code', 'active'},
-      'expense_categories': {'name', 'input_type', 'hourly_rate', 'daily_rule', 'expense_account_code', 'active'},
+      'expense_categories': {'name', 'input_type', 'hourly_rate', 'daily_rule', 'expense_account_code', 'daily_amount', 'payment_method_id', 'cashbox_id', 'active'},
     };
     _ensurePartyFuelRates();
     _ensurePartyHourlyRateSchema();
@@ -3348,14 +3362,15 @@ void _applyPartyDieselReceipt({
       if (!allowed.contains(key) || !columns.contains(key)) {
         throw StateError('حقل غير مسموح في البيانات الأساسية: ' + key);
       }
-      if (key == 'cashbox_id') {
+      if (key == 'cashbox_id' || key == 'payment_method_id') {
         if (entry.value == null) {
           values[key] = null;
         } else {
-          if (refs is! Map) throw StateError('مرجع الصندوق العالمي مفقود');
+          if (refs is! Map) throw StateError('مرجع طريقة الدفع/الصندوق العالمي مفقود');
           values[key] = _resolveSyncReference(
-            station: station, entityType: 'cashboxes', column: key,
-            references: Map.from(refs),
+            station: station,
+            entityType: key == 'cashbox_id' ? 'cashboxes' : 'payment_methods',
+            column: key, references: Map.from(refs),
           );
         }
       } else if (key == 'active') {
@@ -3398,6 +3413,15 @@ void _applyPartyDieselReceipt({
     if (entityType == 'expense_categories' && values.containsKey('hourly_rate') &&
         values['hourly_rate'] != null && (values['hourly_rate'] is! num || (values['hourly_rate'] as num) < 0 || (values['hourly_rate'] as num) != (values['hourly_rate'] as num).round())) {
       throw StateError('سعر الساعة غير صالح');
+    }
+    if (entityType == 'expense_categories' && values['input_type'] == 'daily') {
+      final dailyAmount = values['daily_amount'];
+      if (dailyAmount is! num || dailyAmount <= 0 || dailyAmount != dailyAmount.round()) {
+        throw StateError('مبلغ الاستحقاق اليومي غير صالح');
+      }
+      if (values['payment_method_id'] == null || values['cashbox_id'] == null) {
+        throw StateError('طريقة الدفع والصندوق مطلوبان للاستحقاق اليومي');
+      }
     }
     if (entityType == 'payment_methods' && values.containsKey('type') &&
         !const {'cash', 'check', 'bank_transfer', 'wallet', 'other'}.contains(values['type'])) {
