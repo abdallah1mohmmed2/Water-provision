@@ -2142,6 +2142,23 @@ class AccountingService {
     cashboxId = src['cashbox']!;
     await _assertCashboxCanSpend(tx, cashboxId, amount);
     final stationId = await _selectedStationIdTx(tx);
+    var expenseAccountCode = _expenseAccount(category);
+    if (categoryId != null) {
+      final categoryRows = await tx.query('expense_categories',
+        columns: ['name','input_type','expense_account_code','active'],
+        where: 'id=? AND station_id=?', whereArgs: [categoryId, stationId], limit: 1);
+      if (categoryRows.isEmpty || (categoryRows.first['active'] as num?)?.toInt() != 1) {
+        throw StateError('فئة المصروف غير موجودة أو غير نشطة في المحطة الحالية');
+      }
+      final savedCategory = categoryRows.first;
+      if (categoryNameSnapshot != null && categoryNameSnapshot != savedCategory['name']) {
+        throw StateError('اسم الفئة تغير قبل حفظ المصروف؛ أعد المحاولة');
+      }
+      if (calculationTypeSnapshot != null && calculationTypeSnapshot != savedCategory['input_type']) {
+        throw StateError('طريقة احتساب الفئة تغيرت قبل حفظ المصروف؛ أعد المحاولة');
+      }
+      expenseAccountCode = (savedCategory['expense_account_code'] ?? '5030').toString();
+    }
     final id = await tx.insert('expenses', {
       'station_id': stationId,
       'category': category,
@@ -2185,7 +2202,7 @@ class AccountingService {
         ? await _workerAccountIdTx(tx, workerId)
         : beneficiaryId != null
         ? await _accountIdTx(tx, '1200')
-        : await _accountIdTx(tx, _expenseAccount(category));
+        : await _accountIdTx(tx, expenseAccountCode);
     await _entry(
       tx,
       description: partnerId == null ? title : '$title (مصروف خاص بالشريك)',
