@@ -38,6 +38,10 @@ jobs:
       - name: Test standalone downtime server sync (اختبار مزامنة الطفّي)
         working-directory: ./server
         run: dart test test/sync_protocol_test.dart -n 'standalone downtime sync'
+
+      - name: Test expense category and daily accrual server sync
+        working-directory: ./server
+        run: dart test test/sync_protocol_test.dart
         
       - name: Test Firebase activation gate
         run: flutter test test/firebase_access_gate_test.dart
