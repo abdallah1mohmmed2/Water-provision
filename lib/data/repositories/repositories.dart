@@ -1299,6 +1299,76 @@ class StationRepository {
       args,
     );
   }
+
+  /// Station-scoped custom expense categories. Mutations pass through the
+  /// transaction wrapper so global identities and sync outbox events are atomic.
+  Future<List<Map<String, Object?>>> expenseCategories({bool includeInactive = true}) async {
+    final stationId = await accounting.currentStationId();
+    return db.rawQuery(
+      'SELECT * FROM expense_categories WHERE station_id=? ${includeInactive ? '' : 'AND active=1'} ORDER BY active DESC,name',
+      [stationId],
+    );
+  }
+
+  Future<int> createExpenseCategory({
+    required String name,
+    required String inputType,
+    int? hourlyRate,
+    String? dailyRule,
+    String expenseAccountCode = '5030',
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) throw ArgumentError('اسم الفئة مطلوب');
+    if (!const {'hourly','manual','daily'}.contains(inputType)) throw ArgumentError('طريقة احتساب الفئة غير صالحة');
+    if (hourlyRate != null && hourlyRate < 0) throw ArgumentError('السعر لا يمكن أن يكون سالبًا');
+    if (inputType == 'daily' && !const {'always','if_irrigation'}.contains(dailyRule)) throw ArgumentError('شرط الاستحقاق اليومي مطلوب');
+    final stationId = await accounting.currentStationId();
+    final now = DateTime.now().toUtc().toIso8601String();
+    return db.transaction((tx) async {
+      final duplicate = await tx.query('expense_categories', columns: ['id'],
+        where: 'station_id=? AND name=?', whereArgs: [stationId, cleanName], limit: 1);
+      if (duplicate.isNotEmpty) throw StateError('اسم الفئة مستخدم مسبقًا');
+      return tx.insert('expense_categories', {
+        'station_id': stationId, 'name': cleanName, 'input_type': inputType,
+        'hourly_rate': inputType == 'hourly' ? hourlyRate : null,
+        'daily_rule': inputType == 'daily' ? dailyRule : null,
+        'expense_account_code': expenseAccountCode, 'active': 1,
+        'created_at': now, 'updated_at': now,
+      });
+    }, captureSyncTables: const {'expense_categories'});
+  }
+
+  Future<void> updateExpenseCategory(
+    int id, {
+    required String name,
+    required String inputType,
+    int? hourlyRate,
+    String? dailyRule,
+    required String expenseAccountCode,
+    required bool active,
+  }) async {
+    final cleanName = name.trim();
+    if (cleanName.isEmpty) throw ArgumentError('اسم الفئة مطلوب');
+    if (!const {'hourly','manual','daily'}.contains(inputType)) throw ArgumentError('طريقة احتساب الفئة غير صالحة');
+    if (hourlyRate != null && hourlyRate < 0) throw ArgumentError('السعر لا يمكن أن يكون سالبًا');
+    if (inputType == 'daily' && !const {'always','if_irrigation'}.contains(dailyRule)) throw ArgumentError('شرط الاستحقاق اليومي مطلوب');
+    final stationId = await accounting.currentStationId();
+    await db.transaction((tx) async {
+      final existing = await tx.query('expense_categories',
+        where: 'id=? AND station_id=?', whereArgs: [id, stationId], limit: 1);
+      if (existing.isEmpty) throw StateError('فئة المصروف غير موجودة في المحطة الحالية');
+      final duplicate = await tx.query('expense_categories', columns: ['id'],
+        where: 'station_id=? AND name=? AND id!=?', whereArgs: [stationId, cleanName, id], limit: 1);
+      if (duplicate.isNotEmpty) throw StateError('اسم الفئة مستخدم مسبقًا');
+      await tx.update('expense_categories', {
+        'name': cleanName, 'input_type': inputType,
+        'hourly_rate': inputType == 'hourly' ? hourlyRate : null,
+        'daily_rule': inputType == 'daily' ? dailyRule : null,
+        'expense_account_code': expenseAccountCode, 'active': active ? 1 : 0,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }, where: 'id=? AND station_id=?', whereArgs: [id, stationId]);
+    }, captureSyncTables: const {'expense_categories'});
+  }
   
   Future<List<Map<String, Object?>>> expenseDetails({DateTime? from, DateTime? to, String? category, String? status, String? expenseSystemType}) async {
     final args=<Object?>[];var w='1=1';
