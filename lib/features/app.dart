@@ -20,6 +20,7 @@ import '../domain/maintenance/diesel_oil_service.dart';
 import '../domain/maintenance/diesel_delivery_service.dart';
 import 'beneficiary_statement_card.dart';
 import '../services/party_statement_balance_display.dart';
+import '../services/payment_method_balance.dart';
 import '../domain/accounting/beneficiary_statement_totals.dart';
 import '../domain/accounting/opening_balance_direction.dart';
 import '../domain/accounting/party_activity_age.dart';
@@ -2942,21 +2943,22 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
     });
   }
 
+  Future<void> printPaymentMethodStatement() async {
+    try {
+      await ReportService(widget.r).printPaymentMethodStatement(widget.id);
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(friendlyError(e))),
+        );
+      }
+    }
+  }
+
   Widget paymentMethodMovements(BuildContext c) {
     if (widget.kind != 'payment_method') return const SizedBox.shrink();
     final rows = _paymentRows();
-    final receipts = rows
-        .where((x) => x['movement_group'] == 'مقبوضات')
-        .toList();
-    final disb = rows.where((x) => x['movement_group'] == 'مسلّمات').toList();
-    final received = receipts.fold<int>(
-      0,
-      (s, x) => s + ((x['amount'] as num?)?.round() ?? 0),
-    );
-    final delivered = disb.fold<int>(
-      0,
-      (s, x) => s + ((x['amount'] as num?)?.round() ?? 0),
-    );
+    final balance = PaymentMethodBalance.fromMovements(rows);
     final scheme = Theme.of(c).colorScheme;
     Widget movementCard(Map<String, Object?> x) {
       final incoming = x['movement_group'] == 'مقبوضات';
@@ -3043,13 +3045,14 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
               const SizedBox(width: 10),
               const Expanded(
                 child: Text(
-                  'المسلّمات والمقبوضات',
+                  'كشف حركة طريقة الدفع',
                   style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900),
                 ),
               ),
-              Text(
-                '${rows.length} حركة',
-                style: TextStyle(color: scheme.onSurfaceVariant),
+              OutlinedButton.icon(
+                onPressed: printPaymentMethodStatement,
+                icon: const Icon(Icons.picture_as_pdf_rounded),
+                label: const Text('PDF'),
               ),
             ],
           ),
@@ -3060,22 +3063,22 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
             children: [
               metric(
                 c,
-                'إجمالي المقبوضات',
-                money(received),
-                Icons.south_west_rounded,
-                _green,
-              ),
-              metric(
-                c,
-                'إجمالي المسلّمات',
-                money(delivered),
+                'إجمالي له',
+                money(balance.totalLah),
                 Icons.north_east_rounded,
                 _purple,
               ),
               metric(
                 c,
-                'الصافي',
-                money(received - delivered),
+                'إجمالي عليه',
+                money(balance.totalAlayh),
+                Icons.south_west_rounded,
+                _green,
+              ),
+              metric(
+                c,
+                'الرصيد ${balance.directionLabel}',
+                money(balance.balanceAmount),
                 Icons.account_balance_wallet_rounded,
                 _blue,
               ),
@@ -3261,9 +3264,13 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
           );
           final disbursements = await widget.r.db.rawQuery(
             '''SELECT e.id,e.date,e.amount,e.title description,e.notes,
-                      COALESCE(e.title,'مصروف') party_name,
+                      COALESCE(NULLIF(TRIM(b.name),''),NULLIF(TRIM(w.name),''),
+                               NULLIF(TRIM(pt.name),''),NULLIF(TRIM(e.title),''),'مصروف') party_name,
                       'مسلّمات' movement_group
                FROM expenses e
+               LEFT JOIN beneficiaries b ON b.id=e.beneficiary_id
+               LEFT JOIN workers w ON w.id=e.worker_id
+               LEFT JOIN partners pt ON pt.id=e.partner_id
                WHERE e.payment_method_id=? AND e.status='posted'
                ORDER BY e.date DESC,e.id DESC''',
             [widget.id],

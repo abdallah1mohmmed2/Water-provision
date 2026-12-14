@@ -11,6 +11,7 @@ import '../data/repositories/repositories.dart';
 import '../domain/accounting/calculations.dart';
 import '../domain/accounting/debt_report_totals.dart';
 import 'official_report_template.dart';
+import 'payment_method_balance.dart';
 import 'party_statement_balance_display.dart';
 import 'report_file_name_service.dart';
 import 'report_pdf_preview_service.dart';
@@ -1165,6 +1166,118 @@ class ReportService {
     await ReportPdfPreviewService.open(
       bytes: bytes,
       suggestedName: baseName,
+    );
+  }
+
+  /// كشف حساب مستقل لطريقة الدفع: القبض عليها للمنظومة، والصرف لها على المنظومة.
+  Future<Uint8List> paymentMethodStatementPdf(int paymentMethodId) async {
+    final methods = await repo.db.rawQuery(
+      'SELECT id,name,station_id FROM payment_methods WHERE id=? LIMIT 1',
+      [paymentMethodId],
+    );
+    if (methods.length != 1) throw StateError('طريقة الدفع غير موجودة');
+    final method = methods.single;
+    final stationId = (method['station_id'] as num?)?.toInt();
+    final movements = await repo.db.rawQuery(
+      '''SELECT * FROM (
+           SELECT p.id,p.date,p.amount,
+                  COALESCE(NULLIF(TRIM(b.name),''),NULLIF(TRIM(w.name),''),
+                           NULLIF(TRIM(pt.name),''),'غير محدد') party_name,
+                  'قبض' description,'مقبوضات' movement_group,p.notes
+           FROM payments p
+           LEFT JOIN beneficiaries b ON b.id=p.beneficiary_id
+           LEFT JOIN workers w ON w.id=p.worker_id
+           LEFT JOIN partners pt ON pt.id=p.partner_id
+           WHERE p.payment_method_id=? AND p.status='posted'
+             AND (? IS NULL OR p.station_id=? OR p.station_id IS NULL)
+           UNION ALL
+           SELECT e.id,e.date,e.amount,
+                  COALESCE(NULLIF(TRIM(b.name),''),NULLIF(TRIM(w.name),''),
+                           NULLIF(TRIM(pt.name),''),NULLIF(TRIM(e.title),''),'مصروف') party_name,
+                  'صرف' description,'مسلّمات' movement_group,e.notes
+           FROM expenses e
+           LEFT JOIN beneficiaries b ON b.id=e.beneficiary_id
+           LEFT JOIN workers w ON w.id=e.worker_id
+           LEFT JOIN partners pt ON pt.id=e.partner_id
+           WHERE e.payment_method_id=? AND e.status='posted'
+             AND (? IS NULL OR e.station_id=? OR e.station_id IS NULL)
+         ) ORDER BY date ASC,id ASC''',
+      [paymentMethodId, stationId, stationId, paymentMethodId, stationId, stationId],
+    );
+    final balance = PaymentMethodBalance.fromMovements(movements);
+    final settings = await repo.settings();
+    final now = AppClock.now();
+    final money = NumberFormat('#,##0');
+    String display(Object? value) {
+      final text = value == null || '$value'.trim().isEmpty ? '—' : '$value';
+      return _shapeArabic(text);
+    }
+    String dateOf(Object? value) {
+      final parsed = DateTime.tryParse('$value');
+      return parsed == null ? '—' : DateFormat('yyyy/MM/dd').format(parsed);
+    }
+    final methodName = '${method['name'] ?? 'طريقة الدفع'}'.trim();
+    final finalBalanceText = balance.netOwedToStation == 0
+        ? 'الرصيد متوازن'
+        : '${balance.directionLabel}: ${money.format(balance.balanceAmount)}';
+    return OfficialReportTemplate.preview(
+      rightHeader1: settings['station_name'] ?? 'منظومة السقاية',
+      rightHeader2: settings['organization_name'] ?? 'الإدارة المالية',
+      rightHeader3: 'الجمهورية اليمنية',
+      date: DateFormat('yyyy/MM/dd').format(now),
+      refNumber: 'PM-$paymentMethodId',
+      attachments: 'عدد الحركات: ${movements.length}',
+      reportTitle: _shapeArabic('كشف حساب $methodName'),
+      fileName: _pdfFileName('كشف حساب $methodName'),
+      summaryBoxes: [
+        StatBoxData(number: '1', title: 'إجمالي له', value: money.format(balance.totalLah)),
+        StatBoxData(number: '2', title: 'إجمالي عليه', value: money.format(balance.totalAlayh)),
+        StatBoxData(number: '3', title: 'الرصيد النهائي', value: finalBalanceText, isLarge: true, isBlueTint: true),
+      ],
+      columns: const ['اسم المستفيد / العامل / الشريك', 'البيان', 'له', 'عليه', 'التاريخ'],
+      rows: [
+        for (final row in movements)
+          [
+            display(row['party_name']),
+            display(row['description']),
+            (row['movement_group'] == 'مسلّمات') ? money.format((row['amount'] as num?)?.round() ?? 0) : '—',
+            (row['movement_group'] == 'مقبوضات') ? money.format((row['amount'] as num?)?.round() ?? 0) : '—',
+            dateOf(row['date']),
+          ],
+      ],
+      footerTotalRow: [
+        'الإجمالي',
+        '',
+        money.format(balance.totalLah),
+        money.format(balance.totalAlayh),
+        '',
+      ],
+      additionalSections: [
+        OfficialReportTableSection(
+          title: 'بيان إجمالي الرصيد',
+          columns: const ['البيان', 'المبلغ'],
+          rows: [
+            [finalBalanceText, money.format(balance.balanceAmount)],
+          ],
+        ),
+      ],
+      minTableRows: 1,
+      thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
+      preferredRowsPerPage: int.tryParse(settings['pdf_rows'] ?? '30') ?? 30,
+      printAfterGenerate: false,
+    );
+  }
+
+  Future<void> printPaymentMethodStatement(int paymentMethodId) async {
+    final bytes = await paymentMethodStatementPdf(paymentMethodId);
+    final methods = await repo.db.rawQuery(
+      'SELECT name FROM payment_methods WHERE id=? LIMIT 1',
+      [paymentMethodId],
+    );
+    final methodName = methods.isEmpty ? 'طريقة الدفع' : '${methods.single['name']}';
+    await ReportPdfPreviewService.open(
+      bytes: bytes,
+      suggestedName: 'كشف حساب $methodName',
     );
   }
 

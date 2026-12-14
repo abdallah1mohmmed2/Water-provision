@@ -1,0 +1,43 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:saqia_station/services/payment_method_balance.dart';
+
+void main() {
+  group('PaymentMethodBalance', () {
+    test('receipt is عليه للمنظومة and payout is له على المنظومة', () {
+      const balance = PaymentMethodBalance(totalLah: 30000, totalAlayh: 100000);
+
+      expect(balance.totalLah, 30000);
+      expect(balance.totalAlayh, 100000);
+      expect(balance.netOwedToStation, 70000);
+      expect(balance.balanceAmount, 70000);
+      expect(balance.directionLabel, 'عليه للمنظومة');
+    });
+
+    test('a larger payout means the station owes the payment intermediary', () {
+      const balance = PaymentMethodBalance(totalLah: 120000, totalAlayh: 40000);
+
+      expect(balance.netOwedToStation, -80000);
+      expect(balance.balanceAmount, 80000);
+      expect(balance.directionLabel, 'له على المنظومة');
+    });
+
+    test('equal totals are balanced', () {
+      const balance = PaymentMethodBalance(totalLah: 50000, totalAlayh: 50000);
+
+      expect(balance.netOwedToStation, 0);
+      expect(balance.balanceAmount, 0);
+      expect(balance.directionLabel, 'متوازن');
+    });
+
+    test('movement rows map receipt to alayh and disbursement to lah', () {
+      final balance = PaymentMethodBalance.fromMovements([
+        {'movement_group': 'مقبوضات', 'amount': 100000},
+        {'movement_group': 'مسلّمات', 'amount': 30000},
+      ]);
+
+      expect(balance.totalAlayh, 100000);
+      expect(balance.totalLah, 30000);
+      expect(balance.directionLabel, 'عليه للمنظومة');
+    });
+  });
+}
