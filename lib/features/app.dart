@@ -4778,158 +4778,6 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
   }
 
 
-  Future<void> _editExpenseCategory({Map<String, Object?>? existing}) async {
-    final name = TextEditingController(text: '${existing?['name'] ?? ''}');
-    final rate = TextEditingController(text: existing?['hourly_rate']?.toString() ?? '');
-    final dailyAmount = TextEditingController(text: existing?['daily_amount']?.toString() ?? '');
-    int? selectedMethodId = (existing?['payment_method_id'] as num?)?.toInt() ?? (methods.isEmpty ? null : (methods.first['id'] as num).toInt());
-    int? selectedCashboxId = (existing?['cashbox_id'] as num?)?.toInt() ?? cashboxForMethod(methods, cash, selectedMethodId, null);
-    String type = '${existing?['input_type'] ?? 'manual'}';
-    String rule = '${existing?['daily_rule'] ?? 'always'}';
-    final result = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, refresh) => AlertDialog(
-          title: Text(existing == null ? 'إضافة فئة مصروف' : 'تعديل فئة المصروف'),
-          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
-            TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم الفئة')),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              value: type,
-              decoration: const InputDecoration(labelText: 'طريقة الاحتساب'),
-              items: const [
-                DropdownMenuItem(value: 'manual', child: Text('مبلغ يدوي')),
-                DropdownMenuItem(value: 'hourly', child: Text('بالساعة')),
-                DropdownMenuItem(value: 'daily', child: Text('استحقاق يومي')),
-              ],
-              onChanged: (value) => refresh(() => type = value ?? 'manual'),
-            ),
-            if (type == 'hourly')
-              TextField(controller: rate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة')),
-            if (type == 'daily') ...[
-              TextField(controller: dailyAmount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المبلغ اليومي')),
-              DropdownButtonFormField<int>(
-                value: selectedMethodId,
-                decoration: const InputDecoration(labelText: 'طريقة الدفع للاستحقاق'),
-                items: [for (final method in methods) DropdownMenuItem(value: (method['id'] as num).toInt(), child: Text('${method['name']}'))],
-                onChanged: (value) => refresh(() {
-                  selectedMethodId = value;
-                  selectedCashboxId = cashboxForMethod(methods, cash, value, null);
-                }),
-              ),
-              DropdownButtonFormField<int>(
-                value: selectedCashboxId,
-                decoration: const InputDecoration(labelText: 'الصندوق الذي يُخصم منه'),
-                items: [for (final box in cash) DropdownMenuItem(value: (box['id'] as num).toInt(), child: Text('${box['name']}'))],
-                onChanged: (value) => refresh(() => selectedCashboxId = value),
-              ),
-              DropdownButtonFormField<String>(
-                value: rule,
-                decoration: const InputDecoration(labelText: 'متى يستحق؟'),
-                items: const [
-                  DropdownMenuItem(value: 'always', child: Text('كل يوم')),
-                  DropdownMenuItem(value: 'if_irrigation', child: Text('فقط عند وجود سقاية')),
-                ],
-                onChanged: (value) => refresh(() => rule = value ?? 'always'),
-              ),
-            ],
-            const SizedBox(height: 6),
-            const Text('سيُحفظ إعداد الفئة لكل محطة، وتبقى بيانات المصروفات السابقة محفوظة كلقطة مستقلة.'),
-          ])),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
-            FilledButton(
-              onPressed: () => Navigator.pop(dialogContext,
-                name.text.trim().isNotEmpty &&
-                (type != 'hourly' || (int.tryParse(rate.text) ?? -1) >= 0) &&
-                (type != 'daily' || ((int.tryParse(dailyAmount.text) ?? 0) > 0 && selectedMethodId != null && selectedCashboxId != null))),
-              child: const Text('حفظ'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (result == true) {
-      try {
-        if (existing == null) {
-          await widget.r.createExpenseCategory(
-            name: name.text, inputType: type,
-            hourlyRate: type == 'hourly' ? int.parse(rate.text) : null,
-            dailyRule: type == 'daily' ? rule : null,
-            dailyAmount: type == 'daily' ? int.parse(dailyAmount.text) : null,
-            paymentMethodId: type == 'daily' ? selectedMethodId : null,
-            cashboxId: type == 'daily' ? selectedCashboxId : null,
-          );
-        } else {
-          await widget.r.updateExpenseCategory(
-            (existing['id'] as num).toInt(),
-            name: name.text, inputType: type,
-            hourlyRate: type == 'hourly' ? int.parse(rate.text) : null,
-            dailyRule: type == 'daily' ? rule : null,
-            dailyAmount: type == 'daily' ? int.parse(dailyAmount.text) : null,
-            paymentMethodId: type == 'daily' ? selectedMethodId : null,
-            cashboxId: type == 'daily' ? selectedCashboxId : null,
-            expenseAccountCode: '${existing['expense_account_code'] ?? '5030'}',
-            active: (existing['active'] as num?)?.toInt() == 1,
-          );
-        }
-        await load();
-      } catch (error) {
-        msg(friendlyError(error));
-      }
-    }
-    name.dispose();
-    rate.dispose();
-    dailyAmount.dispose();
-  }
-
-  Future<void> manageExpenseCategories() async {
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, refresh) => AlertDialog(
-          title: const Text('إدارة فئات المصروفات'),
-          content: SizedBox(
-            width: 420,
-            child: categories.isEmpty
-              ? const Text('لا توجد فئات مخصصة بعد')
-              : ListView(shrinkWrap: true, children: [
-                  for (final item in categories)
-                    ListTile(
-                      title: Text('${item['name']}'),
-                      subtitle: Text(switch (item['input_type']) {
-                        'hourly' => 'بالساعة • ${item['hourly_rate'] ?? 0} ريال',
-                        'daily' => item['daily_rule'] == 'if_irrigation' ? 'يومي عند وجود سقاية' : 'يومي دائم',
-                        _ => 'مبلغ يدوي',
-                      }),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.edit_outlined),
-                        onPressed: () async {
-                          Navigator.pop(dialogContext);
-                          await _editExpenseCategory(existing: item);
-                          if (mounted) manageExpenseCategories();
-                        },
-                      ),
-                    ),
-                ]),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
-            FilledButton.icon(
-              onPressed: () async {
-                Navigator.pop(dialogContext);
-                await _editExpenseCategory();
-                if (mounted) manageExpenseCategories();
-              },
-              icon: const Icon(Icons.add),
-              label: const Text('إضافة فئة'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   Future<void> add() async {
     final stationType = '${(await widget.r.settings())['system_type'] ?? ''}';
     final hybridEnabled = stationType == 'equivalent_hybrid';
@@ -11066,6 +10914,158 @@ class _ExpensesState extends State<ExpensesPage> {
   Future<void> _loadHybridStationType() async {
     final settings = await widget.r.settings();
     if (mounted) setState(() => hybridSystem = settings['system_type'] == 'equivalent_hybrid');
+  }
+
+  Future<void> _editExpenseCategory({Map<String, Object?>? existing}) async {
+    final name = TextEditingController(text: '${existing?['name'] ?? ''}');
+    final rate = TextEditingController(text: existing?['hourly_rate']?.toString() ?? '');
+    final dailyAmount = TextEditingController(text: existing?['daily_amount']?.toString() ?? '');
+    int? selectedMethodId = (existing?['payment_method_id'] as num?)?.toInt() ?? (methods.isEmpty ? null : (methods.first['id'] as num).toInt());
+    int? selectedCashboxId = (existing?['cashbox_id'] as num?)?.toInt() ?? cashboxForMethod(methods, cash, selectedMethodId, null);
+    String type = '${existing?['input_type'] ?? 'manual'}';
+    String rule = '${existing?['daily_rule'] ?? 'always'}';
+    final result = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: Text(existing == null ? 'إضافة فئة مصروف' : 'تعديل فئة المصروف'),
+          content: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextField(controller: name, decoration: const InputDecoration(labelText: 'اسم الفئة')),
+            const SizedBox(height: 8),
+            DropdownButtonFormField<String>(
+              value: type,
+              decoration: const InputDecoration(labelText: 'طريقة الاحتساب'),
+              items: const [
+                DropdownMenuItem(value: 'manual', child: Text('مبلغ يدوي')),
+                DropdownMenuItem(value: 'hourly', child: Text('بالساعة')),
+                DropdownMenuItem(value: 'daily', child: Text('استحقاق يومي')),
+              ],
+              onChanged: (value) => refresh(() => type = value ?? 'manual'),
+            ),
+            if (type == 'hourly')
+              TextField(controller: rate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة')),
+            if (type == 'daily') ...[
+              TextField(controller: dailyAmount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المبلغ اليومي')),
+              DropdownButtonFormField<int>(
+                value: selectedMethodId,
+                decoration: const InputDecoration(labelText: 'طريقة الدفع للاستحقاق'),
+                items: [for (final method in methods) DropdownMenuItem(value: (method['id'] as num).toInt(), child: Text('${method['name']}'))],
+                onChanged: (value) => refresh(() {
+                  selectedMethodId = value;
+                  selectedCashboxId = cashboxForMethod(methods, cash, value, null);
+                }),
+              ),
+              DropdownButtonFormField<int>(
+                value: selectedCashboxId,
+                decoration: const InputDecoration(labelText: 'الصندوق الذي يُخصم منه'),
+                items: [for (final box in cash) DropdownMenuItem(value: (box['id'] as num).toInt(), child: Text('${box['name']}'))],
+                onChanged: (value) => refresh(() => selectedCashboxId = value),
+              ),
+              DropdownButtonFormField<String>(
+                value: rule,
+                decoration: const InputDecoration(labelText: 'متى يستحق؟'),
+                items: const [
+                  DropdownMenuItem(value: 'always', child: Text('كل يوم')),
+                  DropdownMenuItem(value: 'if_irrigation', child: Text('فقط عند وجود سقاية')),
+                ],
+                onChanged: (value) => refresh(() => rule = value ?? 'always'),
+              ),
+            ],
+            const SizedBox(height: 6),
+            const Text('سيُحفظ إعداد الفئة لكل محطة، وتبقى بيانات المصروفات السابقة محفوظة كلقطة مستقلة.'),
+          ])),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext,
+                name.text.trim().isNotEmpty &&
+                (type != 'hourly' || (int.tryParse(rate.text) ?? -1) >= 0) &&
+                (type != 'daily' || ((int.tryParse(dailyAmount.text) ?? 0) > 0 && selectedMethodId != null && selectedCashboxId != null))),
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (result == true) {
+      try {
+        if (existing == null) {
+          await widget.r.createExpenseCategory(
+            name: name.text, inputType: type,
+            hourlyRate: type == 'hourly' ? int.parse(rate.text) : null,
+            dailyRule: type == 'daily' ? rule : null,
+            dailyAmount: type == 'daily' ? int.parse(dailyAmount.text) : null,
+            paymentMethodId: type == 'daily' ? selectedMethodId : null,
+            cashboxId: type == 'daily' ? selectedCashboxId : null,
+          );
+        } else {
+          await widget.r.updateExpenseCategory(
+            (existing['id'] as num).toInt(),
+            name: name.text, inputType: type,
+            hourlyRate: type == 'hourly' ? int.parse(rate.text) : null,
+            dailyRule: type == 'daily' ? rule : null,
+            dailyAmount: type == 'daily' ? int.parse(dailyAmount.text) : null,
+            paymentMethodId: type == 'daily' ? selectedMethodId : null,
+            cashboxId: type == 'daily' ? selectedCashboxId : null,
+            expenseAccountCode: '${existing['expense_account_code'] ?? '5030'}',
+            active: (existing['active'] as num?)?.toInt() == 1,
+          );
+        }
+        await load();
+      } catch (error) {
+        msg(friendlyError(error));
+      }
+    }
+    name.dispose();
+    rate.dispose();
+    dailyAmount.dispose();
+  }
+
+  Future<void> manageExpenseCategories() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, refresh) => AlertDialog(
+          title: const Text('إدارة فئات المصروفات'),
+          content: SizedBox(
+            width: 420,
+            child: categories.isEmpty
+              ? const Text('لا توجد فئات مخصصة بعد')
+              : ListView(shrinkWrap: true, children: [
+                  for (final item in categories)
+                    ListTile(
+                      title: Text('${item['name']}'),
+                      subtitle: Text(switch (item['input_type']) {
+                        'hourly' => 'بالساعة • ${item['hourly_rate'] ?? 0} ريال',
+                        'daily' => item['daily_rule'] == 'if_irrigation' ? 'يومي عند وجود سقاية' : 'يومي دائم',
+                        _ => 'مبلغ يدوي',
+                      }),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.edit_outlined),
+                        onPressed: () async {
+                          Navigator.pop(dialogContext);
+                          await _editExpenseCategory(existing: item);
+                          if (mounted) manageExpenseCategories();
+                        },
+                      ),
+                    ),
+                ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('إغلاق')),
+            FilledButton.icon(
+              onPressed: () async {
+                Navigator.pop(dialogContext);
+                await _editExpenseCategory();
+                if (mounted) manageExpenseCategories();
+              },
+              icon: const Icon(Icons.add),
+              label: const Text('إضافة فئة'),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> add() async {
