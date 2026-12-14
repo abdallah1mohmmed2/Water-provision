@@ -4462,8 +4462,8 @@ class AccountingService {
           tx, referenceType: 'expense', referenceId: expenseId,
           reason: 'إلغاء آخر سقاية في يوم الاستحقاق: $reason', userId: userId,
         );
-        await tx.delete('expense_category_accruals',
-          where: 'expense_id=?', whereArgs: [expenseId]);
+        // Keep the category/day idempotency marker after reversal. A cancelled
+        // daily accrual must not be recreated repeatedly on the same day.
         await database.auditTx(
           tx, userId: userId, operation: 'cancel',
           table: 'expenses', recordId: expenseId,
