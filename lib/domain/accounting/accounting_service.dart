@@ -2085,7 +2085,19 @@ class AccountingService {
   /// posting creates exactly one cashbox movement and one journal entry.
   /// The category/date unique key and the expense partial unique index make
   /// retries safe after app restarts or temporary sync failures.
-  Future<int> processDailyExpenseAccruals({DateTime? throughDate, int? userId}) async {
+  static Future<int>? _dailyAccrualInFlight;
+
+  Future<int> processDailyExpenseAccruals({DateTime? throughDate, int? userId}) {
+    final running = _dailyAccrualInFlight;
+    if (running != null) return running;
+    final task = _processDailyExpenseAccruals(throughDate: throughDate, userId: userId);
+    _dailyAccrualInFlight = task;
+    return task.whenComplete(() {
+      if (identical(_dailyAccrualInFlight, task)) _dailyAccrualInFlight = null;
+    });
+  }
+
+  Future<int> _processDailyExpenseAccruals({DateTime? throughDate, int? userId}) async {
     final stationId = await currentStationId();
     final end = throughDate ?? AppClock.now();
     final categories = await database.query(
