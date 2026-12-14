@@ -2961,7 +2961,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
     final balance = PaymentMethodBalance.fromMovements(rows);
     final scheme = Theme.of(c).colorScheme;
     Widget movementCard(Map<String, Object?> x) {
-      final incoming = x['movement_group'] == 'مقبوضات';
+      final incoming = x['movement_group'] == 'مقبوضات' || x['movement_group'] == 'تحويل وارد';
       return Container(
         margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.all(14),
@@ -3015,7 +3015,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  incoming ? 'مقبوضات' : 'مسلّمات',
+                  x['movement_group'] == 'تحويل صادر' || x['movement_group'] == 'تحويل وارد' ? 'تحويل' : incoming ? 'مقبوضات' : 'مسلّمات',
                   style: TextStyle(
                     fontSize: 12,
                     color: incoming ? _green : _purple,
@@ -3275,6 +3275,32 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                ORDER BY e.date DESC,e.id DESC''',
             [widget.id],
           );
+          final methodTransfersOut = await widget.r.db.rawQuery(
+            '''SELECT t.id,t.date,t.amount,t.notes,
+                      fm.name || ' ← ' || tm.name party_name,
+                      'تحويل إلى ' || tm.name description,
+                      'تحويل صادر' movement_group
+               FROM cashbox_transfers t
+               JOIN payment_methods fm ON fm.id=t.from_payment_method_id
+               JOIN payment_methods tm ON tm.id=t.to_payment_method_id
+               WHERE t.from_payment_method_id=? AND t.is_opening_transfer=0
+               ORDER BY t.date DESC,t.id DESC''',
+            [widget.id],
+          );
+          final methodTransfersIn = await widget.r.db.rawQuery(
+            '''SELECT t.id,t.date,t.amount,t.notes,
+                      fm.name || ' ← ' || tm.name party_name,
+                      'تحويل من ' || fm.name description,
+                      'تحويل وارد' movement_group
+               FROM cashbox_transfers t
+               JOIN payment_methods fm ON fm.id=t.from_payment_method_id
+               JOIN payment_methods tm ON tm.id=t.to_payment_method_id
+               WHERE t.to_payment_method_id=? AND t.is_opening_transfer=0
+               ORDER BY t.date DESC,t.id DESC''',
+            [widget.id],
+          );
+          receipts.addAll(methodTransfersIn);
+          disbursements.addAll(methodTransfersOut);
           paymentReceipts = receipts;
           paymentDisbursements = disbursements;
           h = [
@@ -10716,6 +10742,76 @@ class _CashboxesState extends State<CashboxesPage> {
     }
   }
 
+  Future<void> transferPaymentMethod() async {
+    if (methods.length < 2) {
+      msg('يجب إنشاء طريقتي دفع على الأقل');
+      return;
+    }
+    int from = methods.first['id'] as int;
+    int to = methods.firstWhere((item) => item['id'] != from)['id'] as int;
+    final amount = TextEditingController();
+    final notes = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (dialogContext, setDialogState) => AlertDialog(
+          title: const Text('تحويل بين طرق الدفع'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              DropdownButtonFormField<int>(
+                initialValue: from,
+                items: [
+                  for (final item in methods)
+                    DropdownMenuItem(value: item['id'] as int, child: Text('${item['name']}')),
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  setDialogState(() {
+                    from = value;
+                    if (to == from) to = methods.firstWhere((item) => item['id'] != from)['id'] as int;
+                  });
+                },
+                decoration: const InputDecoration(labelText: 'من طريقة الدفع'),
+              ),
+              const SizedBox(height: 10),
+              DropdownButtonFormField<int>(
+                initialValue: to,
+                items: [
+                  for (final item in methods.where((item) => item['id'] != from))
+                    DropdownMenuItem(value: item['id'] as int, child: Text('${item['name']}')),
+                ],
+                onChanged: (value) { if (value != null) setDialogState(() => to = value); },
+                decoration: const InputDecoration(labelText: 'إلى طريقة الدفع'),
+              ),
+              const SizedBox(height: 10),
+              TextField(controller: amount, keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'المبلغ *')),
+              const SizedBox(height: 10),
+              TextField(controller: notes, decoration: const InputDecoration(labelText: 'البيان (اختياري)')),
+            ],
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('إلغاء')),
+            FilledButton(
+              onPressed: from != to && (int.tryParse(amount.text) ?? 0) > 0
+                  ? () => Navigator.pop(dialogContext, true) : null,
+              child: const Text('تنفيذ التحويل'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (!await runGuarded(context, () => widget.r.accounting.transferBetweenPaymentMethods(
+      fromPaymentMethodId: from, toPaymentMethodId: to,
+      amount: int.parse(amount.text), date: AppClock.now(), userId: widget.userId,
+      notes: notes.text.trim().isEmpty ? null : notes.text.trim(),
+    ))) return;
+    await load();
+    msg('تم التحويل بين طريقتي الدفع دون تسجيل قبض أو صرف جديد');
+  }
+
   void msg(String x) {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(x)));
@@ -10731,7 +10827,12 @@ class _CashboxesState extends State<CashboxesPage> {
         OutlinedButton.icon(
           onPressed: transfer,
           icon: const Icon(Icons.swap_horiz),
-          label: const Text('تحويل'),
+          label: const Text('تحويل صناديق'),
+        ),
+        OutlinedButton.icon(
+          onPressed: transferPaymentMethod,
+          icon: const Icon(Icons.swap_horizontal_circle_outlined),
+          label: const Text('تحويل طرق الدفع'),
         ),
         OutlinedButton.icon(
           onPressed: addMethod,
