@@ -29,8 +29,10 @@ class PaymentMethodBalance {
                   : '';
       if (movement == 'مقبوضات' || movement == 'قبض' || movement == 'receipt') {
         alayh += amount;
-      } else if (movement == 'مسلّمات' || movement == 'صرف' || movement == 'disbursement') {
+      } else if (movement == 'مسلّمات' || movement == 'صرف' || movement == 'disbursement' || movement == 'تحويل صادر') {
         lah += amount;
+      } else if (movement == 'تحويل وارد') {
+        alayh += amount;
       }
     }
     return PaymentMethodBalance(totalLah: lah, totalAlayh: alayh);
