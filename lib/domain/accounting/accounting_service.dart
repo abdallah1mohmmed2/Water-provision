@@ -2131,7 +2131,7 @@ class AccountingService {
             final dayStart = day.toIso8601String();
             final nextDay = DateTime(day.year, day.month, day.day + 1).toIso8601String();
             final irrigations = await database.query(
-              "SELECT id FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<? ORDER BY start_datetime,id LIMIT 1",
+              "SELECT id FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<? ORDER BY start_datetime DESC,id DESC LIMIT 1",
               args: [stationId, dayStart, nextDay],
             );
             if (irrigations.isNotEmpty) irrigationId = (irrigations.first['id'] as num).toInt();
