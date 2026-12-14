@@ -4690,8 +4690,15 @@ void _applyPartyDieselReceipt({
         // table:local_id version key without resetting its server version.
         if (payload is Map && payload['_global_id'] != null) {
           final globalId = payload['_global_id'].toString();
-          final validGlobalId = RegExp(
-            r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}
+          final uuidV4 = RegExp(
+            r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$',
+          ).hasMatch(globalId);
+          final deterministicDailyExpense = entityType == 'expenses' &&
+              payload['calculation_type_snapshot'] == 'daily' &&
+              RegExp(
+                r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-5[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$',
+              ).hasMatch(globalId);
+          final validGlobalId = uuidV4 || deterministicDailyExpense;
           if (!validGlobalId || entityKey != entityType + ':' + globalId) {
             results.add({'event_id':eventId,'status':'rejected','message':'هوية السجل العالمية أو مفتاح الكيان غير متطابق'});
             continue;
