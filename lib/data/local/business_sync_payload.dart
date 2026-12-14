@@ -22,6 +22,21 @@ class BusinessSyncPayload {
     List<Map<String, Object?>>? changes,
   }) async {
     final payload = Map<String, Object?>.from(original);
+    if (table == 'expenses' && original['accrual_irrigation_id'] != null) {
+      final irrigationId = (original['accrual_irrigation_id'] as num).toInt();
+      await GlobalIdentity.ensureRecord(executor, 'irrigations', irrigationId);
+      final identity = await executor.query('sync_global_identities',
+        columns: ['global_id'],
+        where: 'table_name=? AND local_id=?',
+        whereArgs: ['irrigations', irrigationId], limit: 1);
+      if (identity.isEmpty) throw StateError('الهوية العالمية للسقاية المسببة للاستحقاق مفقودة');
+      final refs = Map<String, Object?>.from((payload['_global_refs'] as Map?) ?? {});
+      refs['accrual_irrigation_id'] = {
+        'table': 'irrigations',
+        'global_id': identity.single['global_id'],
+      };
+      payload['_global_refs'] = refs;
+    }
     if (table == 'payments' && changes != null &&
         (original['beneficiary_id'] == null || changes.any((r) => r['table_name']==table && r['record_id']==recordId && r['operation']=='update'))) {
       final manifest = <String,List<String>>{};
