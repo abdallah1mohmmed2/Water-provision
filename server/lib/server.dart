@@ -1124,7 +1124,8 @@ class SaqiaServer {
   Object? _syncComparableValue(int station, String key, Map payload) {
     final table = const {'cashbox_id': 'cashboxes', 'from_cashbox_id': 'cashboxes',
       'to_cashbox_id': 'cashboxes', 'payment_method_id': 'payment_methods',
-      'partner_id': 'partners', 'category_id': 'expense_categories'}[key];
+      'partner_id': 'partners', 'category_id': 'expense_categories',
+      'accrual_irrigation_id': 'irrigations'}[key];
     if (table == null || payload[key] == null) return payload[key];
     final refs = payload['_global_refs'];
     if (refs is! Map) throw StateError('المراجع العالمية للتحديث مفقودة');
@@ -1149,7 +1150,7 @@ class SaqiaServer {
       final reason = (payload['cancel_reason'] ?? '').toString().trim();
       final cancelledAt = DateTime.tryParse((payload['cancelled_at'] ?? '').toString());
       if (reason.isEmpty || cancelledAt == null) throw StateError('سبب الإلغاء وتاريخه مطلوبان');
-      for (final key in const ['amount','category','date','cashbox_id','payment_method_id','partner_id','category_id','title','category_name_snapshot','calculation_type_snapshot','unit_rate_snapshot','quantity_hours_snapshot','quantity_minutes_snapshot','accrual_date','accrual_rule_snapshot']) {
+      for (final key in const ['amount','category','date','cashbox_id','payment_method_id','partner_id','category_id','title','category_name_snapshot','calculation_type_snapshot','unit_rate_snapshot','quantity_hours_snapshot','quantity_minutes_snapshot','accrual_date','accrual_rule_snapshot','accrual_irrigation_id']) {
         if (payload.containsKey(key) && _syncComparableValue(station, key, payload) != expense[key]) throw StateError('لا يسمح بتغيير بيانات المصروف أثناء الإلغاء');
       }
       final amount = (expense['amount'] as num).toInt();
@@ -1220,6 +1221,9 @@ class SaqiaServer {
     }
     final calculationType = payload['calculation_type_snapshot'];
     if (calculationType != null && !const {'hourly','manual','daily'}.contains(calculationType)) throw StateError('لقطة طريقة الاحتساب غير صالحة');
+    if (categoryId != null && (payload['category_name_snapshot'] ?? '').toString().trim().isEmpty) {
+      throw StateError('اسم الفئة المحفوظ مع المصروف مطلوب');
+    }
     final unitRate = payload['unit_rate_snapshot'];
     if (unitRate != null && (unitRate is! num || unitRate < 0 || unitRate != unitRate.round())) throw StateError('لقطة سعر الفئة غير صالحة');
     final hours = payload['quantity_hours_snapshot'];
@@ -1227,17 +1231,45 @@ class SaqiaServer {
     if (hours != null && (hours is! num || hours < 0 || hours != hours.round())) throw StateError('عدد الساعات غير صالح');
     if (minutes != null && (minutes is! num || minutes < 0 || minutes > 59 || minutes != minutes.round())) throw StateError('عدد الدقائق غير صالح');
     final accrualDate = payload['accrual_date'];
-    if (accrualDate != null) {
-      final parsedAccrualDate = DateTime.tryParse(accrualDate.toString());
+    final accrualRule = payload['accrual_rule_snapshot'];
+    int? accrualIrrigationId;
+    if (calculationType == 'hourly' && unitRate == null) {
+      throw StateError('سعر الساعة المحفوظ مطلوب');
+    }
+    if (calculationType == 'daily') {
+      final parsedAccrualDate = DateTime.tryParse((accrualDate ?? '').toString());
       final normalizedDate = parsedAccrualDate == null
           ? null
           : parsedAccrualDate.toIso8601String().substring(0, 10);
       if (categoryId == null ||
-          calculationType != 'daily' ||
           normalizedDate == null ||
-          accrualDate.toString() != normalizedDate) {
+          accrualDate.toString() != normalizedDate ||
+          !const {'always','if_irrigation'}.contains(accrualRule)) {
         throw StateError('بيانات الاستحقاق اليومي غير صالحة');
       }
+      if (accrualRule == 'if_irrigation') {
+        if (payload['accrual_irrigation_id'] == null) {
+          throw StateError('التسقية المسببة للاستحقاق غير محددة');
+        }
+        accrualIrrigationId = _resolveSyncReference(
+          station:station,
+          entityType:'irrigations',
+          column:'accrual_irrigation_id',
+          references:refs,
+        );
+        final irrigation = db.select(
+          'SELECT start_datetime FROM irrigations WHERE id=? AND station_id=? LIMIT 1',
+          [accrualIrrigationId,station],
+        );
+        if (irrigation.isEmpty ||
+            irrigation.first['start_datetime'].toString().substring(0,10) != normalizedDate) {
+          throw StateError('التسقية المسببة للاستحقاق لا تتبع المحطة أو اليوم نفسه');
+        }
+      } else if (payload['accrual_irrigation_id'] != null) {
+        throw StateError('لا تربط الاستحقاقات اليومية العامة بتسقية محددة');
+      }
+    } else if (accrualDate != null || payload['accrual_irrigation_id'] != null || accrualRule != null) {
+      throw StateError('بيانات الاستحقاق اليومي لا تطابق طريقة احتساب الفئة');
     }
     final category = (payload['category'] ?? 'other').toString();
     if (!const {'workers','partners','fuel','oil','grease','maintenance','parts','transport','admin','other'}.contains(category)) throw StateError('تصنيف المصروف غير صالح');
@@ -1250,7 +1282,18 @@ class SaqiaServer {
     final date = DateTime.tryParse((payload['date'] ?? '').toString());
     if (date == null) throw StateError('تاريخ المصروف غير صالح');
     if (payload['status'] != null && payload['status'] != 'posted') throw StateError('لا تقبل مزامنة مصروف غير مرحّل كإنشاء مالي');
-    db.execute('INSERT INTO expenses(station_id,category,title,amount,date,payment_method_id,cashbox_id,beneficiary_id,worker_id,partner_id,attachment_path,notes,status,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[station,category,title,amount,date.toIso8601String(),methodId,cashboxId,beneficiaryId,workerId,partnerId,payload['attachment_path'],payload['notes'],'posted',userId]);
+    db.execute('''INSERT INTO expenses(
+      station_id,category,title,amount,date,payment_method_id,cashbox_id,
+      beneficiary_id,worker_id,partner_id,attachment_path,notes,status,created_by,
+      category_id,category_name_snapshot,calculation_type_snapshot,unit_rate_snapshot,
+      quantity_hours_snapshot,quantity_minutes_snapshot,accrual_date,accrual_rule_snapshot,
+      accrual_irrigation_id
+    ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',[
+      station,category,title,amount,date.toIso8601String(),methodId,cashboxId,
+      beneficiaryId,workerId,partnerId,payload['attachment_path'],payload['notes'],'posted',userId,
+      categoryId,payload['category_name_snapshot'],calculationType,unitRate,
+      hours,minutes,accrualDate,accrualRule,accrualIrrigationId
+    ]);
     final expenseId = db.lastInsertRowId;
     db.execute('UPDATE cashboxes SET current_balance=current_balance-? WHERE id=? AND station_id=? AND active=1',[amount,cashboxId,station]);
     if ((db.select('SELECT changes() AS n').first['n'] as num).toInt()!=1) throw StateError('تعذر تحديث رصيد صندوق المصروف');
