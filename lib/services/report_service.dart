@@ -1510,8 +1510,17 @@ class ReportService {
       return waterAmount + n(row['diesel_amount']);
     }
     int amountAtHourlyRate(Map<String, Object?> row, {required bool beforeCloud}) {
-      if (row.containsKey('partner_calculation_amount_snapshot')) {
-        return n(row['partner_calculation_amount_snapshot']);
+      if (n(row['partner_calculation_override_enabled_snapshot']) == 1) {
+        final savedBasis = n(row['partner_calculation_amount_snapshot']);
+        if (!beforeCloud) return savedBasis;
+        final partnerRate = n(row['partner_hourly_rate_snapshot']);
+        if (partnerRate <= 0) return savedBasis;
+        return AccountingCalculations.amountForMinutes(
+          n(row['minutes']).clamp(0, 100000000).toInt(),
+          partnerRate,
+          'up',
+          partialHour,
+        );
       }
       final rate = hourlyRate(row);
       if (rate <= 0) return n(row['total_amount']);
@@ -1539,7 +1548,11 @@ class ReportService {
         (totalAmountBeforeCloud - totalAmount).clamp(0, 1 << 62);
     final totalPaid =
         data.fold<int>(0, (sum, row) => sum + n(row['paid_amount']));
-    final remaining = totalAmount - totalPaid;
+    // The invoice's registered amount and outstanding balance remain immutable;
+    // only the revenue basis switches for rows with a partner-basis override.
+    final totalOriginalAmount =
+        data.fold<int>(0, (sum, row) => sum + n(row['total_amount']));
+    final remaining = totalOriginalAmount - totalPaid;
     final dateFormat = DateFormat('yyyy/MM/dd');
     final period = from == null && to == null
         ? 'كل الفترات'
@@ -1556,9 +1569,9 @@ class ReportService {
           time(data[i]['end_datetime']),
           '${invoiceNetMinutes(data[i])}',
           if (showInvoiceCloud) data[i]['system_type'] == 'diesel' || (data[i]['system_type'] == 'equivalent_hybrid' && data[i]['hybrid_source'] == 'diesel') ? '—' : '${n(data[i]['cloud_minutes'])}',
-          money(reportAmount(data[i], beforeCloud: false)),
-          if (hasPartnerBasisOverrides)
-            money(amountAtHourlyRate(data[i], beforeCloud: false)),
+          money(n(data[i]['partner_calculation_override_enabled_snapshot']) == 1
+              ? amountAtHourlyRate(data[i], beforeCloud: false)
+              : reportAmount(data[i], beforeCloud: false)),
           money(data[i]['paid_amount']),
           if (dieselInvoices) DieselQuantity.format((data[i]['diesel_consumption_liters'] as num?) ?? 0),
           display(data[i]['notes']),
@@ -1623,11 +1636,6 @@ class ReportService {
           isBlueTint: true,
         ),
         StatBoxData(
-          number: '7',
-          title: 'أساس حساب الشركاء',
-          value: '${money(totalWorkBasis)} ريال',
-        ),
-        StatBoxData(
           number: '9',
           title: 'إجمالي المدفوع',
           value: '${money(totalPaid)} ريال',
@@ -1653,7 +1661,6 @@ class ReportService {
         'إجمالي الدقائق',
         if (showInvoiceCloud) 'الغيم (دقيقة)',
         'القيمة الإجمالية',
-        if (hasPartnerBasisOverrides) 'أساس حساب الشركاء',
         'المسلّم',
         if (dieselInvoices) 'استهلاك الديزل (لتر)',
         'ملاحظات',
@@ -1668,8 +1675,10 @@ class ReportService {
         duration(data.fold<int>(0, (sum, row) => sum + invoiceNetMinutes(row))),
         if (showInvoiceCloud) duration(data.fold<int>(0, (sum, row) =>
             sum + ((row['system_type'] == 'diesel' || (row['system_type'] == 'equivalent_hybrid' && row['hybrid_source'] == 'diesel')) ? 0 : n(row['cloud_minutes'])))),
-        money(totalAmount),
-        if (hasPartnerBasisOverrides) money(totalWorkBasis),
+        money(data.fold<int>(0, (sum, row) => sum +
+            (n(row['partner_calculation_override_enabled_snapshot']) == 1
+                ? amountAtHourlyRate(row, beforeCloud: false)
+                : reportAmount(row, beforeCloud: false)))),
         money(totalPaid),
         if (dieselInvoices) DieselQuantity.format(totalFuel),
         'المتبقي: ${money(remaining)}',
