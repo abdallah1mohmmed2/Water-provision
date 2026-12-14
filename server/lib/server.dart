@@ -4751,8 +4751,20 @@ void _applyPartyDieselReceipt({
           [station,entityType,entityKey],
         );
         final currentVersion = currentRows.isEmpty ? 0 : (currentRows.first['version'] as num).toInt();
-        final conflict = baseVersion != currentVersion;
-        final nextVersion = conflict ? currentVersion : currentVersion + 1;
+        final dailyAccrualReplay = entityType == 'expenses' &&
+            operation == 'create' &&
+            payload['calculation_type_snapshot'] == 'daily' &&
+            db.select(
+              "SELECT 1 FROM sync_entity_links WHERE station_id=? AND entity_type='expenses' AND global_id=? LIMIT 1",
+              [station, (payload['_global_id'] ?? '').toString()],
+            ).isNotEmpty;
+        // A deterministic category/day UUID identifies the same daily cost
+        // across devices. Accept an exact replay even when its local base
+        // version is stale; _applySyncExpense verifies the complete snapshot.
+        final conflict = baseVersion != currentVersion && !dailyAccrualReplay;
+        final nextVersion = dailyAccrualReplay
+            ? currentVersion
+            : conflict ? currentVersion : currentVersion + 1;
         if (conflict) {
           db.execute('''INSERT INTO sync_event_log
             (station_id,event_id,source_device,entity_type,entity_key,operation,payload_json,base_version,server_version,status,created_at)
