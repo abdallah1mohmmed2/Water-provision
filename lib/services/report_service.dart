@@ -1532,17 +1532,15 @@ class ReportService {
           ) +
           n(row['diesel_amount']);
     }
+    int effectiveInvoiceAmount(Map<String, Object?> row, {required bool beforeCloud}) =>
+        n(row['partner_calculation_override_enabled_snapshot']) == 1
+            ? amountAtHourlyRate(row, beforeCloud: beforeCloud)
+            : reportAmount(row, beforeCloud: beforeCloud);
     final totalAmountBeforeCloud = data.fold<int>(
-      0, (sum, row) => sum + reportAmount(row, beforeCloud: true),
+      0, (sum, row) => sum + effectiveInvoiceAmount(row, beforeCloud: true),
     );
     final totalAmount = data.fold<int>(
-      0, (sum, row) => sum + reportAmount(row, beforeCloud: false),
-    );
-    final totalWorkBasis = data.fold<int>(
-      0, (sum, row) => sum + amountAtHourlyRate(row, beforeCloud: false),
-    );
-    final hasPartnerBasisOverrides = data.any(
-      (row) => n(row['partner_calculation_override_enabled_snapshot']) == 1,
+      0, (sum, row) => sum + effectiveInvoiceAmount(row, beforeCloud: false),
     );
     final cloudDeductionAmount =
         (totalAmountBeforeCloud - totalAmount).clamp(0, 1 << 62);
@@ -1569,9 +1567,7 @@ class ReportService {
           time(data[i]['end_datetime']),
           '${invoiceNetMinutes(data[i])}',
           if (showInvoiceCloud) data[i]['system_type'] == 'diesel' || (data[i]['system_type'] == 'equivalent_hybrid' && data[i]['hybrid_source'] == 'diesel') ? '—' : '${n(data[i]['cloud_minutes'])}',
-          money(n(data[i]['partner_calculation_override_enabled_snapshot']) == 1
-              ? amountAtHourlyRate(data[i], beforeCloud: false)
-              : reportAmount(data[i], beforeCloud: false)),
+          money(effectiveInvoiceAmount(data[i], beforeCloud: false)),
           money(data[i]['paid_amount']),
           if (dieselInvoices) DieselQuantity.format((data[i]['diesel_consumption_liters'] as num?) ?? 0),
           display(data[i]['notes']),
@@ -1675,10 +1671,7 @@ class ReportService {
         duration(data.fold<int>(0, (sum, row) => sum + invoiceNetMinutes(row))),
         if (showInvoiceCloud) duration(data.fold<int>(0, (sum, row) =>
             sum + ((row['system_type'] == 'diesel' || (row['system_type'] == 'equivalent_hybrid' && row['hybrid_source'] == 'diesel')) ? 0 : n(row['cloud_minutes'])))),
-        money(data.fold<int>(0, (sum, row) => sum +
-            (n(row['partner_calculation_override_enabled_snapshot']) == 1
-                ? amountAtHourlyRate(row, beforeCloud: false)
-                : reportAmount(row, beforeCloud: false)))),
+        money(totalAmount),
         money(totalPaid),
         if (dieselInvoices) DieselQuantity.format(totalFuel),
         'المتبقي: ${money(remaining)}',
