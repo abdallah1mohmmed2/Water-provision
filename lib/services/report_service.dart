@@ -1207,8 +1207,32 @@ class ReportService {
            LEFT JOIN partners pt ON pt.id=e.partner_id
            WHERE e.payment_method_id=? AND e.status='posted'
              AND (? IS NULL OR e.station_id=? OR e.station_id IS NULL)
+           UNION ALL
+           SELECT t.id,t.date,t.amount,
+                  COALESCE(fm.name,'طريقة غير محددة') || ' ← ' ||
+                    COALESCE(tm.name,'طريقة غير محددة') party_name,
+                  'تحويل إلى ' || COALESCE(tm.name,'طريقة غير محددة') description,
+                  'تحويل صادر' movement_group,t.notes
+           FROM cashbox_transfers t
+           LEFT JOIN payment_methods fm ON fm.id=t.from_payment_method_id
+           LEFT JOIN payment_methods tm ON tm.id=t.to_payment_method_id
+           WHERE t.from_payment_method_id=? AND t.is_opening_transfer=0
+             AND (? IS NULL OR t.station_id=? OR t.station_id IS NULL)
+           UNION ALL
+           SELECT t.id,t.date,t.amount,
+                  COALESCE(fm.name,'طريقة غير محددة') || ' ← ' ||
+                    COALESCE(tm.name,'طريقة غير محددة') party_name,
+                  'تحويل من ' || COALESCE(fm.name,'طريقة غير محددة') description,
+                  'تحويل وارد' movement_group,t.notes
+           FROM cashbox_transfers t
+           LEFT JOIN payment_methods fm ON fm.id=t.from_payment_method_id
+           LEFT JOIN payment_methods tm ON tm.id=t.to_payment_method_id
+           WHERE t.to_payment_method_id=? AND t.is_opening_transfer=0
+             AND (? IS NULL OR t.station_id=? OR t.station_id IS NULL)
          ) ORDER BY date ASC,id ASC''',
-      [paymentMethodId, stationId, stationId, paymentMethodId, stationId, stationId],
+      [paymentMethodId, stationId, stationId,
+       paymentMethodId, stationId, stationId,
+       paymentMethodId, stationId, stationId],
     );
     final balance = PaymentMethodBalance.fromMovements(movements);
     final settings = await repo.settings();
@@ -1246,8 +1270,8 @@ class ReportService {
           [
             display(row['party_name']),
             display(row['description']),
-            (row['movement_group'] == 'مسلّمات') ? money.format((row['amount'] as num?)?.round() ?? 0) : '—',
-            (row['movement_group'] == 'مقبوضات') ? money.format((row['amount'] as num?)?.round() ?? 0) : '—',
+            (row['movement_group'] == 'مسلّمات' || row['movement_group'] == 'تحويل صادر') ? money.format((row['amount'] as num?)?.round() ?? 0) : '—',
+            (row['movement_group'] == 'مقبوضات' || row['movement_group'] == 'تحويل وارد') ? money.format((row['amount'] as num?)?.round() ?? 0) : '—',
             dateOf(row['date']),
           ],
       ],
