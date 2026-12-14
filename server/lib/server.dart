@@ -3392,7 +3392,7 @@ void _applyPartyDieselReceipt({
       throw StateError('شرط الاستحقاق اليومي غير صالح');
     }
     if (entityType == 'expense_categories' && values.containsKey('hourly_rate') &&
-        values['hourly_rate'] != null && (values['hourly_rate'] is! num || values['hourly_rate'] < 0 || values['hourly_rate'] != values['hourly_rate'].round())) {
+        values['hourly_rate'] != null && (values['hourly_rate'] is! num || (values['hourly_rate'] as num) < 0 || (values['hourly_rate'] as num) != (values['hourly_rate'] as num).round())) {
       throw StateError('سعر الساعة غير صالح');
     }
     if (entityType == 'payment_methods' && values.containsKey('type') &&
