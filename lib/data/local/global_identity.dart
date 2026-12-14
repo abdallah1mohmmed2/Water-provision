@@ -8,7 +8,7 @@ class GlobalIdentity {
   static const tables = <String>[
     'stations', 'pumps', 'beneficiaries', 'partners', 'workers',
     'irrigations', 'cloud_periods', 'diesel_movements', 'payment_methods',
-    'cashboxes', 'cashbox_transfers', 'payments', 'expenses',
+    'cashboxes', 'cashbox_transfers', 'payments', 'expenses', 'expense_categories',
     'worker_transactions', 'partner_transactions', 'journal_entries',
     'journal_lines', 'queue_entries', 'booking_requests',
     'irrigation_sessions', 'beneficiary_manual_debts', 'general_accounts',

@@ -100,7 +100,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     return openDatabase(
       path,
-      version: 50,
+      version: 51,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -116,9 +116,61 @@ class AppDatabase {
         await _ensureQuickIrrigationSchema(d);
         await _ensurePartyEntitlementStartDateSchema(d);
         await _ensurePartnerHourlyRateSchema(d);
+        await _ensureExpenseCategorySchema(d);
         await GlobalIdentity.ensure(d);
       },
     );
+  }
+
+  /// Station-scoped custom expense categories and immutable calculation snapshots.
+  /// Idempotent so restored databases with an already-current user_version are repaired.
+  Future<void> _ensureExpenseCategorySchema(DatabaseExecutor d) async {
+    await d.execute('''
+      CREATE TABLE IF NOT EXISTS expense_categories (
+        id INTEGER PRIMARY KEY,
+        station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        input_type TEXT NOT NULL CHECK(input_type IN ('hourly','manual','daily')),
+        hourly_rate INTEGER CHECK(hourly_rate IS NULL OR hourly_rate>=0),
+        daily_rule TEXT CHECK(daily_rule IS NULL OR daily_rule IN ('always','if_irrigation')),
+        expense_account_code TEXT NOT NULL DEFAULT '5030',
+        active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(station_id,name)
+      )
+    ''');
+    await d.execute('''
+      CREATE TABLE IF NOT EXISTS expense_category_accruals (
+        id INTEGER PRIMARY KEY,
+        station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
+        category_id INTEGER NOT NULL REFERENCES expense_categories(id),
+        accrual_date TEXT NOT NULL,
+        expense_id INTEGER NOT NULL REFERENCES expenses(id),
+        created_at TEXT NOT NULL,
+        UNIQUE(station_id,category_id,accrual_date),
+        UNIQUE(expense_id)
+      )
+    ''');
+    final columns = await d.rawQuery('PRAGMA table_info(expenses)');
+    const additions = <String, String>{
+      'category_id': 'INTEGER REFERENCES expense_categories(id) ON DELETE SET NULL',
+      'category_name_snapshot': 'TEXT',
+      'calculation_type_snapshot': 'TEXT',
+      'unit_rate_snapshot': 'INTEGER',
+      'quantity_hours_snapshot': 'INTEGER',
+      'quantity_minutes_snapshot': 'INTEGER',
+      'accrual_date': 'TEXT',
+      'accrual_rule_snapshot': 'TEXT',
+      'accrual_irrigation_id': 'INTEGER',
+    };
+    for (final entry in additions.entries) {
+      if (!columns.any((row) => row['name'] == entry.key)) {
+        await d.execute('ALTER TABLE expenses ADD COLUMN ${entry.key} ${entry.value}');
+      }
+    }
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_expense_categories_station_active ON expense_categories(station_id,active,name)');
+    await d.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_expense_daily_accrual_unique ON expenses(station_id,category_id,accrual_date) WHERE category_id IS NOT NULL AND accrual_date IS NOT NULL');
   }
 
   Future<void> _ensurePartnerHourlyRateSchema(Database d) async {
@@ -209,6 +261,7 @@ class AppDatabase {
     }
     await _createHelpers(d);
     await _ensureQuickIrrigationSchema(d);
+    await _ensureExpenseCategorySchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await d.execute('CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))');
@@ -225,6 +278,7 @@ class AppDatabase {
     // is incomplete. This MUST run before v40 writes station_settings.
     await _ensureStationSettingsSchema(d);
     await _ensureQuickIrrigationSchema(d);
+    await _ensureExpenseCategorySchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await _ensureSyncSchema(d);
