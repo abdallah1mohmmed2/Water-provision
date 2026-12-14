@@ -387,6 +387,10 @@ class SaqiaServer {
       updated_at TEXT NOT NULL,
       UNIQUE(station_id,name)
     )''');
+    // Some focused sync tests and lightweight server installations do not
+    // provision the accounting tables. Keep category master-data schema
+    // available there, but only migrate expense snapshots when expenses exists.
+    if (!_hasTable('expenses')) return;
     final columns = db.select('PRAGMA table_info(expenses)')
         .map((row) => row['name'].toString()).toSet();
     const additions = <String,String>{
