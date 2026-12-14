@@ -1315,6 +1315,9 @@ class StationRepository {
     required String inputType,
     int? hourlyRate,
     String? dailyRule,
+    int? dailyAmount,
+    int? paymentMethodId,
+    int? cashboxId,
     String expenseAccountCode = '5030',
   }) async {
     final cleanName = name.trim();
@@ -1322,6 +1325,7 @@ class StationRepository {
     if (!const {'hourly','manual','daily'}.contains(inputType)) throw ArgumentError('طريقة احتساب الفئة غير صالحة');
     if (hourlyRate != null && hourlyRate < 0) throw ArgumentError('السعر لا يمكن أن يكون سالبًا');
     if (inputType == 'daily' && !const {'always','if_irrigation'}.contains(dailyRule)) throw ArgumentError('شرط الاستحقاق اليومي مطلوب');
+    if (inputType == 'daily' && ((dailyAmount ?? 0) <= 0 || paymentMethodId == null || cashboxId == null)) throw ArgumentError('مبلغ الاستحقاق وطريقة الدفع والصندوق مطلوبة');
     final stationId = await accounting.currentStationId();
     final now = DateTime.now().toUtc().toIso8601String();
     return db.transaction((tx) async {
@@ -1332,6 +1336,9 @@ class StationRepository {
         'station_id': stationId, 'name': cleanName, 'input_type': inputType,
         'hourly_rate': inputType == 'hourly' ? hourlyRate : null,
         'daily_rule': inputType == 'daily' ? dailyRule : null,
+        'daily_amount': inputType == 'daily' ? dailyAmount : null,
+        'payment_method_id': inputType == 'daily' ? paymentMethodId : null,
+        'cashbox_id': inputType == 'daily' ? cashboxId : null,
         'expense_account_code': expenseAccountCode, 'active': 1,
         'created_at': now, 'updated_at': now,
       });
@@ -1344,6 +1351,9 @@ class StationRepository {
     required String inputType,
     int? hourlyRate,
     String? dailyRule,
+    int? dailyAmount,
+    int? paymentMethodId,
+    int? cashboxId,
     required String expenseAccountCode,
     required bool active,
   }) async {
@@ -1352,6 +1362,7 @@ class StationRepository {
     if (!const {'hourly','manual','daily'}.contains(inputType)) throw ArgumentError('طريقة احتساب الفئة غير صالحة');
     if (hourlyRate != null && hourlyRate < 0) throw ArgumentError('السعر لا يمكن أن يكون سالبًا');
     if (inputType == 'daily' && !const {'always','if_irrigation'}.contains(dailyRule)) throw ArgumentError('شرط الاستحقاق اليومي مطلوب');
+    if (inputType == 'daily' && ((dailyAmount ?? 0) <= 0 || paymentMethodId == null || cashboxId == null)) throw ArgumentError('مبلغ الاستحقاق وطريقة الدفع والصندوق مطلوبة');
     final stationId = await accounting.currentStationId();
     await db.transaction((tx) async {
       final existing = await tx.query('expense_categories',
@@ -1364,6 +1375,9 @@ class StationRepository {
         'name': cleanName, 'input_type': inputType,
         'hourly_rate': inputType == 'hourly' ? hourlyRate : null,
         'daily_rule': inputType == 'daily' ? dailyRule : null,
+        'daily_amount': inputType == 'daily' ? dailyAmount : null,
+        'payment_method_id': inputType == 'daily' ? paymentMethodId : null,
+        'cashbox_id': inputType == 'daily' ? cashboxId : null,
         'expense_account_code': expenseAccountCode, 'active': active ? 1 : 0,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }, where: 'id=? AND station_id=?', whereArgs: [id, stationId]);
