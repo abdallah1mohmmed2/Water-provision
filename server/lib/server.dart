@@ -1158,6 +1158,32 @@ class SaqiaServer {
     if (!valid || entityKey != 'expenses:' + globalId) throw StateError('الهوية العالمية للمصروف غير صالحة');
     final links = db.select("SELECT local_id FROM sync_entity_links WHERE station_id=? AND entity_type='expenses' AND global_id=? LIMIT 1",[station,globalId]);
     _ensureSyncCancellationColumns('expenses');
+    // Daily accruals use a deterministic global identity (category UUID + day).
+    // If two devices post the same category/day concurrently, accept the
+    // second create only when its financial snapshot exactly matches the first.
+    if (operation == 'create' && links.isNotEmpty) {
+      final existingId = (links.first['local_id'] as num).toInt();
+      final existingRows = db.select(
+        'SELECT * FROM expenses WHERE id=? AND station_id=? AND status=? LIMIT 1',
+        [existingId, station, 'posted'],
+      );
+      if (existingRows.isEmpty || payload['calculation_type_snapshot'] != 'daily') {
+        throw StateError('هوية المصروف مستخدمة مسبقًا');
+      }
+      final existing = existingRows.first;
+      for (final key in const [
+        'amount','category','date','cashbox_id','payment_method_id',
+        'category_id','category_name_snapshot','calculation_type_snapshot',
+        'unit_rate_snapshot','quantity_hours_snapshot','quantity_minutes_snapshot',
+        'accrual_date','accrual_rule_snapshot','accrual_irrigation_id',
+      ]) {
+        if (payload.containsKey(key) &&
+            _syncComparableValue(station, key, payload) != existing[key]) {
+          throw StateError('محاولة استحقاق يومي مكرر ببيانات مالية مختلفة');
+        }
+      }
+      return;
+    }
     if (operation == 'delete') throw UnsupportedError('استخدم تحديث status=cancelled مع سبب الإلغاء وتاريخه؛ الحذف المباشر ممنوع');
     if (operation == 'update' && payload['status'] == 'cancelled') {
       if (links.isEmpty) throw StateError('المصروف غير مرتبط بهذه الهوية العالمية');
