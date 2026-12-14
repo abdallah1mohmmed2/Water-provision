@@ -4607,4 +4607,83 @@ void main() {
   });
 
 
+  test('الاستحقاق اليومي المشروط بالسقاية idempotent ويُعكس عند إلغاء آخر سقاية', () async {
+    final stationId = await svc.currentStationId();
+    final repo = StationRepository(db);
+    final now = DateTime.now();
+    final start = now.subtract(const Duration(minutes: 15));
+    final end = now;
+    final beforeCash = await cashboxBalance(1);
+    final categoryId = await repo.createExpenseCategory(
+      name: 'اختبار استحقاق يومي مشروط',
+      inputType: 'daily',
+      dailyRule: 'if_irrigation',
+      dailyAmount: 125,
+      paymentMethodId: 1,
+      cashboxId: 1,
+    );
+    final beneficiaryId = await repo.createBeneficiary(
+      name: 'مستفيد اختبار الاستحقاق اليومي',
+    );
+    int? irrigationId;
+    try {
+      irrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: int.parse((await svc.settings())['selected_pump_id']!),
+        beneficiaryId: beneficiaryId,
+        start: start,
+        end: end,
+        systemType: 'diesel',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      );
+      expect(await svc.processDailyExpenseAccruals(throughDate: now, userId: 1), 1);
+      final expense = (await db.query(
+        "SELECT * FROM expenses WHERE category_id=? AND accrual_date=? AND status='posted'",
+        args: [categoryId, start.toIso8601String().substring(0, 10)],
+      )).single;
+      expect(expense['amount'], 125);
+      expect(expense['accrual_rule_snapshot'], 'if_irrigation');
+      expect(expense['accrual_irrigation_id'], irrigationId);
+      expect(await cashboxBalance(1), beforeCash - 125);
+      expect(await svc.processDailyExpenseAccruals(throughDate: now, userId: 1), 0);
+      expect(await cashboxBalance(1), beforeCash - 125);
+
+      await svc.cancelIrrigation(irrigationId, 1, 'تنظيف اختبار الاستحقاق اليومي');
+      irrigationId = null;
+      final cancelled = (await db.query(
+        'SELECT status FROM expenses WHERE id=?',
+        args: [expense['id']],
+      )).single;
+      expect(cancelled['status'], 'cancelled');
+      expect(await cashboxBalance(1), beforeCash);
+      expect((await db.query(
+        'SELECT id FROM expense_category_accruals WHERE expense_id=?',
+        args: [expense['id']],
+      )), isEmpty);
+    } finally {
+      if (irrigationId != null) {
+        await svc.cancelIrrigation(irrigationId, 1, 'تنظيف اختبار الاستحقاق اليومي');
+      }
+      await repo.updateExpenseCategory(
+        categoryId,
+        name: 'اختبار استحقاق يومي مشروط',
+        inputType: 'daily',
+        dailyRule: 'if_irrigation',
+        dailyAmount: 125,
+        paymentMethodId: 1,
+        cashboxId: 1,
+        expenseAccountCode: '5030',
+        active: false,
+      );
+      await db.update('beneficiaries', {'status': 'inactive'}, 'id=?', [beneficiaryId]);
+    }
+  });
+
+
 }
