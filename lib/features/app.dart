@@ -11216,6 +11216,47 @@ class _ExpensesState extends State<ExpensesPage> {
     }
   }
 
+  Future<void> printExpense(Map<String, Object?> expense) async {
+    try {
+      final date = DateTime.tryParse('${expense['date'] ?? ''}') ?? AppClock.now();
+      final amount = (expense['amount'] as num?)?.round() ?? 0;
+      final customName = expense['category_name_snapshot']?.toString();
+      final calculation = expense['calculation_type_snapshot']?.toString();
+      final quantity = calculation == 'hourly'
+          ? '${expense['quantity_hours_snapshot'] ?? 0} ساعة و${expense['quantity_minutes_snapshot'] ?? 0} دقيقة'
+          : calculation == 'daily' ? 'استحقاق يومي' : 'مبلغ يدوي';
+      await OfficialReportTemplate.preview(
+        rightHeader1: 'منظومة السقيا',
+        rightHeader2: 'الإدارة المالية',
+        rightHeader3: 'سند مصروف',
+        date: DateFormat('yyyy/MM/dd').format(date),
+        refNumber: 'EXP-${expense['id']}',
+        attachments: 'رقم العملية: ${expense['id']}',
+        reportTitle: 'تفاصيل عملية المصروف',
+        summaryBoxes: [
+          StatBoxData(number: '1', title: 'المبلغ', value: '${money(amount)} ريال'),
+          StatBoxData(number: '2', title: 'الحالة', value: statusName(expense['status'])),
+        ],
+        columns: const ['البيان', 'الفئة', 'طريقة الاحتساب', 'الكمية/المدة', 'النظام', 'المبلغ', 'التاريخ', 'الحالة'],
+        rows: [[
+          '${expense['title'] ?? ''}',
+          customName ?? categoryName('${expense['category'] ?? 'other'}'),
+          calculation == null ? 'تقليدي' : calculation == 'hourly' ? 'بالساعة' : calculation == 'daily' ? 'يومي' : 'يدوي',
+          quantity,
+          _expenseSystemName(expense['expense_system_type']),
+          money(amount),
+          DateFormat('yyyy/MM/dd').format(date),
+          statusName(expense['status']),
+        ]],
+        footerTotalRow: ['الإجمالي', '', '', '', '', money(amount), '', ''],
+        pageFormat: PdfPageFormat.a4.landscape,
+        minTableRows: 1,
+      );
+    } catch (error) {
+      msg(friendlyError(error));
+    }
+  }
+
   Future<void> cancelExp(Map<String, Object?> x) async {
     final reason = await askReason(
       context,
@@ -11299,6 +11340,11 @@ class _ExpensesState extends State<ExpensesPage> {
                               ? TextDecoration.lineThrough
                               : null,
                         ),
+                      ),
+                      IconButton(
+                        tooltip: 'PDF العملية',
+                        onPressed: () => printExpense(x),
+                        icon: const Icon(Icons.picture_as_pdf_outlined),
                       ),
                       if (x['status'] == 'posted')
                         IconButton(
