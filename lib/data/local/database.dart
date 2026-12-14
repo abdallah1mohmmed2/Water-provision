@@ -140,6 +140,17 @@ class AppDatabase {
         UNIQUE(station_id,name)
       )
     ''');
+    final categoryColumns = await d.rawQuery('PRAGMA table_info(expense_categories)');
+    const categoryAdditions = <String, String>{
+      'daily_amount': 'INTEGER CHECK(daily_amount IS NULL OR daily_amount>0)',
+      'payment_method_id': 'INTEGER REFERENCES payment_methods(id) ON DELETE SET NULL',
+      'cashbox_id': 'INTEGER REFERENCES cashboxes(id) ON DELETE SET NULL',
+    };
+    for (final entry in categoryAdditions.entries) {
+      if (!categoryColumns.any((row) => row['name'] == entry.key)) {
+        await d.execute('ALTER TABLE expense_categories ADD COLUMN ${entry.key} ${entry.value}');
+      }
+    }
     await d.execute('''
       CREATE TABLE IF NOT EXISTS expense_category_accruals (
         id INTEGER PRIMARY KEY,
