@@ -156,7 +156,7 @@ class SaqiaServer {
   static const _syncEntityTypes = <String>{
     'pumps', 'beneficiaries', 'partners', 'workers', 'accounts',
     'payment_methods', 'cashboxes', 'cashbox_transfers', 'payments',
-    'expenses', 'expense_categories', 'worker_transactions',
+    'expenses', 'expense_categories', 'worker_transactions', 'partner_transactions',
     'journal_entries', 'journal_lines', 'irrigations', 'cloud_periods',
     'diesel_movements', 'queue_entries', 'booking_requests',
     'irrigation_sessions', 'beneficiary_manual_debts', 'general_accounts',
