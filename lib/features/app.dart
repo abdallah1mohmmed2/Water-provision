@@ -15415,48 +15415,31 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
       return;
     }
 
-    DateTime selectedStartDate = DateTime(originalStart.year, originalStart.month, originalStart.day);
-    DateTime selectedEndDate = DateTime(originalEnd.year, originalEnd.month, originalEnd.day);
-    TimeOfDay selectedStartTime = TimeOfDay.fromDateTime(originalStart);
-    TimeOfDay selectedEndTime = TimeOfDay.fromDateTime(originalEnd);
-
-    final startDate = await showDatePicker(
+    final selectedDate = await showDatePicker(
       context: context, firstDate: DateTime(2020), lastDate: DateTime(2100),
-      initialDate: selectedStartDate, locale: const Locale('ar'),
-      helpText: 'اختر تاريخ بداية السقاية',
+      initialDate: DateTime(originalStart.year, originalStart.month, originalStart.day),
+      locale: const Locale('ar'), helpText: 'اختيار تاريخ السقاية',
     );
-    if (startDate == null || !mounted) return;
-    selectedStartDate = startDate;
+    if (selectedDate == null || !mounted) return;
     final startTime = await showTimePicker(
-      context: context, initialTime: selectedStartTime, helpText: 'اختر وقت بداية السقاية',
+      context: context, initialTime: TimeOfDay.fromDateTime(originalStart), helpText: 'اختر وقت بداية السقاية',
     );
     if (startTime == null || !mounted) return;
-    selectedStartTime = startTime;
-
-    final endDate = await showDatePicker(
-      context: context, firstDate: DateTime(2020), lastDate: DateTime(2100),
-      initialDate: selectedEndDate, locale: const Locale('ar'),
-      helpText: 'اختر تاريخ نهاية السقاية',
-    );
-    if (endDate == null || !mounted) return;
-    selectedEndDate = endDate;
     final endTime = await showTimePicker(
-      context: context, initialTime: selectedEndTime, helpText: 'اختر وقت نهاية السقاية',
+      context: context, initialTime: TimeOfDay.fromDateTime(originalEnd), helpText: 'اختر وقت نهاية السقاية',
     );
     if (endTime == null || !mounted) return;
-    selectedEndTime = endTime;
 
-    final start = DateTime(selectedStartDate.year, selectedStartDate.month, selectedStartDate.day,
-        selectedStartTime.hour, selectedStartTime.minute);
-    final end = DateTime(selectedEndDate.year, selectedEndDate.month, selectedEndDate.day,
-        selectedEndTime.hour, selectedEndTime.minute);
+    final start = DateTime(selectedDate.year, selectedDate.month, selectedDate.day,
+        startTime.hour, startTime.minute);
+    var end = DateTime(selectedDate.year, selectedDate.month, selectedDate.day,
+        endTime.hour, endTime.minute);
+    // Match the new-irrigation form: a finish time not later than the start
+    // belongs to the following calendar day.
     if (!end.isAfter(start)) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('وقت النهاية يجب أن يكون بعد وقت البداية')),
-      );
-      unawaited(ErpAlertAudioService.endBeforeStart(enabled: AppPrefs.current.sound && AppPrefs.current.endBeforeStartVoice));
-      return;
+      end = end.add(const Duration(days: 1));
     }
+    if (!end.isAfter(start)) {
 
     final isSolar = '${row['system_type']}' == 'solar' ||
         ('${row['system_type']}' == 'equivalent_hybrid' && row['hybrid_source'] == 'solar');
