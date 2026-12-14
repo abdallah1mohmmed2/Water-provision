@@ -578,7 +578,7 @@ void main() {
     }
   });
 
-  test('creation stores personal rates and version 34 upgrade preserves records through current schema 50', () async {
+  test('creation stores personal rates and version 34 upgrade preserves records through current schema 51', () async {
     final b = await repo.createBeneficiary(name: 'معدل مستفيد', dieselLitersPerHour: 5, customSolarHourlyRate: 850, customDieselHourlyRate: 1250);
     final w = await repo.createWorker(name: 'معدل عامل', payType: 'fixed', dieselLitersPerHour: 4.65);
     final p = await repo.createPartner(name: 'معدل شريك', mode: 'shares', shares: 1, dieselLitersPerHour: 4.5);
