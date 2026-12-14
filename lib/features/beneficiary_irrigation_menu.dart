@@ -92,14 +92,11 @@ class _EditIrrigationDialog extends StatefulWidget {
 class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
   late final DateTime start = DateTime.parse('${widget.row['start_datetime']}'),
       end = DateTime.parse('${widget.row['end_datetime']}');
-  late final startDate = TextEditingController(
+  late final irrigationDate = TextEditingController(
     text: DateFormat('yyyy-MM-dd').format(start),
   );
   late final startTime = TextEditingController(
     text: DateFormat('HH:mm').format(start),
-  );
-  late final endDate = TextEditingController(
-    text: DateFormat('yyyy-MM-dd').format(end),
   );
   late final endTime = TextEditingController(
     text: DateFormat('HH:mm').format(end),
@@ -119,7 +116,7 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
   String? error;
   @override
   void dispose() {
-    for (final c in [startDate, startTime, endDate, endTime, cloudMinutes, beneficiaryAmount]) {
+    for (final c in [irrigationDate, startTime, endTime, cloudMinutes, beneficiaryAmount]) {
       c.dispose();
     }
     super.dispose();
@@ -130,17 +127,16 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
     DateTime from, to;
     try {
       from = DateFormat('yyyy-MM-dd HH:mm')
-          .parseStrict('${startDate.text.trim()} ${startTime.text.trim()}');
+          .parseStrict('${irrigationDate.text.trim()} ${startTime.text.trim()}');
       to = DateFormat('yyyy-MM-dd HH:mm')
-          .parseStrict('${endDate.text.trim()} ${endTime.text.trim()}');
+          .parseStrict('${irrigationDate.text.trim()} ${endTime.text.trim()}');
+      if (!to.isAfter(from)) {
+        to = to.add(const Duration(days: 1));
+      }
     } catch (_) {
       setState(
         () => error = 'اكتب التاريخ بصيغة yyyy-MM-dd والوقت بصيغة HH:mm',
       );
-      return;
-    }
-    if (!to.isAfter(from)) {
-      setState(() => error = 'وقت النهاية يجب أن يكون بعد وقت البداية');
       return;
     }
     setState(() {
@@ -187,9 +183,9 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
               ? null
               : () async {
                   final parsed =
-                      DateTime.tryParse(
-                        '${(controller == startDate || controller == startTime) ? startDate.text : endDate.text}T${(controller == startDate || controller == startTime) ? startTime.text : endTime.text}:00',
-                      ) ??
+                      (dateField
+                          ? DateTime.tryParse(irrigationDate.text.trim())
+                          : DateTime.tryParse('${irrigationDate.text.trim()}T${controller.text.trim()}:00')) ??
                       start;
                   if (dateField) {
                     final picked = await showDatePicker(
@@ -201,7 +197,7 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
                     if (picked != null && mounted) {
                       setState(
                         () =>
-                            controller.text = DateFormat('yyyy-MM-dd')
+                            irrigationDate.text = DateFormat('yyyy-MM-dd')
                                 .format(picked),
                       );
                     }
@@ -233,9 +229,8 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text('ستُعاد حسابات السقاية وقيودها حسب البيانات الجديدة.'),
-            _field(startDate, 'تاريخ البداية', true),
+            _field(irrigationDate, 'تاريخ السقاية', true),
             _field(startTime, 'وقت البداية', false),
-            _field(endDate, 'تاريخ النهاية', true),
             _field(endTime, 'وقت النهاية', false),
             if (isSolar) ...[
               const Divider(height: 24),
