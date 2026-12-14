@@ -1615,41 +1615,44 @@ class AccountingService {
       // حساب الطرف في الأستاذ يطابق كشفه الفرعي:
       // مستفيد → ذمم المستفيدين 1200، عامل → مستحقات العمال 2100، شريك → مستحقات الشركاء 2200.
       // (كان العامل/الشريك يُقيَّد على 1200 بينما كشفهما يخصم السقاية من 2100/2200).
-      final receivable = partyType == 'worker'
-          ? await _workerAccountIdTx(tx, workerId!)
-          : partyType == 'partner'
-          ? await _partnerAccountIdTx(tx, partnerId!)
-          : await _accountIdTx(tx, '1200');
-      final waterRevenue = await _accountIdTx(tx, '4000');
-      final lines = <Map<String, Object?>>[
-        {
-          'account_id': receivable,
-          'beneficiary_id': beneficiaryId,
-          'worker_id': workerId,
-          'partner_id': partnerId,
-          'debit': totalCharged,
-          'credit': 0,
-          'memo': partyType == 'beneficiary' ? 'استحقاق سقاية' : 'خصم سقاية من مستحقات الطرف',
-        },
-      ];
-      if (billedWater > 0) {
-        lines.add({
-          'account_id': waterRevenue,
-          'debit': 0,
-          'credit': billedWater,
-          'memo': 'إيراد السقي',
-        });
+      // A free irrigation is a valid operational event, but it has no
+      // financial value to post. Do not send an all-zero journal to _entry:
+      // that method correctly rejects empty/zero-value accounting entries.
+      if (totalCharged > 0) {
+        final receivable = partyType == 'worker'
+            ? await _workerAccountIdTx(tx, workerId!)
+            : partyType == 'partner'
+            ? await _partnerAccountIdTx(tx, partnerId!)
+            : await _accountIdTx(tx, '1200');
+        final waterRevenue = await _accountIdTx(tx, '4000');
+        final lines = <Map<String, Object?>>[
+          {
+            'account_id': receivable,
+            'beneficiary_id': beneficiaryId,
+            'worker_id': workerId,
+            'partner_id': partnerId,
+            'debit': totalCharged,
+            'credit': 0,
+            'memo': partyType == 'beneficiary' ? 'استحقاق سقاية' : 'خصم سقاية من مستحقات الطرف',
+          },
+          {
+            'account_id': waterRevenue,
+            'debit': 0,
+            'credit': billedWater,
+            'memo': 'إيراد السقي',
+          },
+        ];
+        await _entry(
+          tx,
+          description: 'سقاية رقم $id',
+          referenceType: 'irrigation',
+          referenceId: id,
+          lines: lines,
+          userId: userId,
+          date: start,
+          stationId: stationId,
+        );
       }
-      await _entry(
-        tx,
-        description: 'سقاية رقم $id',
-        referenceType: 'irrigation',
-        referenceId: id,
-        lines: lines,
-        userId: userId,
-        date: start,
-        stationId: stationId,
-      );
       // احتساب أجر كل عامل نشط أجره بالساعة أو بالنسبة تلقائيًا،
       // دون الاعتماد على اختيار عامل في شاشة السقاية أو على نوع صاحب السقاية.
       // كل استحقاق يُسجل مرة واحدة في كشف العامل والأستاذ.
