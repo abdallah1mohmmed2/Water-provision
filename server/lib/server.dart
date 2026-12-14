@@ -27,6 +27,7 @@ class SaqiaServer {
     _ensurePartyEntitlementStartDateSchema();
     _ensureLoginRateLimitTable();
     _ensureSyncTables();
+    _ensureExpenseCategorySchema();
     _ensureDowntimeSchema();
     _ensureP1Schema();
     _ensureP2Schema();
@@ -155,7 +156,7 @@ class SaqiaServer {
   static const _syncEntityTypes = <String>{
     'pumps', 'beneficiaries', 'partners', 'workers', 'accounts',
     'payment_methods', 'cashboxes', 'cashbox_transfers', 'payments',
-    'expenses', 'worker_transactions', 'partner_transactions',
+    'expenses', 'expense_categories', 'worker_transactions',
     'journal_entries', 'journal_lines', 'irrigations', 'cloud_periods',
     'diesel_movements', 'queue_entries', 'booking_requests',
     'irrigation_sessions', 'beneficiary_manual_debts', 'general_accounts',
@@ -370,6 +371,41 @@ class SaqiaServer {
       updated_at TEXT NOT NULL
     )''');
     db.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
+  }
+
+  void _ensureExpenseCategorySchema() {
+    db.execute('''CREATE TABLE IF NOT EXISTS expense_categories (
+      id INTEGER PRIMARY KEY,
+      station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      input_type TEXT NOT NULL CHECK(input_type IN ('hourly','manual','daily')),
+      hourly_rate INTEGER CHECK(hourly_rate IS NULL OR hourly_rate>=0),
+      daily_rule TEXT CHECK(daily_rule IS NULL OR daily_rule IN ('always','if_irrigation')),
+      expense_account_code TEXT NOT NULL DEFAULT '5030',
+      active INTEGER NOT NULL DEFAULT 1 CHECK(active IN (0,1)),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(station_id,name)
+    )''');
+    final columns = db.select('PRAGMA table_info(expenses)')
+        .map((row) => row['name'].toString()).toSet();
+    const additions = <String,String>{
+      'category_id': 'INTEGER REFERENCES expense_categories(id) ON DELETE SET NULL',
+      'category_name_snapshot': 'TEXT',
+      'calculation_type_snapshot': 'TEXT',
+      'unit_rate_snapshot': 'INTEGER',
+      'quantity_hours_snapshot': 'INTEGER',
+      'quantity_minutes_snapshot': 'INTEGER',
+      'accrual_date': 'TEXT',
+      'accrual_rule_snapshot': 'TEXT',
+      'accrual_irrigation_id': 'INTEGER',
+    };
+    for (final entry in additions.entries) {
+      if (!columns.contains(entry.key)) {
+        db.execute('ALTER TABLE expenses ADD COLUMN ${entry.key} ${entry.value}');
+      }
+    }
+    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_expense_daily_accrual_unique ON expenses(station_id,category_id,accrual_date) WHERE category_id IS NOT NULL AND accrual_date IS NOT NULL AND status='posted'");
   }
 
   void _ensureSyncTables() {
@@ -3148,6 +3184,7 @@ void _applyPartyDieselReceipt({
       'workers': {'partner_hourly_rate', 'diesel_liters_per_hour', 'entitlement_start_date', 'name', 'phone', 'job_title', 'pay_type', 'source_affiliation', 'fixed_salary', 'hourly_rate', 'percentage_rate', 'solar_pay_type', 'solar_fixed_salary', 'solar_hourly_rate', 'solar_percentage_rate', 'diesel_pay_type', 'diesel_fixed_salary', 'diesel_hourly_rate', 'diesel_percentage_rate', 'jerba_number', 'active', 'notes'},
       'payment_methods': {'name', 'type', 'account_number', 'bank_name', 'cashbox_id', 'ledger_account_code', 'active'},
       'cashboxes': {'name', 'currency', 'ledger_account_code', 'active'},
+      'expense_categories': {'name', 'input_type', 'hourly_rate', 'daily_rule', 'expense_account_code', 'active'},
     };
     _ensurePartyFuelRates();
     _ensurePartyHourlyRateSchema();
@@ -3274,6 +3311,18 @@ void _applyPartyDieselReceipt({
         !const {'fixed', 'hourly', 'percentage'}.contains(values['pay_type'])) {
       throw StateError('نوع أجر العامل غير صالح');
     }
+    if (entityType == 'expense_categories' && values.containsKey('input_type') &&
+        !const {'hourly','manual','daily'}.contains(values['input_type'])) {
+      throw StateError('طريقة احتساب الفئة غير صالحة');
+    }
+    if (entityType == 'expense_categories' && values.containsKey('daily_rule') &&
+        values['daily_rule'] != null && !const {'always','if_irrigation'}.contains(values['daily_rule'])) {
+      throw StateError('شرط الاستحقاق اليومي غير صالح');
+    }
+    if (entityType == 'expense_categories' && values.containsKey('hourly_rate') &&
+        values['hourly_rate'] != null && (values['hourly_rate'] is! num || values['hourly_rate'] < 0 || values['hourly_rate'] != values['hourly_rate'].round())) {
+      throw StateError('سعر الساعة غير صالح');
+    }
     if (entityType == 'payment_methods' && values.containsKey('type') &&
         !const {'cash', 'check', 'bank_transfer', 'wallet', 'other'}.contains(values['type'])) {
       throw StateError('نوع طريقة الدفع غير صالح');
@@ -3287,6 +3336,7 @@ void _applyPartyDieselReceipt({
         'workers': ['name', 'pay_type'],
         'payment_methods': ['name', 'type'],
         'cashboxes': ['name', 'currency'],
+        'expense_categories': ['name', 'input_type'],
       }[entityType]!;
       for (final field in requiredFields) {
         final value = values[field];
@@ -4150,7 +4200,7 @@ void _applyPartyDieselReceipt({
         throw StateError('سعر الساعة الخاص غير صالح: $key');
       }
     }
-    if (const {'pumps','partners','workers','payment_methods','cashboxes'}.contains(entityType)) {
+    if (const {'pumps','partners','workers','payment_methods','cashboxes','expense_categories'}.contains(entityType)) {
       _applySyncMasterData(station:station,entityType:entityType,entityKey:entityKey,operation:operation,payload:payload,now:now,role:role);
       return;
     }
