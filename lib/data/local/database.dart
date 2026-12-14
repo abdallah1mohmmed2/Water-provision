@@ -170,7 +170,8 @@ class AppDatabase {
       }
     }
     await d.execute('CREATE INDEX IF NOT EXISTS idx_expense_categories_station_active ON expense_categories(station_id,active,name)');
-    await d.execute('CREATE UNIQUE INDEX IF NOT EXISTS idx_expense_daily_accrual_unique ON expenses(station_id,category_id,accrual_date) WHERE category_id IS NOT NULL AND accrual_date IS NOT NULL');
+    await d.execute('DROP INDEX IF EXISTS idx_expense_daily_accrual_unique');
+    await d.execute("CREATE UNIQUE INDEX idx_expense_daily_accrual_unique ON expenses(station_id,category_id,accrual_date) WHERE category_id IS NOT NULL AND accrual_date IS NOT NULL AND status='posted'");
   }
 
   Future<void> _ensurePartnerHourlyRateSchema(Database d) async {
@@ -983,7 +984,7 @@ class AppDatabase {
     const syncTables = [
       'pumps', 'beneficiaries', 'partners', 'workers', 'irrigations',
       'cloud_periods', 'diesel_movements', 'payment_methods', 'cashboxes',
-      'cashbox_transfers', 'payments', 'expenses', 'worker_transactions',
+      'cashbox_transfers', 'payments', 'expenses', 'expense_categories', 'worker_transactions',
       'partner_transactions', 'journal_entries', 'journal_lines', 'accounts',
       'queue_entries', 'booking_requests', 'irrigation_sessions',
       'beneficiary_manual_debts', 'general_accounts',
