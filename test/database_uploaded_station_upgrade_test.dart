@@ -65,7 +65,7 @@ void main() {
     expect(oldVersion, 43, reason: 'Fixture should represent the reported v43 database.');
 
     final upgraded = await appDatabase.db;
-    expect(await upgraded.getVersion(), 50);
+    expect(await upgraded.getVersion(), 51);
 
     for (final entry in beforeCounts.entries) {
       final afterCount = Sqflite.firstIntValue(
@@ -109,6 +109,49 @@ void main() {
         reason: 'Missing migrated columns in ${entry.key}.',
       );
     }
+
+    final categoryColumns = (await upgraded.rawQuery(
+      'PRAGMA table_info(expense_categories)',
+    )).map((row) => '${row['name']}').toSet();
+    expect(
+      categoryColumns,
+      containsAll({
+        'station_id',
+        'name',
+        'input_type',
+        'hourly_rate',
+        'daily_rule',
+        'expense_account_code',
+        'active',
+      }),
+    );
+    final expenseColumns = (await upgraded.rawQuery(
+      'PRAGMA table_info(expenses)',
+    )).map((row) => '${row['name']}').toSet();
+    expect(
+      expenseColumns,
+      containsAll({
+        'category_id',
+        'category_name_snapshot',
+        'calculation_type_snapshot',
+        'unit_rate_snapshot',
+        'quantity_hours_snapshot',
+        'quantity_minutes_snapshot',
+        'accrual_date',
+        'accrual_rule_snapshot',
+        'accrual_irrigation_id',
+      }),
+    );
+    final accrualIndexes = await upgraded.rawQuery(
+      "PRAGMA index_list('expenses')",
+    );
+    expect(
+      accrualIndexes.any((row) =>
+          row['name'] == 'idx_expense_daily_accrual_unique' &&
+          (row['unique'] as num).toInt() == 1),
+      isTrue,
+      reason: 'Daily accruals must be unique for an active station/category/day.',
+    );
 
     final integrity = await upgraded.rawQuery('PRAGMA integrity_check');
     expect(integrity.single.values.single, 'ok');
