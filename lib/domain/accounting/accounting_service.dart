@@ -2080,6 +2080,81 @@ class AccountingService {
     await cancelPayment(paymentId, userId, reason.trim());
   }
 
+  /// Posts any missing daily category accruals through addExpense, so each
+  /// posting creates exactly one cashbox movement and one journal entry.
+  /// The category/date unique key and the expense partial unique index make
+  /// retries safe after app restarts or temporary sync failures.
+  Future<int> processDailyExpenseAccruals({DateTime? throughDate, int? userId}) async {
+    final stationId = await currentStationId();
+    final end = throughDate ?? AppClock.now();
+    final categories = await database.query(
+      'SELECT * FROM expense_categories WHERE station_id=? AND active=1 AND input_type=? ORDER BY id',
+      args: [stationId, 'daily'],
+    );
+    var posted = 0;
+    for (final category in categories) {
+      final amount = (category['daily_amount'] as num?)?.toInt() ?? 0;
+      final methodId = (category['payment_method_id'] as num?)?.toInt();
+      final cashboxId = (category['cashbox_id'] as num?)?.toInt();
+      if (amount <= 0 || methodId == null || cashboxId == null) {
+        throw StateError('إعداد الاستحقاق اليومي غير مكتمل للفئة: ${category['name']}');
+      }
+      final created = DateTime.tryParse('${category['created_at'] ?? ''}') ?? end;
+      var day = DateTime(created.year, created.month, created.day);
+      final lastDay = DateTime(end.year, end.month, end.day);
+      while (!day.isAfter(lastDay)) {
+        final dayText = day.toIso8601String().substring(0, 10);
+        final exists = await database.query(
+          'SELECT id FROM expense_category_accruals WHERE station_id=? AND category_id=? AND accrual_date=? LIMIT 1',
+          args: [stationId, category['id'], dayText],
+        );
+        if (exists.isEmpty) {
+          int? irrigationId;
+          final rule = '${category['daily_rule'] ?? 'always'}';
+          if (rule == 'if_irrigation') {
+            final dayStart = day.toIso8601String();
+            final nextDay = DateTime(day.year, day.month, day.day + 1).toIso8601String();
+            final irrigations = await database.query(
+              "SELECT id FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<? ORDER BY start_datetime,id LIMIT 1",
+              args: [stationId, dayStart, nextDay],
+            );
+            if (irrigations.isNotEmpty) irrigationId = (irrigations.first['id'] as num).toInt();
+          }
+          if (rule == 'always' || irrigationId != null) {
+            final categoryId = (category['id'] as num).toInt();
+            await addExpense(
+              category: 'other',
+              title: 'استحقاق يومي - ${category['name']}',
+              amount: amount,
+              date: day,
+              paymentMethodId: methodId,
+              cashboxId: cashboxId,
+              userId: userId,
+              categoryId: categoryId,
+              categoryNameSnapshot: '${category['name']}',
+              calculationTypeSnapshot: 'daily',
+              unitRateSnapshot: amount,
+              accrualDate: day,
+              accrualRuleSnapshot: rule,
+              accrualIrrigationId: irrigationId,
+              afterPosting: (tx, expenseId) async {
+                await tx.insert('expense_category_accruals', {
+                  'station_id': stationId,
+                  'category_id': categoryId,
+                  'accrual_date': dayText,
+                  'expense_id': expenseId,
+                  'created_at': AppClock.now().toIso8601String(),
+                });
+              },
+            );
+            posted++;
+          }
+        }
+        day = day.add(const Duration(days: 1));
+      }
+    }
+    return posted;
+  }
   Future<int> addExpense({
     required String category,
     required String title,
