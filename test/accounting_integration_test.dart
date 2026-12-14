@@ -4613,8 +4613,27 @@ void main() {
     final originalSystemType = (await svc.settings())['system_type'] ?? 'diesel';
     await db.update('settings', {'value': 'diesel'}, 'key=?', ['system_type']);
     final now = DateTime.now();
-    final start = now.subtract(const Duration(minutes: 15));
-    final end = now;
+    // Use an isolated future day: the integration database is shared by all
+    // tests, so today's unrelated irrigations can otherwise keep this daily
+    // accrual posted and make the cancellation assertion order-dependent.
+    DateTime testDay = DateTime(now.year, now.month, now.day + 1);
+    for (var offset = 0; offset < 366; offset++) {
+      final dayStart = testDay.toIso8601String();
+      final nextDay = DateTime(
+        testDay.year, testDay.month, testDay.day + 1,
+      ).toIso8601String();
+      final existingActivity = await db.query(
+        "SELECT id FROM irrigations WHERE station_id=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<? "
+        "UNION ALL "
+        "SELECT id FROM expenses WHERE station_id=? AND accrual_date=? AND accrual_rule_snapshot='if_irrigation' AND status='posted' LIMIT 1",
+        args: [stationId, dayStart, nextDay, stationId,
+          testDay.toIso8601String().substring(0, 10)],
+      );
+      if (existingActivity.isEmpty) break;
+      testDay = DateTime(testDay.year, testDay.month, testDay.day + 1);
+    }
+    final start = testDay.add(const Duration(hours: 10));
+    final end = start.add(const Duration(minutes: 15));
     final beforeCash = await cashboxBalance(1);
     final categoryId = await repo.createExpenseCategory(
       name: 'اختبار استحقاق يومي مشروط',
@@ -4624,6 +4643,9 @@ void main() {
       paymentMethodId: 1,
       cashboxId: 1,
     );
+    await db.update('expense_categories', {
+      'created_at': testDay.toIso8601String(),
+    }, 'id=?', [categoryId]);
     final beneficiaryId = await repo.createBeneficiary(
       name: 'مستفيد اختبار الاستحقاق اليومي',
     );
@@ -4644,16 +4666,16 @@ void main() {
         cloudMinutes: 0,
         paidAmount: 0,
       );
-      expect(await svc.processDailyExpenseAccruals(throughDate: now, userId: 1), 1);
+      expect(await svc.processDailyExpenseAccruals(throughDate: end, userId: 1), 1);
       final expense = (await db.query(
         "SELECT * FROM expenses WHERE category_id=? AND accrual_date=? AND status='posted'",
-        args: [categoryId, start.toIso8601String().substring(0, 10)],
+        args: [categoryId, testDay.toIso8601String().substring(0, 10)],
       )).single;
       expect(expense['amount'], 125);
       expect(expense['accrual_rule_snapshot'], 'if_irrigation');
       expect(expense['accrual_irrigation_id'], irrigationId);
       expect(await cashboxBalance(1), beforeCash - 125);
-      expect(await svc.processDailyExpenseAccruals(throughDate: now, userId: 1), 0);
+      expect(await svc.processDailyExpenseAccruals(throughDate: end, userId: 1), 0);
       expect(await cashboxBalance(1), beforeCash - 125);
 
       await svc.cancelIrrigation(irrigationId, 1, 'تنظيف اختبار الاستحقاق اليومي');
