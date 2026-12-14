@@ -4,6 +4,7 @@ import 'global_identity.dart';
 /// Snapshots a business command and its derived identities in the write transaction.
 class BusinessSyncPayload {
   static const additionalCommands = {
+    'expense_categories',
     'expenses',
     'cashbox_transfers',
     'diesel_movements',
