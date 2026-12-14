@@ -4434,21 +4434,29 @@ class AccountingService {
       // Daily expenses conditioned on an irrigation are reversed only when
       // this was the last active irrigation for that station/day. If another
       // irrigation remains, move the causal link instead of cancelling costs.
+      final irrigationDay = DateTime.parse('${old['start_datetime']}');
+      final irrigationDayText =
+          irrigationDay.toIso8601String().substring(0, 10);
+      // Resolve by station/day identity as well as the causal pointer:
+      // the pointer can be reassigned when same-day irrigations change.
       final linkedDailyExpenses = await tx.query(
         'expenses',
-        where: "accrual_irrigation_id=? AND accrual_rule_snapshot='if_irrigation' AND status='posted'",
-        whereArgs: [id],
+        where: "station_id=? AND accrual_date=? AND accrual_rule_snapshot='if_irrigation' AND status='posted'",
+        whereArgs: [old['station_id'], irrigationDayText],
       );
       for (final expense in linkedDailyExpenses) {
-        final day = DateTime.parse('${old['start_datetime']}');
-        final dayStart = DateTime(day.year, day.month, day.day).toIso8601String();
-        final nextDay = DateTime(day.year, day.month, day.day + 1).toIso8601String();
+        final dayStart = DateTime(
+          irrigationDay.year, irrigationDay.month, irrigationDay.day,
+        ).toIso8601String();
+        final nextDay = DateTime(
+          irrigationDay.year, irrigationDay.month, irrigationDay.day + 1,
+        ).toIso8601String();
         final remainingIrrigations = await tx.query(
           'irrigations',
           columns: ['id'],
           where: "station_id=? AND id!=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
           whereArgs: [old['station_id'], id, dayStart, nextDay],
-          orderBy: 'start_datetime,id',
+          orderBy: 'start_datetime DESC,id DESC',
           limit: 1,
         );
         final expenseId = (expense['id'] as num).toInt();
