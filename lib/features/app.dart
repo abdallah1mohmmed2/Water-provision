@@ -2890,7 +2890,8 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
     ];
     return all.where((x) {
       final group = '${x['movement_group']}';
-      if (paymentMovementFilter != 'all' && group != paymentMovementFilter) {
+      if (paymentMovementFilter == 'تحويلات' && !group.startsWith('تحويل')) return false;
+      if (!const {'all','تحويلات'}.contains(paymentMovementFilter) && group != paymentMovementFilter) {
         return false;
       }
       final d = DateTime.tryParse('${x['date'] ?? ''}');
@@ -3106,6 +3107,11 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                 selected: paymentMovementFilter == 'مسلّمات',
                 onSelected: (_) =>
                     setState(() => paymentMovementFilter = 'مسلّمات'),
+              ),
+              ChoiceChip(
+                label: const Text('التحويلات'),
+                selected: paymentMovementFilter == 'تحويلات',
+                onSelected: (_) => setState(() => paymentMovementFilter = 'تحويلات'),
               ),
               OutlinedButton.icon(
                 onPressed: () => pickPaymentDate(true),
@@ -10786,6 +10792,7 @@ class _CashboxesState extends State<CashboxesPage> {
               ),
               const SizedBox(height: 10),
               TextField(controller: amount, keyboardType: TextInputType.number,
+                onChanged: (_) => setDialogState(() {}),
                 decoration: const InputDecoration(labelText: 'المبلغ *')),
               const SizedBox(height: 10),
               TextField(controller: notes, decoration: const InputDecoration(labelText: 'البيان (اختياري)')),
