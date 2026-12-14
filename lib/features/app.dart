@@ -1318,6 +1318,7 @@ class _ShellState extends State<AdminShell> with WidgetsBindingObserver {
   }
 
   Future<void> _checkDailyExpenseAccruals() async {
+    if (role != AppRole.manager && role != AppRole.accountant) return;
     if (_dailyExpenseCheckInProgress) return;
     _dailyExpenseCheckInProgress = true;
     try {
