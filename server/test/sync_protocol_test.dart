@@ -188,8 +188,13 @@ void main() {
       id INTEGER PRIMARY KEY AUTOINCREMENT, station_id INTEGER NOT NULL, category TEXT NOT NULL,
       title TEXT NOT NULL, amount INTEGER NOT NULL, date TEXT NOT NULL, payment_method_id INTEGER,
       cashbox_id INTEGER, beneficiary_id INTEGER, worker_id INTEGER, partner_id INTEGER,
-      attachment_path TEXT, notes TEXT, status TEXT NOT NULL, created_by INTEGER
+      attachment_path TEXT, notes TEXT, status TEXT NOT NULL, created_by INTEGER,
+      category_id INTEGER, category_name_snapshot TEXT, calculation_type_snapshot TEXT,
+      unit_rate_snapshot INTEGER, quantity_hours_snapshot INTEGER,
+      quantity_minutes_snapshot INTEGER, accrual_date TEXT, accrual_rule_snapshot TEXT,
+      accrual_irrigation_id INTEGER
     )''');
+    database.execute("CREATE UNIQUE INDEX idx_expense_daily_accrual_unique ON expenses(station_id,category_id,accrual_date) WHERE category_id IS NOT NULL AND accrual_date IS NOT NULL AND status='posted'");
     database.execute('''CREATE TABLE cashbox_transfers(
       id INTEGER PRIMARY KEY AUTOINCREMENT, station_id INTEGER NOT NULL, from_cashbox_id INTEGER,
       to_cashbox_id INTEGER NOT NULL, amount INTEGER NOT NULL, date TEXT NOT NULL,
@@ -2216,6 +2221,87 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     expect(database.select('SELECT COUNT(*) AS n FROM cashbox_transfers').single['n'],0);
   });
 
+
+  test('custom expense category and immutable expense snapshots sync once per station', () async {
+    prepareExpenseAndTransferFixture();
+    const categoryId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    final category = await postEvents(stationOneToken,[{
+      'event_id':'cccccccc-cccc-4ccc-8ccc-cccccccccccd',
+      'entity_type':'expense_categories',
+      'entity_key':'expense_categories:$categoryId',
+      'operation':'create',
+      'base_version':0,
+      'payload':{
+        '_global_id':categoryId,
+        'name':'صيانة المضخة',
+        'input_type':'hourly',
+        'hourly_rate':250,
+        'daily_rule':null,
+        'expense_account_code':'5030',
+        'active':true,
+      },
+    }]);
+    expect((category['results'] as List).single['status'],'accepted');
+    final storedCategory = database.select(
+      'SELECT id,name,input_type,hourly_rate FROM expense_categories WHERE station_id=1',
+    ).single;
+    expect(storedCategory['name'],'صيانة المضخة');
+    expect(storedCategory['input_type'],'hourly');
+    expect(storedCategory['hourly_rate'],250);
+
+    const expenseId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    final payload = {
+      '_global_id':expenseId,
+      'category':'other',
+      'title':'صيانة المضخة — ساعتان',
+      'amount':500,
+      'date':'2026-11-08T10:00:00.000',
+      'payment_method_id':1,
+      'cashbox_id':1,
+      'category_id':1,
+      'category_name_snapshot':'صيانة المضخة',
+      'calculation_type_snapshot':'hourly',
+      'unit_rate_snapshot':250,
+      'quantity_hours_snapshot':2,
+      'quantity_minutes_snapshot':0,
+      '_global_refs':{
+        'payment_method_id':{'table':'payment_methods','global_id':'11111111-1111-4111-8111-111111111111'},
+        'cashbox_id':{'table':'cashboxes','global_id':'22222222-2222-4222-8222-222222222222'},
+        'category_id':{'table':'expense_categories','global_id':categoryId},
+      },
+    };
+    final created = await postEvents(stationOneToken,[{
+      'event_id':'dddddddd-dddd-4ddd-8ddd-ddddddddddde',
+      'entity_type':'expenses',
+      'entity_key':'expenses:$expenseId',
+      'operation':'create',
+      'base_version':0,
+      'payload':payload,
+    }]);
+    expect((created['results'] as List).single['status'],'accepted');
+    final expense = database.select(
+      'SELECT amount,category_id,category_name_snapshot,calculation_type_snapshot,unit_rate_snapshot,quantity_hours_snapshot FROM expenses',
+    ).single;
+    expect(expense['amount'],500);
+    expect(expense['category_id'],1);
+    expect(expense['category_name_snapshot'],'صيانة المضخة');
+    expect(expense['calculation_type_snapshot'],'hourly');
+    expect(expense['unit_rate_snapshot'],250);
+    expect(expense['quantity_hours_snapshot'],2);
+    expect(database.select('SELECT current_balance FROM cashboxes WHERE id=1').single['current_balance'],4500);
+
+    final replay = await postEvents(stationOneToken,[{
+      'event_id':'dddddddd-dddd-4ddd-8ddd-ddddddddddde',
+      'entity_type':'expenses',
+      'entity_key':'expenses:$expenseId',
+      'operation':'create',
+      'base_version':0,
+      'payload':payload,
+    }]);
+    expect((replay['results'] as List).single['status'],'duplicate');
+    expect(database.select('SELECT COUNT(*) AS n FROM expenses').single['n'],1);
+    expect(database.select('SELECT current_balance FROM cashboxes WHERE id=1').single['current_balance'],4500);
+  });
 
   test('sync cancellation refunds expense cashbox and posts one balanced reversal', () async {
     prepareExpenseAndTransferFixture();
