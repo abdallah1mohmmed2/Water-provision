@@ -15310,6 +15310,9 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
       if (sortKey == 'minutes') {
         return _invoiceNetMinutes(a).compareTo(_invoiceNetMinutes(b));
       }
+      if (sortKey == 'total_amount') {
+        return _amountAfterCloud(a).compareTo(_amountAfterCloud(b));
+      }
       return _n(a[sortKey]).compareTo(_n(b[sortKey]));
     }
     filtered.sort((a, b) => ascending ? compare(a, b) : compare(b, a));
@@ -15345,6 +15348,18 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
   }
 
   int _reportAmount(Map<String, Object?> row, {required bool beforeCloud}) {
+    if (_n(row['partner_calculation_override_enabled_snapshot']) == 1) {
+      final savedBasis = _n(row['partner_calculation_amount_snapshot']);
+      if (!beforeCloud) return savedBasis;
+      final partnerRate = _n(row['partner_hourly_rate_snapshot']);
+      if (partnerRate <= 0) return savedBasis;
+      return AccountingCalculations.amountForMinutes(
+        _n(row['minutes']).clamp(0, 100000000).toInt(),
+        partnerRate,
+        'up',
+        partialHour,
+      );
+    }
     final minutes = beforeCloud
         ? _n(row['minutes'])
         : _n(row['chargeable_minutes'] ?? (_n(row['minutes']) - _n(row['cloud_minutes'])));
@@ -15375,6 +15390,8 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
   int get totalPaid =>
       visible.fold<int>(0, (sum, row) => sum + _n(row['paid_amount'])) +
       (hybridSourceFilter == 'all' ? standaloneReceiptTotal : 0);
+  int get totalOriginalAmount =>
+      visible.fold<int>(0, (sum, row) => sum + _n(row['total_amount']));
   int get totalWorkBasis => visible.fold<int>(0, (sum, row) =>
       sum + (row.containsKey('partner_calculation_amount_snapshot')
           ? _n(row['partner_calculation_amount_snapshot'])
@@ -15742,7 +15759,7 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                           _summaryCard('قيمة خصم الغيم', '${_money(totalCloudDeduction)} ريال', Icons.remove_circle_outline_rounded, _reportOrange, 3),
                           _summaryCard('الإيرادات بعد خصم الغيم', '${_money(totalAmount)} ريال', Icons.receipt_long_rounded, _reportGreen, 4),
                           _summaryCard('المسلّمة', '${_money(totalPaid)} ريال', Icons.payments_rounded, _reportOrange, 11),
-                          if (isHybridType3) _summaryCard('المتبقي الإجمالي', '${_money(totalAmount - totalPaid)} ريال', Icons.account_balance_wallet_rounded, _reportOrange, 12),
+                          if (isHybridType3) _summaryCard('المتبقي الإجمالي', '${_money(totalOriginalAmount - totalPaid)} ريال', Icons.account_balance_wallet_rounded, _reportOrange, 12),
                           if (isHybridType3) _summaryCard('استهلاك الديزل (لتر)', DieselQuantity.format(dieselRows.fold<num>(0, (sum, row) => sum + ((row['diesel_consumption_liters'] as num?) ?? 0))), Icons.local_gas_station, _reportOrange, 13),
                         ];
                         final selectedCards = isHybridType3
