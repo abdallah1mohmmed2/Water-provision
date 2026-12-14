@@ -2094,6 +2094,15 @@ class AccountingService {
     String? attachmentPath,
     String? notes,
     String expenseSystemType = 'shared',
+    int? categoryId,
+    String? categoryNameSnapshot,
+    String? calculationTypeSnapshot,
+    int? unitRateSnapshot,
+    int? quantityHoursSnapshot,
+    int? quantityMinutesSnapshot,
+    DateTime? accrualDate,
+    String? accrualRuleSnapshot,
+    int? accrualIrrigationId,
     Future<void> Function(Transaction tx, int expenseId)? afterPosting,
   }) async => database.transaction((tx) async {
     await _assertPeriodOpen(tx, date);
@@ -2102,6 +2111,21 @@ class AccountingService {
     }
     if (!const ['solar','diesel','shared'].contains(expenseSystemType)) {
       throw ArgumentError('تصنيف النظام للمصروف غير صالح');
+    }
+    if (calculationTypeSnapshot != null &&
+        !const {'hourly','manual','daily'}.contains(calculationTypeSnapshot)) {
+      throw ArgumentError('طريقة احتساب الفئة غير صالحة');
+    }
+    if (unitRateSnapshot != null && unitRateSnapshot < 0) {
+      throw ArgumentError('سعر الفئة لا يمكن أن يكون سالبًا');
+    }
+    if ((quantityHoursSnapshot ?? 0) < 0 ||
+        (quantityMinutesSnapshot ?? 0) < 0 ||
+        (quantityMinutesSnapshot ?? 0) > 59) {
+      throw ArgumentError('مدة المصروف غير صالحة');
+    }
+    if (accrualDate != null && categoryId == null) {
+      throw ArgumentError('الفئة مطلوبة لتسجيل الاستحقاق اليومي');
     }
     // رواتب وأجور العاملين تُسجل من سجل العامل كاستحقاق ثم تُسوّى بالدفع.
     // منع تسجيلها كمصروف نقدي عام يحمي من احتساب الأجر مرتين.
@@ -2134,6 +2158,18 @@ class AccountingService {
       'status': 'posted',
       'created_by': userId,
       'expense_system_type': expenseSystemType,
+      'category_id': categoryId,
+      'category_name_snapshot': categoryNameSnapshot,
+      'calculation_type_snapshot': calculationTypeSnapshot,
+      'unit_rate_snapshot': unitRateSnapshot,
+      'quantity_hours_snapshot': quantityHoursSnapshot,
+      'quantity_minutes_snapshot': quantityMinutesSnapshot,
+      'accrual_date': accrualDate == null
+          ? null
+          : DateTime(accrualDate.year, accrualDate.month, accrualDate.day)
+              .toIso8601String().substring(0, 10),
+      'accrual_rule_snapshot': accrualRuleSnapshot,
+      'accrual_irrigation_id': accrualIrrigationId,
     });
     await tx.rawUpdate(
       'UPDATE cashboxes SET current_balance=current_balance-? WHERE id=?',
