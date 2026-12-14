@@ -3240,7 +3240,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
           )).first;
           h = await widget.r.db.query(
             'cashbox_transfers',
-            where: 'from_cashbox_id=? OR to_cashbox_id=?',
+            where: '(from_cashbox_id=? OR to_cashbox_id=?) AND NOT (from_payment_method_id IS NOT NULL AND to_payment_method_id IS NOT NULL AND from_cashbox_id=to_cashbox_id)',
             whereArgs: [widget.id, widget.id],
             orderBy: 'date DESC',
           );
