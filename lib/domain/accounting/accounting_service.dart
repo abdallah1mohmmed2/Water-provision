@@ -4322,6 +4322,60 @@ class AccountingService {
           'created_by': userId,
         });
       }
+      // Daily expenses conditioned on an irrigation are reversed only when
+      // this was the last active irrigation for that station/day. If another
+      // irrigation remains, move the causal link instead of cancelling costs.
+      final linkedDailyExpenses = await tx.query(
+        'expenses',
+        where: "accrual_irrigation_id=? AND accrual_rule_snapshot='if_irrigation' AND status='posted'",
+        whereArgs: [id],
+      );
+      for (final expense in linkedDailyExpenses) {
+        final day = DateTime.parse('${old['start_datetime']}');
+        final dayStart = DateTime(day.year, day.month, day.day).toIso8601String();
+        final nextDay = DateTime(day.year, day.month, day.day + 1).toIso8601String();
+        final remainingIrrigations = await tx.query(
+          'irrigations',
+          columns: ['id'],
+          where: "station_id=? AND id!=? AND status!='cancelled' AND start_datetime>=? AND start_datetime<?",
+          whereArgs: [old['station_id'], id, dayStart, nextDay],
+          orderBy: 'start_datetime,id',
+          limit: 1,
+        );
+        final expenseId = (expense['id'] as num).toInt();
+        if (remainingIrrigations.isNotEmpty) {
+          await tx.update('expenses', {
+            'accrual_irrigation_id': remainingIrrigations.first['id'],
+          }, where: 'id=?', whereArgs: [expenseId]);
+          continue;
+        }
+        await _assertPeriodOpen(tx, DateTime.parse('${expense['date']}'),
+          stationId: (expense['station_id'] as num).toInt());
+        await tx.update('expenses', {
+          'status': 'cancelled',
+          'cancel_reason': 'إلغاء آخر سقاية في يوم الاستحقاق: $reason',
+          'cancelled_at': cancelledAt,
+          'notes': '${expense['notes'] ?? ''}\nإلغاء تلقائي بسبب إلغاء السقاية: $reason',
+        }, where: 'id=? AND status=?', whereArgs: [expenseId, 'posted']);
+        final expenseCashbox = (expense['cashbox_id'] as num?)?.toInt();
+        if (expenseCashbox != null) {
+          await tx.rawUpdate(
+            'UPDATE cashboxes SET current_balance=current_balance+? WHERE id=?',
+            [(expense['amount'] as num).round(), expenseCashbox],
+          );
+        }
+        await _reverseEntriesTx(
+          tx, referenceType: 'expense', referenceId: expenseId,
+          reason: 'إلغاء آخر سقاية في يوم الاستحقاق: $reason', userId: userId,
+        );
+        await tx.delete('expense_category_accruals',
+          where: 'expense_id=?', whereArgs: [expenseId]);
+        await database.auditTx(
+          tx, userId: userId, operation: 'cancel',
+          table: 'expenses', recordId: expenseId,
+          oldValues: expense, reason: 'إلغاء تلقائي بسبب إلغاء السقاية: $reason',
+        );
+      }
       await database.auditTx(
         tx,
         userId: userId,
@@ -4331,7 +4385,7 @@ class AccountingService {
         oldValues: old,
         reason: reason,
       );
-    }, captureSyncTables: const {'irrigations'});
+    }, captureSyncTables: const {'irrigations','expenses'});
   }
 
   /// يلغي دفعة واحدة داخل معاملة قائمة: يغيّر حالتها، يعدّل رصيد الصندوق (ويُسمح بالسالب)،
