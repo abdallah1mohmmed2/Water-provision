@@ -11357,10 +11357,16 @@ class _ExpensesState extends State<ExpensesPage> {
     );
     if (ok == true) {
       try {
+        // Hourly expenses calculate their amount from the saved rate and
+        // duration; the manual amount field is intentionally hidden/empty.
+        // Reuse the exact posted amount for the audio announcement as well.
+        final savedAmount = selectedCustomCategory?['input_type'] == 'hourly'
+            ? hourlyExpenseAmount()
+            : int.parse(amount.text);
         await widget.r.accounting.addExpense(
           category: cat,
           title: title.text,
-          amount: selectedCustomCategory?['input_type'] == 'hourly' ? hourlyExpenseAmount() : int.parse(amount.text),
+          amount: savedAmount,
           date: AppClock.now(),
           paymentMethodId: pm!,
           cashboxId: cb!,
@@ -11375,7 +11381,7 @@ class _ExpensesState extends State<ExpensesPage> {
           quantityHoursSnapshot: selectedCustomCategory?['input_type'] == 'hourly' ? int.parse(hours.text) : null,
           quantityMinutesSnapshot: selectedCustomCategory?['input_type'] == 'hourly' ? int.parse(minutes.text) : null,
         );
-        unawaited(ErpAlertAudioService.announceExpense(int.parse(amount.text), enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
+        unawaited(ErpAlertAudioService.announceExpense(savedAmount, enabled: AppPrefs.current.sound && AppPrefs.current.moneyVoice));
         await load();
       } catch (e) {
         msg(friendlyError(e));
