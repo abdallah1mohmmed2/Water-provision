@@ -4071,7 +4071,7 @@ void main() {
       final conflicts = await db.query(
         'SELECT id FROM irrigations WHERE pump_id=? AND status!=? '
         'AND start_datetime<? AND end_datetime>? LIMIT 1',
-        whereArgs: [
+        args: [
           testPumpId,
           'cancelled',
           candidateEnd.toIso8601String(),
