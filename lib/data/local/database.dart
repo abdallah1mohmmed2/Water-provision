@@ -146,12 +146,16 @@ class AppDatabase {
       'daily_amount': 'INTEGER CHECK(daily_amount IS NULL OR daily_amount>0)',
       'payment_method_id': 'INTEGER REFERENCES payment_methods(id) ON DELETE SET NULL',
       'cashbox_id': 'INTEGER REFERENCES cashboxes(id) ON DELETE SET NULL',
+      'accrual_start_date': 'TEXT',
     };
     for (final entry in categoryAdditions.entries) {
       if (!categoryColumns.any((row) => row['name'] == entry.key)) {
         await d.execute('ALTER TABLE expense_categories ADD COLUMN ${entry.key} ${entry.value}');
       }
     }
+    // Preserve legacy behavior for existing categories: start from their
+    // original creation day unless the user explicitly selects another day.
+    await d.execute("UPDATE expense_categories SET accrual_start_date=substr(created_at,1,10) WHERE accrual_start_date IS NULL OR accrual_start_date=''");
     await d.execute('''
       CREATE TABLE IF NOT EXISTS expense_category_accruals (
         id INTEGER PRIMARY KEY,
