@@ -4665,10 +4665,8 @@ void main() {
       dailyAmount: 125,
       paymentMethodId: 1,
       cashboxId: 1,
+      accrualStartDate: testDay,
     );
-    await db.update('expense_categories', {
-      'created_at': testDay.toIso8601String(),
-    }, 'id=?', [categoryId]);
     // Simulate a category restored from an older/inbox database without its
     // local global-identity row. Daily accrual must repair this before posting.
     await db.delete(
