@@ -1292,7 +1292,7 @@ class StationRepository {
   );
   Future<List<Map<String, Object?>>> expenses({String search = ''}) {
     final args = <Object?>[];
-    final clause = _partialSearchClause(search, ['title', 'category'], args);
+    final clause = _partialSearchClause(search, ['title', 'category', 'category_name_snapshot'], args);
     final where = clause.isEmpty ? '' : ' WHERE $clause';
     return db.rawQuery(
       'SELECT * FROM expenses$where ORDER BY date DESC',
