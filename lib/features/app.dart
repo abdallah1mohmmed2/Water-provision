@@ -11063,6 +11063,12 @@ class _ExpensesState extends State<ExpensesPage> {
     int? selectedCashboxId = (existing?['cashbox_id'] as num?)?.toInt() ?? cashboxForMethod(methods, cash, selectedMethodId, null);
     String type = '${existing?['input_type'] ?? 'manual'}';
     String rule = '${existing?['daily_rule'] ?? 'always'}';
+    final storedStartDate = DateTime.tryParse(
+      '${existing?['accrual_start_date'] ?? existing?['created_at'] ?? ''}',
+    );
+    DateTime accrualStartDate = storedStartDate == null
+        ? DateTime.now()
+        : DateTime(storedStartDate.year, storedStartDate.month, storedStartDate.day);
     final result = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
@@ -11084,6 +11090,24 @@ class _ExpensesState extends State<ExpensesPage> {
             if (type == 'hourly')
               TextField(controller: rate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة')),
             if (type == 'daily') ...[
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('تاريخ بداية الاستحقاق'),
+                subtitle: Text(DateFormat('yyyy/MM/dd').format(accrualStartDate)),
+                trailing: const Icon(Icons.calendar_month_rounded),
+                onTap: () async {
+                  final picked = await showDatePicker(
+                    context: context,
+                    initialDate: accrualStartDate,
+                    firstDate: DateTime(2000),
+                    lastDate: DateTime.now(),
+                  );
+                  if (picked != null) {
+                    refresh(() => accrualStartDate =
+                        DateTime(picked.year, picked.month, picked.day));
+                  }
+                },
+              ),
               TextField(controller: dailyAmount, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'المبلغ اليومي')),
               DropdownButtonFormField<int>(
                 value: selectedMethodId,
@@ -11136,6 +11160,7 @@ class _ExpensesState extends State<ExpensesPage> {
             dailyAmount: type == 'daily' ? int.parse(dailyAmount.text) : null,
             paymentMethodId: type == 'daily' ? selectedMethodId : null,
             cashboxId: type == 'daily' ? selectedCashboxId : null,
+            accrualStartDate: type == 'daily' ? accrualStartDate : null,
           );
         } else {
           await widget.r.updateExpenseCategory(
@@ -11146,6 +11171,7 @@ class _ExpensesState extends State<ExpensesPage> {
             dailyAmount: type == 'daily' ? int.parse(dailyAmount.text) : null,
             paymentMethodId: type == 'daily' ? selectedMethodId : null,
             cashboxId: type == 'daily' ? selectedCashboxId : null,
+            accrualStartDate: type == 'daily' ? accrualStartDate : null,
             expenseAccountCode: '${existing['expense_account_code'] ?? '5030'}',
             active: (existing['active'] as num?)?.toInt() == 1,
           );
