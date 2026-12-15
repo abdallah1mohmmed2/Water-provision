@@ -4650,8 +4650,8 @@ void main() {
     // local global-identity row. Daily accrual must repair this before posting.
     await db.delete(
       'sync_global_identities',
-      where: 'table_name=? AND local_id=?',
-      whereArgs: ['expense_categories', categoryId],
+      'table_name=? AND local_id=?',
+      ['expense_categories', categoryId],
     );
     final beneficiaryId = await repo.createBeneficiary(
       name: 'مستفيد اختبار الاستحقاق اليومي',
