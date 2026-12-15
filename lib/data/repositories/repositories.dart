@@ -1318,6 +1318,7 @@ class StationRepository {
     int? dailyAmount,
     int? paymentMethodId,
     int? cashboxId,
+    DateTime? accrualStartDate,
     String expenseAccountCode = '5030',
   }) async {
     final cleanName = name.trim();
@@ -1339,6 +1340,9 @@ class StationRepository {
         'daily_amount': inputType == 'daily' ? dailyAmount : null,
         'payment_method_id': inputType == 'daily' ? paymentMethodId : null,
         'cashbox_id': inputType == 'daily' ? cashboxId : null,
+        'accrual_start_date': inputType == 'daily'
+            ? (accrualStartDate ?? DateTime.now()).toIso8601String().substring(0, 10)
+            : null,
         'expense_account_code': expenseAccountCode, 'active': 1,
         'created_at': now, 'updated_at': now,
       });
@@ -1354,6 +1358,7 @@ class StationRepository {
     int? dailyAmount,
     int? paymentMethodId,
     int? cashboxId,
+    DateTime? accrualStartDate,
     required String expenseAccountCode,
     required bool active,
   }) async {
@@ -1378,6 +1383,11 @@ class StationRepository {
         'daily_amount': inputType == 'daily' ? dailyAmount : null,
         'payment_method_id': inputType == 'daily' ? paymentMethodId : null,
         'cashbox_id': inputType == 'daily' ? cashboxId : null,
+        'accrual_start_date': inputType == 'daily'
+            ? (accrualStartDate ??
+                DateTime.tryParse('${existing.first['accrual_start_date'] ?? existing.first['created_at']}') ??
+                DateTime.now()).toIso8601String().substring(0, 10)
+            : null,
         'expense_account_code': expenseAccountCode, 'active': active ? 1 : 0,
         'updated_at': DateTime.now().toUtc().toIso8601String(),
       }, where: 'id=? AND station_id=?', whereArgs: [id, stationId]);
