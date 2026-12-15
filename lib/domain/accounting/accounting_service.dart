@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import 'calculations.dart';
 import 'report_minute_pricing.dart';
 import '../../data/local/database.dart';
+import '../../data/local/global_identity.dart';
 import '../../data/local/queue_rotation.dart';
 import 'balance_sql.dart';
 import '../../services/solar_operating_hours.dart';
@@ -2138,11 +2139,22 @@ class AccountingService {
           }
           if (rule == 'always' || irrigationId != null) {
             final categoryId = (category['id'] as num).toInt();
+            // A category may have arrived through an inbox/restore path that
+            // predates local identity backfilling. Repair its identity before
+            // deriving the stable category/day expense UUID.
+            await GlobalIdentity.ensureRecord(
+              await database.db,
+              'expense_categories',
+              categoryId,
+            );
             final categoryIdentity = await database.query(
               'SELECT global_id FROM sync_global_identities WHERE table_name=? AND local_id=? LIMIT 1',
               args: ['expense_categories', categoryId],
             );
-            if (categoryIdentity.isEmpty) throw StateError('الهوية العالمية لفئة المصروف مفقودة');
+            if (categoryIdentity.isEmpty ||
+                (categoryIdentity.first['global_id'] as String?)?.isNotEmpty != true) {
+              throw StateError('تعذر إنشاء الهوية العالمية لفئة المصروف: ${category['name']}');
+            }
             // All devices use the same global expense identity for this
             // category/day pair. This lets the central server accept a
             // concurrent retry as the same posting rather than a second cost.
