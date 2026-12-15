@@ -4646,6 +4646,13 @@ void main() {
     await db.update('expense_categories', {
       'created_at': testDay.toIso8601String(),
     }, 'id=?', [categoryId]);
+    // Simulate a category restored from an older/inbox database without its
+    // local global-identity row. Daily accrual must repair this before posting.
+    await db.delete(
+      'sync_global_identities',
+      where: 'table_name=? AND local_id=?',
+      whereArgs: ['expense_categories', categoryId],
+    );
     final beneficiaryId = await repo.createBeneficiary(
       name: 'مستفيد اختبار الاستحقاق اليومي',
     );
@@ -4667,6 +4674,10 @@ void main() {
         paidAmount: 0,
       );
       expect(await svc.processDailyExpenseAccruals(throughDate: end, userId: 1), 1);
+      expect(await db.query(
+        'SELECT global_id FROM sync_global_identities WHERE table_name=? AND local_id=?',
+        args: ['expense_categories', categoryId],
+      ), isNotEmpty);
       final expense = (await db.query(
         "SELECT * FROM expenses WHERE category_id=? AND accrual_date=? AND status='posted'",
         args: [categoryId, testDay.toIso8601String().substring(0, 10)],
