@@ -2116,8 +2116,13 @@ class AccountingService {
       if (amount <= 0 || methodId == null || cashboxId == null) {
         throw StateError('إعداد الاستحقاق اليومي غير مكتمل للفئة: ${category['name']}');
       }
-      final created = (DateTime.tryParse('${category['created_at'] ?? ''}') ?? end).toLocal();
-      var day = DateTime(created.year, created.month, created.day);
+      // The user-selected accrual start day is independent of the
+      // category's record creation timestamp. Legacy rows are backfilled
+      // from created_at by the local schema repair.
+      final accrualStart = DateTime.tryParse(
+        '${category['accrual_start_date'] ?? category['created_at'] ?? ''}',
+      ) ?? end;
+      var day = DateTime(accrualStart.year, accrualStart.month, accrualStart.day);
       final lastDay = DateTime(end.year, end.month, end.day);
       while (!day.isAfter(lastDay)) {
         final dayText = day.toIso8601String().substring(0, 10);
