@@ -4060,6 +4060,29 @@ void main() {
     final now = DateTime(current.year, current.month, 15, 12);
     final reportEnd = DateTime(current.year, current.month + 1, 0, 23, 59, 59);
     final monthStart = DateTime(current.year, current.month, 1);
+    // Other integration tests or seeded fixtures may already occupy the
+    // preferred midday slot. Select a free one-hour slot within the same
+    // report month and solar operating window instead of relying on a fixed
+    // timestamp that can collide with existing irrigation #16.
+    DateTime? irrigationStart;
+    for (var hour = 6; hour < 18 && irrigationStart == null; hour++) {
+      final candidate = DateTime(current.year, current.month, 15, hour);
+      final candidateEnd = candidate.add(const Duration(hours: 1));
+      final conflicts = await db.query(
+        'SELECT id FROM irrigations WHERE pump_id=? AND status!=? '
+        'AND start_datetime<? AND end_datetime>? LIMIT 1',
+        whereArgs: [
+          testPumpId,
+          'cancelled',
+          candidateEnd.toIso8601String(),
+          candidate.toIso8601String(),
+        ],
+      );
+      if (conflicts.isEmpty) irrigationStart = candidate;
+    }
+    if (irrigationStart == null) {
+      throw StateError('لم يُعثر على فترة خالية لاختبار التقرير الشهري');
+    }
     final beneficiary = await repo.createBeneficiary(name: 'مستفيد اختبار الإيراد والتحصيل');
     final before = await repo.report('monthly_financial', from: monthStart, to: reportEnd);
     final baseline = before.firstWhere(
@@ -4074,8 +4097,8 @@ void main() {
     });
     final irrigationId = await svc.recordIrrigation(
       stationId: 1, pumpId: testPumpId, beneficiaryId: beneficiary,
-      start: now.subtract(const Duration(hours: 2)),
-      end: now.subtract(const Duration(hours: 1)),
+      start: irrigationStart,
+      end: irrigationStart.add(const Duration(hours: 1)),
       systemType: 'solar', waterRate: 0, litersPerHour: 0, dieselPrice: 0,
       solarRate: 0, thirdRate: 0, cloudMinutes: 0, paidAmount: 2000,
       paymentMethodId: 1, cashboxId: 1,
