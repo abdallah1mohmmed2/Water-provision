@@ -52,7 +52,7 @@ void main() {
       );
     });
 
-    test('period debt counts debt-originating movements, not ordinary payments', () {
+    test('period debt is the increase in party debt after all period movements', () {
       final rows = <Map<String, Object?>>[
         {'date': '2035-03-01', 'type': 'previous_receivable', 'signed_amount': -100},
         {'date': '2035-03-02', 'type': 'payment', 'signed_amount': -500},
@@ -66,13 +66,12 @@ void main() {
           rows,
           from: DateTime(2035, 3, 1),
           to: DateTime(2035, 3, 31),
-          partyType: 'worker',
         ),
         100,
       );
     });
 
-    test('partner irrigation charges are private debt but share adjustments are not', () {
+    test('partner private debt includes the net increase in that partner's own balance', () {
       final rows = <Map<String, Object?>>[
         {'date': '2035-03-01', 'type': 'irrigation', 'signed_amount': -800},
         {'date': '2035-03-02', 'type': 'share_adjustment', 'signed_amount': -200},
@@ -84,7 +83,6 @@ void main() {
           rows,
           from: DateTime(2035, 3, 1),
           to: DateTime(2035, 3, 31),
-          partyType: 'partner',
         ),
         1300,
       );
