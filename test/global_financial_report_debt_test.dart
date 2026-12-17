@@ -71,7 +71,7 @@ void main() {
       );
     });
 
-    test('partner private debt includes the net increase in that partner's own balance', () {
+    test("partner private debt includes the net increase in that partner's own balance", () {
       final rows = <Map<String, Object?>>[
         {'date': '2035-03-01', 'type': 'irrigation', 'signed_amount': -800},
         {'date': '2035-03-02', 'type': 'share_adjustment', 'signed_amount': -200},
