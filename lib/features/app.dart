@@ -18491,6 +18491,24 @@ class _SettingsState extends State<SettingsPage> {
       );
       if (result == null || result.files.isEmpty) return;
       final path = result.files.single.path;
+      if (key == 'pdf_signature_path') {
+        final file = result.files.single;
+        final bytes = file.bytes ?? (path == null ? null : await File(path).readAsBytes());
+        if (!file.name.toLowerCase().endsWith('.png') || bytes == null || bytes.length < 8 ||
+            bytes[0] != 0x89 || bytes[1] != 0x50 || bytes[2] != 0x4e || bytes[3] != 0x47) {
+          throw StateError('يجب اختيار صورة توقيع بصيغة PNG.');
+        }
+        if (bytes.length > 5 * 1024 * 1024) throw StateError('حجم صورة التوقيع يجب ألا يتجاوز 5 ميجابايت.');
+        final appDir = await getApplicationDocumentsDirectory();
+        final signatureDir = Directory('${appDir.path}/station_assets');
+        await signatureDir.create(recursive: true);
+        final saved = File('${signatureDir.path}/manager_signature.png');
+        await saved.writeAsBytes(bytes, flush: true);
+        if (!await runGuarded(context, () => widget.r.setSetting(key, saved.path))) return;
+        await load();
+        if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ توقيع مدير المحطة وسيظهر في تقارير PDF.')));
+        return;
+      }
       if (path == null || path.trim().isEmpty) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -18832,6 +18850,7 @@ class _SettingsState extends State<SettingsPage> {
               setTile('currency', 'العملة'),
               setTile('timezone', 'المنطقة الزمنية'),
               _imageSettingTile('station_logo_path', 'شعار المحطة', Icons.image_outlined),
+              _imageSettingTile('pdf_signature_path', 'توقيع مدير المحطة في تقارير PDF', Icons.draw_outlined),
             ],
           ),
           SettingGroup(
