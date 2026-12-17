@@ -153,7 +153,7 @@ class MessageTemplateService {
       };
       final normalizedLines = template.split('\n').map((line) {
         for (final entry in legacyFuelLabels.entries) {
-          if (!line.contains('{\u0024{entry.key}}')) continue;
+          if (!line.contains('{${entry.key}}')) continue;
           final trimmed = line.trimLeft();
           final indent = line.substring(0, line.length - trimmed.length);
           for (final legacyLabel in entry.value) {
