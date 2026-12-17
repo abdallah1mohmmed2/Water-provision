@@ -3659,6 +3659,7 @@ class AccountingService {
   Future<int> partyOperationalMessageBalance({
     required String partyType,
     required int partyId,
+    DateTime? before,
   }) async {
     if (partyId <= 0 || !const {'worker', 'partner'}.contains(partyType)) {
       throw ArgumentError('نوع الطرف أو رقمه غير صالح');
@@ -3682,6 +3683,7 @@ class AccountingService {
       "FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id "
       "JOIN accounts a ON a.id=jl.account_id "
       "WHERE je.station_id=? AND je.status='posted' "
+      "AND (? IS NULL OR je.date<?) "
       "AND (a.code=? OR (a.code=? AND jl.$partyColumn=?)) "
       "AND NOT EXISTS (SELECT 1 FROM $transactionTable $transactionAlias "
       "WHERE $transactionAlias.$partyColumn=? AND $transactionAlias.id=CASE "
@@ -3690,13 +3692,15 @@ class AccountingService {
       "FROM journal_entries original WHERE original.id=je.reference_id "
       "AND original.reference_type='$partyReference') ELSE NULL END "
       "AND ($excludedEarning))",
-      args: [stationId, personalCode, legacyCode, partyId, partyId],
+      args: [stationId, before?.toIso8601String(), before?.toIso8601String(), personalCode, legacyCode, partyId, partyId],
     );
     final hasLedger = ((rows.first['entry_count'] as num?)?.toInt() ?? 0) > 0;
     var balance = (rows.first['balance'] as num?)?.round() ?? 0;
     if (!hasLedger) {
       final legacyRows = await database.query(transactionTable,
-        where: '$partyColumn=?', whereArgs: [partyId], orderBy: 'date,id');
+        where: before == null ? '$partyColumn=?' : '$partyColumn=? AND date<?',
+        whereArgs: before == null ? [partyId] : [partyId, before.toIso8601String()],
+        orderBy: 'date,id');
       balance = 0;
       for (final row in legacyRows) {
         final type = '${row['type'] ?? ''}';
@@ -3727,6 +3731,13 @@ class AccountingService {
     // المصروف الشخصي للعامل أو الشريك يُرحّل إلى حسابه الشخصي؛
     // يظهر مرة واحدة في رصيد الرسالة من الأستاذ ولا نخصمه من جدول المصروفات مجددًا.
     return balance;
+  }
+  Future<int> beneficiaryBalanceAsOf(int id, DateTime before) async {
+    final r = await database.query(
+      "SELECT ${BalanceSql.beneficiaryAsOf('b', before)} balance FROM beneficiaries b WHERE b.id=?",
+      args: [id],
+    );
+    return r.isEmpty ? 0 : (r.first['balance'] as num?)?.round() ?? 0;
   }
   Future<Map<String, int>> beneficiaryBalance(int id) async {
     final r = await database.query(
