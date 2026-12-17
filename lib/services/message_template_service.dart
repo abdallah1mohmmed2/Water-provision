@@ -151,7 +151,7 @@ class MessageTemplateService {
         'الديزل المستهلك': ['المستهلك', 'استهلاك الديزل', 'المستهلك من الديزل'],
         'رصيد الديزل المتبقي': ['المتبقي', 'الرصيد المتبقي', 'رصيد متبقٍ'],
       };
-      final normalizedLines = template.split('\\n').map((line) {
+      final normalizedLines = template.split('\n').map((line) {
         for (final entry in legacyFuelLabels.entries) {
           if (!line.contains('{\u0024{entry.key}}')) continue;
           final trimmed = line.trimLeft();
@@ -165,7 +165,7 @@ class MessageTemplateService {
         }
         return line;
       }).toList();
-      template = normalizedLines.join('\\n');
+      template = normalizedLines.join('\n');
     }
     // Backfill newly introduced fuel fields for older saved templates.
     // Preserve explicitly empty templates; those are intentionally disabled.
