@@ -142,15 +142,19 @@ class SmartQueueService {
 
   Future<Map<String,Object?>> plan() async {
     final settings=await repository.settings(), cap=(settings['smart_queue_nine_hour_limit']??'true')=='true';
-    final rows=await entries(), main=<Map<String,Object?>>[], backup=<Map<String,Object?>>[];
+    final rows=await entries();
+    // نحتفظ بآخر اسمين كاحتياط دائمًا متى توفّر عدد كافٍ من الأسماء.
+    final candidates=rows.length>2?rows.take(rows.length-2).toList():<Map<String,Object?>>[];
+    final reserveTail=rows.skip(candidates.length).take(2).toList();
+    final main=<Map<String,Object?>>[], backup=<Map<String,Object?>>[];
     var minutes=0, index=0, pastoral=0;
     if(!cap) {
-      final n=rows.length>2?rows.length-2:rows.length;
-      main.addAll(rows.take(n)); backup.addAll(rows.skip(n).take(2));
-      minutes=main.fold(0,(v,x)=>v+((x['last_minutes'] as num?)?.toInt()??0));
+      main.addAll(candidates);
+      backup.addAll(reserveTail);
+      minutes=main.fold<int>(0,(v,x)=>v+((x['last_minutes'] as num?)?.toInt()??0));
     } else {
-      for(;index<rows.length;index++) {
-        final row=rows[index], duration=((row['last_minutes'] as num?)?.toInt()??0).clamp(0,100000).toInt();
+      for(;index<candidates.length;index++) {
+        final row=candidates[index], duration=((row['last_minutes'] as num?)?.toInt()??0).clamp(0,100000).toInt();
         if(duration>0 && minutes+duration>540) break;
         main.add(row); minutes+=duration;
         if(minutes>=540){index++;break;}
@@ -160,7 +164,7 @@ class SmartQueueService {
         main.add({'party_type':'pastoral','party_name':'الرعوي','last_minutes':pastoral,'position':main.length+1});
         minutes=540;
       }
-      backup.addAll(rows.skip(index).take(2));
+      backup.addAll(index<candidates.length?rows.skip(index).take(2):reserveTail);
     }
     return {'main':main,'backup':backup,'minutes':minutes,'pastoral':pastoral,'cap':cap};
   }
