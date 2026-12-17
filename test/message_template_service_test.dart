@@ -250,7 +250,7 @@ void main() {
       const key = MessageTemplateService.irrigationKey;
       const saved = 'السقاية: {اسم العميل}\n'
           'السابق: {رصيد الديزل السابق}\n'
-          'المستهلك: {الديزل المستهلك}';
+          'المستهلك: {الديزل المستهلك} - خصم الغيم: {مدة خصم الغيم}';
       final message = MessageTemplateService.render(
         saved,
         key,
@@ -266,6 +266,8 @@ void main() {
       expect('رصيد الديزل السابق:'.allMatches(message).length, 1);
       expect('الديزل المستهلك:'.allMatches(message).length, 1);
       expect('رصيد الديزل المتبقي:'.allMatches(message).length, 1);
+      expect('مدة خصم الغيم:'.allMatches(message).length, 1);
+      expect(message, contains('الديزل المستهلك: 9 لتر - خصم الغيم: —'));
     });
   });
 }
