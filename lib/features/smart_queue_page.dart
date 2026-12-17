@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../data/repositories/repositories.dart';
+import '../core/app_clock.dart';
 
 class SmartQueueService {
   SmartQueueService(this.repository);
@@ -41,7 +42,7 @@ class SmartQueueService {
         await tx.insert('smart_queue_entries',{
           'station_id':station,'party_type':type,'party_id':id,'position':++pos,
           'enabled':1,'manual_order':0,'last_served_at':p['last_served_at'],
-          'created_at':DateTime.now().toIso8601String(),'updated_at':DateTime.now().toIso8601String()
+          'created_at':AppClock.now().toIso8601String(),'updated_at':AppClock.now().toIso8601String()
         });
       }
     });
@@ -62,7 +63,7 @@ class SmartQueueService {
         WHERE q.station_id=? AND q.party_type=? AND $active ${disabled?'':'AND q.enabled=1'}
           ${includeServedToday?'':disabled?'AND (q.enabled=0 OR q.last_served_at IS NULL OR date(q.last_served_at)<date(?))':'AND (q.last_served_at IS NULL OR date(q.last_served_at)<date(?))'}
         ORDER BY q.position,q.id
-      ''',[type,type,station,type,if(!includeServedToday) DateTime.now().toIso8601String().substring(0,10)]));
+      ''',[type,type,station,type,if(!includeServedToday) AppClock.now().toIso8601String().substring(0,10)]));
     }
     out.sort((a,b)=>(a['position'] as num).compareTo(b['position'] as num));
     return out;
@@ -80,7 +81,7 @@ class SmartQueueService {
   }
 
   Future<void> enable(String type,int partyId,bool value) async {
-    final station=await _station(), now=DateTime.now().toIso8601String();
+    final station=await _station(), now=AppClock.now().toIso8601String();
     await repository.db.transaction((tx) async {
       final found=await tx.query('smart_queue_entries',columns:['id'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,partyId],limit:1);
       if(found.isEmpty) {
