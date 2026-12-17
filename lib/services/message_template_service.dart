@@ -145,15 +145,16 @@ class MessageTemplateService {
     }
     // Backfill newly introduced fuel fields for older saved templates.
     // Preserve explicitly empty templates; those are intentionally disabled.
-    if ((key == irrigationKey || key == quickIrrigationKey) && fuelSelected && template.trim().isNotEmpty &&
-        dieselFields.take(3).any((field) => !template.contains('{$field}'))) {
+    if ((key == irrigationKey || key == quickIrrigationKey) && fuelSelected && template.trim().isNotEmpty) {
       final newline = String.fromCharCode(10);
-      final lines = template.split(newline).where((line) {
-        final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line).map((m) => m.group(1)!.trim());
-        return !tokens.any(dieselFields.contains);
-      }).toList();
-      template = lines.join(newline);
-      template = '$template${newline}رصيد الديزل السابق: {رصيد الديزل السابق}${newline}الديزل المستهلك: {الديزل المستهلك}${newline}رصيد الديزل المتبقي: {رصيد الديزل المتبقي}';
+      // Append only missing fuel placeholders. Do not discard existing lines:
+      // a user may place fuel and cloud-duration placeholders on the same line.
+      for (final field in dieselFields.take(3)) {
+        if (!template.contains('{$field}')) {
+          final label = field;
+          template = '$template${newline}$label: {$field}';
+        }
+      }
     }
     // Apply party-row suppression last: legacy-template backfills above can
     // reintroduce balance rows after the initial filtering pass.
