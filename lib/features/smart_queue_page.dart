@@ -47,7 +47,7 @@ class SmartQueueService {
     });
   }
 
-  Future<List<Map<String,Object?>>> entries({bool disabled=false}) async {
+  Future<List<Map<String,Object?>>> entries({bool disabled=false, bool includeServedToday=false}) async {
     await syncAutomatic();
     final station=await _station(), out=<Map<String,Object?>>[];
     for(final type in ['beneficiary','worker','partner']) {
@@ -60,8 +60,9 @@ class SmartQueueService {
          (SELECT i.minutes FROM irrigations i WHERE i.party_type=? AND i.$col=q.party_id AND i.status!='cancelled' ORDER BY i.start_datetime DESC,i.id DESC LIMIT 1) last_minutes
         FROM smart_queue_entries q JOIN $table p ON p.id=q.party_id
         WHERE q.station_id=? AND q.party_type=? AND $active ${disabled?'':'AND q.enabled=1'}
+          ${includeServedToday?'':'AND (q.last_served_at IS NULL OR date(q.last_served_at)<date(?))'}
         ORDER BY q.position,q.id
-      ''',[type,type,station,type]));
+      ''',[type,type,station,type,if(!includeServedToday) DateTime.now().toIso8601String().substring(0,10)]));
     }
     out.sort((a,b)=>(a['position'] as num).compareTo(b['position'] as num));
     return out;
@@ -107,7 +108,7 @@ class SmartQueueService {
   }
 
   Future<void> autoOrder() async {
-    final station=await _station(), rows=await entries();
+    final station=await _station(), rows=await entries(includeServedToday:true);
     rows.sort((a,b){
       final ad=DateTime.tryParse('${a['latest_irrigation_at']??''}'),bd=DateTime.tryParse('${b['latest_irrigation_at']??''}');
       if(ad==null && bd==null)return 0;if(ad==null)return -1;if(bd==null)return 1;return ad.compareTo(bd);
