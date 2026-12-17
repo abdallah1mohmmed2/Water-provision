@@ -61,7 +61,7 @@ class GlobalFinancialReportService {
  final collectionPeriodArgs=<Object?>[];final collectionPeriod=range('p.date',from,to,collectionPeriodArgs);
  final manualPeriodArgs=<Object?>[];final manualPeriod=range('md.date',from,to,manualPeriodArgs);
  final ben=await repo.db.rawQuery("SELECT b.id,b.name,COALESCE((SELECT SUM(i.total_amount) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status!='cancelled'$irrigationPeriod),0) irrigation_total,COALESCE((SELECT SUM(i.minutes) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status!='cancelled'$irrigationPeriod),0) irrigation_minutes,COALESCE((SELECT SUM(p.amount) FROM payments p WHERE (p.station_id=b.station_id OR p.station_id IS NULL) AND p.beneficiary_id=b.id AND p.status='posted'$collectionPeriod),0) collections,COALESCE((SELECT SUM(md.amount) FROM beneficiary_manual_debts md WHERE md.beneficiary_id=b.id AND md.status='posted' AND COALESCE(md.party_owes_station,1)=1$manualPeriod),0) manual_debt_period,($balance) closing_balance FROM beneficiaries b WHERE b.station_id=? ORDER BY b.name",[...irrigationArgs,...irrigationArgs,...collectionPeriodArgs,...manualPeriodArgs,...q]);
- final periodDebt=periodDebtTotal(irrigationDebts:ben.map((row)=>n(row['irrigation_total'])),manualDebts:ben.map((row)=>n(row['manual_debt_period']));
+ final periodDebt=periodDebtTotal(irrigationDebts:ben.map((row)=>n(row['irrigation_total'])),manualDebts:ben.map((row)=>n(row['manual_debt_period'])));
  int previousDebt=0;
  if(from!=null){
   final cutoff=DateTime(from.year,from.month,from.day).toIso8601String();
