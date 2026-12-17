@@ -130,6 +130,16 @@ class OfficialReportTemplate {
         // Missing/permission-limited custom logos fall back to the default emblem.
       }
     }
+    Uint8List? managerSignatureBytes;
+    final signaturePath = (stationSettings['pdf_signature_path'] ?? '').trim();
+    if (signaturePath.isNotEmpty) {
+      try {
+        final signatureFile = File(signaturePath);
+        if (await signatureFile.exists()) managerSignatureBytes = await signatureFile.readAsBytes();
+      } catch (_) {
+        // Missing custom signature leaves the text-only signature line intact.
+      }
+    }
     final defaultEmblemBytes = emblemImageBytes ?? customLogoBytes ??
         base64Decode((await rootBundle.loadString('assets/images/report_logo.png.b64')).trim());
     final header1 = stationName.isNotEmpty ? stationName : rightHeader1;
@@ -230,7 +240,13 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
           ]),
           if (!cardsOnly) pw.SizedBox(height: 35),
           if (!cardsOnly)
-            _buildOfficialSignatures(arabicBold, managerName: stationSettings['manager_name'] ?? '', thirdLabel: localizeCurrency(thirdSignatureLabel), largeText: largeText),
+            _buildOfficialSignatures(
+              arabicBold,
+              managerName: stationSettings['manager_name'] ?? '',
+              thirdLabel: localizeCurrency(thirdSignatureLabel),
+              signatureBytes: managerSignatureBytes,
+              largeText: largeText,
+            ),
         ],
       ),
     );
@@ -560,6 +576,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     pw.Font boldFont, {
     required String managerName,
     required String thirdLabel,
+    Uint8List? signatureBytes,
     required bool largeText,
   }) {
     final style = pw.TextStyle(
@@ -584,7 +601,22 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
           ),
         ),
         pw.Expanded(
-          child: pw.Text(thirdLabel, style: style),
+          child: pw.Row(
+            mainAxisSize: pw.MainAxisSize.min,
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Flexible(child: pw.Text(thirdLabel, style: style)),
+              if (signatureBytes != null && signatureBytes.isNotEmpty) ...[
+                pw.SizedBox(width: 5),
+                pw.Image(
+                  pw.MemoryImage(signatureBytes),
+                  width: 58,
+                  height: 34,
+                  fit: pw.BoxFit.contain,
+                ),
+              ],
+            ],
+          ),
         ),
       ],
     );
