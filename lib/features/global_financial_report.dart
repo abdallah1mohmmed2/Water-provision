@@ -74,6 +74,7 @@ class GlobalFinancialReportService {
   final previousParams=<Object?>[cutoff,cutoff,cutoff,cutoff];if(dieselCredit)previousParams.add(cutoff);previousParams.add(station);
   previousDebt=n((await repo.db.rawQuery(previousSql,previousParams)).first['v']);
  }
+ final ps=await repo.db.rawQuery("SELECT id,name,ownership_mode,ownership_percentage,shares_count,active FROM partners WHERE station_id=? ORDER BY name",[station]);
  final workers=await repo.workers(includeInactive:true);
  int workerPeriodDebt=0,workerPreviousDebt=0,partnerPeriodDebt=0,partnerPreviousDebt=0;
  final partnerPeriodDebtForId=<int,int>{},partnerPreviousDebtForId=<int,int>{};
