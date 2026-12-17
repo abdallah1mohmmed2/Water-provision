@@ -31,7 +31,7 @@ class GlobalFinancialReportService {
   final openingDebt=openingBalance<0?-openingBalance:0;
   final closingBalance=openingBalance+periodMovement;
   final closingDebt=closingBalance<0?-closingBalance:0;
-  return (closingDebt-openingDebt).clamp(0,1<<62);
+  return (closingDebt-openingDebt).clamp(0,1<<62).toInt();
  }
  static int partyDebtBeforePeriod(Iterable<Map<String,Object?>> rows,DateTime from){final start=DateTime(from.year,from.month,from.day);var balance=0;for(final row in rows){final date=DateTime.tryParse('${row['date']??''}');if(date==null||!date.isBefore(start))continue;balance+=(row['signed_amount'] as num?)?.round()??0;}return balance<0?-balance:0;}
  static int totalDebtToDeduct({required bool deductDebt,required int generalPeriodDebt,required int generalPreviousDebt,required int partnerPeriodDebt,required int partnerPreviousDebt,required bool includePreviousDebt})=>!deductDebt?0:generalPeriodDebt+partnerPeriodDebt+(includePreviousDebt?generalPreviousDebt+partnerPreviousDebt:0);
