@@ -129,7 +129,7 @@ class SmartQueueService {
       minutes=main.fold(0,(v,x)=>v+((x['last_minutes'] as num?)?.toInt()??0));
     } else {
       for(;index<rows.length;index++) {
-        final row=rows[index], duration=((row['last_minutes'] as num?)?.toInt()??0).clamp(0,100000);
+        final row=rows[index], duration=((row['last_minutes'] as num?)?.toInt()??0).clamp(0,100000).toInt();
         if(duration>0 && minutes+duration>540) break;
         main.add(row); minutes+=duration;
         if(minutes>=540){index++;break;}
