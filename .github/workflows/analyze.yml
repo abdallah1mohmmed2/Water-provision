@@ -67,7 +67,7 @@ jobs:
         run: flutter test test/solar_operating_hours_test.dart
 
       - name: Run accounting calculation and balance unit tests (اختبارات الحسابات والأرصدة)
-        run: flutter test test/calculations_test.dart test/general_account_balance_test.dart test/global_financial_report_math_test.dart
+        run: flutter test test/calculations_test.dart test/general_account_balance_test.dart test/global_financial_report_math_test.dart test/global_financial_report_debt_test.dart
 
       - name: Test party entitlement start dates
         run: flutter test test/party_entitlement_date_test.dart
