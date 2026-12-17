@@ -110,8 +110,8 @@ class SmartQueueService {
       await repository.db.update(
         'smart_queue_entries',
         {'enabled':0,'updated_at':AppClock.now().toIso8601String()},
-        where:'station_id=? AND party_type=? AND auto_managed=1',
-        whereArgs:[station,partyType],
+        'station_id=? AND party_type=? AND auto_managed=1',
+        [station,partyType],
       );
     }
   }
