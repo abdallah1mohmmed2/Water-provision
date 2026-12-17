@@ -9,6 +9,13 @@ void main() {
       expect(GlobalFinancialReportService.inclusiveEndExclusive(null, now: DateTime(2026, 11, 28, 23, 59)), DateTime(2026, 11, 29));
     });
 
+    test('period debt includes manual debts dated inside the selected period', () {
+      expect(GlobalFinancialReportService.periodDebtTotal(
+        irrigationDebts: [100000, 50000],
+        manualDebts: [25000, 10000],
+      ), 185000);
+    });
+
     test('period-only debt excludes the previous balance while combined mode includes it', () {
       expect(GlobalFinancialReportService.debtForMode(periodDebt: 120000, previousDebt: 45000, includePreviousDebt: false), 120000);
       expect(GlobalFinancialReportService.debtForMode(periodDebt: 120000, previousDebt: 45000, includePreviousDebt: true), 165000);
