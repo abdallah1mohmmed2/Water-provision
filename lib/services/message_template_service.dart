@@ -69,7 +69,7 @@ class MessageTemplateService {
 
   static List<String> availableFields(String key, {String? systemType}) => [
     ...(fields[key] ?? const <String>[]),
-    if (key == irrigationKey && _dieselCapable(systemType)) ...dieselFields,
+    if ((key == irrigationKey || key == quickIrrigationKey) && _dieselCapable(systemType)) ...dieselFields,
   ];
 
   static String defaultFor(String key, {String? systemType}) {
@@ -131,7 +131,7 @@ class MessageTemplateService {
     }
     final fuelSelected = dieselSourceSelected ?? systemType == 'diesel';
     // Remove fuel-specific rows for solar-only operation and hybrid solar source.
-    if (key == irrigationKey && !fuelSelected) {
+    if ((key == irrigationKey || key == quickIrrigationKey) && !fuelSelected) {
       template = template.split('\n').where((line) {
         final tokens = RegExp(r'\{([^{}]+)\}').allMatches(line).map((m) => m.group(1)!.trim()).toList();
         return !tokens.any(dieselFields.contains);
@@ -139,13 +139,13 @@ class MessageTemplateService {
     }
     // Backfill the cloud-duration field in previously customized templates.
     // Keep an explicitly empty template disabled.
-    if (key == irrigationKey && template.trim().isNotEmpty &&
+    if ((key == irrigationKey || key == quickIrrigationKey) && template.trim().isNotEmpty &&
         !template.contains('{مدة خصم الغيم}')) {
       template = '$template${String.fromCharCode(10)}مدة خصم الغيم: {مدة خصم الغيم}';
     }
     // Backfill newly introduced fuel fields for older saved templates.
     // Preserve explicitly empty templates; those are intentionally disabled.
-    if (key == irrigationKey && fuelSelected && template.trim().isNotEmpty &&
+    if ((key == irrigationKey || key == quickIrrigationKey) && fuelSelected && template.trim().isNotEmpty &&
         dieselFields.take(3).any((field) => !template.contains('{$field}'))) {
       final newline = String.fromCharCode(10);
       final lines = template.split(newline).where((line) {
