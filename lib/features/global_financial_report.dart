@@ -120,7 +120,26 @@ class GlobalFinancialReportService {
   final cfg=await repo.settings();final nf=NumberFormat('#,##0');String money(Object? x)=>nf.format(x is num?x:0);
   final period='الفترة: ${d.from==null?'من البداية':DateFormat('yyyy/MM/dd').format(d.from!)} إلى ${d.to==null?'حتى الآن':DateFormat('yyyy/MM/dd').format(d.to!)}';
   final partnerProfitBefore=d.partners.fold<int>(0,(sum,row)=>sum+n(row['share_amount']));final partnerProfitAfter=d.partners.fold<int>(0,(sum,row)=>sum+n(row['share_after_debt']));
-  final boxes=<StatBoxData>[StatBoxData(number:'1',title:'إيراد السقايات',value:money(d.revenue)+' ريال'),StatBoxData(number:'2',title:'القبوضات الفعلية',value:money(d.collections)+' ريال'),StatBoxData(number:'3',title:'مصروفات المحطة',value:money(d.expenses)+' ريال'),StatBoxData(number:'4',title:'مستحقات العمال خلال الفترة',value:money(d.workerEntitlements)+' ريال'),StatBoxData(number:'5',title:d.net<0?'العجز بعد المصروفات':'الصافي القابل للتوزيع',value:money(d.net)+' ريال',isLarge:true,isBlueTint:true),StatBoxData(number:'6',title:'أرصدة المستفيدين عند نهاية الفترة',value:money(d.receivable)+' ريال'),StatBoxData(number:'7',title:'سحبيات الشركاء (خارج مصروفات المحطة)',value:money(d.partnerWithdrawals)+' ريال')];if(d.deductDebt&&d.includePreviousDebt){boxes.add(StatBoxData(number:'8',title:'المسلمات من مديونية المستفيدين السابقة (تقديري)',value:money(d.previousDebtCollected)+' ريال'));];if(d.deductDebt){boxes.addAll([StatBoxData(number:'9',title:'أرباح الشركاء قبل خصم الدين',value:money(partnerProfitBefore)+' ريال'),StatBoxData(number:'10',title:'إجمالي الدين المحتسب',value:money(d.debtToDeduct)+' ريال'),StatBoxData(number:'11',title:'المسلمات خلال الفترة',value:money(d.collections)+' ريال'),StatBoxData(number:'12',title:'أرباح الشركاء بعد خصم الدين',value:money(partnerProfitAfter)+' ريال',isLarge:true,isBlueTint:true)]);}
+  final boxes=<StatBoxData>[
+   StatBoxData(number:'1',title:'إيراد السقايات',value:money(d.revenue)+' ريال'),
+   StatBoxData(number:'2',title:'القبوضات الفعلية',value:money(d.collections)+' ريال'),
+   StatBoxData(number:'3',title:'مصروفات المحطة',value:money(d.expenses)+' ريال'),
+   StatBoxData(number:'4',title:'مستحقات العمال خلال الفترة',value:money(d.workerEntitlements)+' ريال'),
+   StatBoxData(number:'5',title:d.net<0?'العجز بعد المصروفات':'الصافي القابل للتوزيع',value:money(d.net)+' ريال',isLarge:true,isBlueTint:true),
+   StatBoxData(number:'6',title:'أرصدة المستفيدين عند نهاية الفترة',value:money(d.receivable)+' ريال'),
+   StatBoxData(number:'7',title:'سحبيات الشركاء (خارج مصروفات المحطة)',value:money(d.partnerWithdrawals)+' ريال'),
+  ];
+  if(d.deductDebt&&d.includePreviousDebt){
+   boxes.add(StatBoxData(number:'8',title:'المسلمات من مديونية المستفيدين السابقة (تقديري)',value:money(d.previousDebtCollected)+' ريال'));
+  }
+  if(d.deductDebt){
+   boxes.addAll([
+    StatBoxData(number:'9',title:'أرباح الشركاء قبل خصم الدين',value:money(partnerProfitBefore)+' ريال'),
+    StatBoxData(number:'10',title:'إجمالي الدين المحتسب',value:money(d.debtToDeduct)+' ريال'),
+    StatBoxData(number:'11',title:'المسلمات خلال الفترة',value:money(d.collections)+' ريال'),
+    StatBoxData(number:'12',title:'أرباح الشركاء بعد خصم الدين',value:money(partnerProfitAfter)+' ريال',isLarge:true,isBlueTint:true),
+   ]);
+  }
   final beneficiaryRows=d.beneficiaries.map((r)=>['${r['name']}',money(r['irrigation_total']),hoursFromMinutes(n(r['irrigation_minutes'])) ,money(r['collections']),beneficiaryBalanceLabel(n(r['closing_balance']),money)]).toList();
   final partnerRows=d.partners.map((r)=>['${r['name']}','${r['ownership_mode']=='percentage'?'نسبة':'حصص'} • ${money(r['weight'])}',((r['ratio'] as num)*100).toStringAsFixed(2),money(r['share_amount']),if(d.deductDebt)money(r['debt_share']),if(d.deductDebt)money(r['share_amount']),if(d.deductDebt)money(r['share_after_debt']),money(r['withdrawals']),_partnerBalanceLabel(n(r['closing_balance']),money)]).toList();
   final expensePdfRows=<List<String>>[for(final r in d.expenseRows)['${r['date']??''}','${r['category']??r['expense_system_type']??'عام'}','${r['title']??''}','${r['party_name']??''}',money(r['amount']),'${r['notes']??''}'],['الإجمالي','','','',money(d.expenses),'']];
