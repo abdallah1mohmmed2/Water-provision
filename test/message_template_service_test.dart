@@ -266,7 +266,8 @@ void main() {
       expect('رصيد الديزل السابق:'.allMatches(message).length, 1);
       expect('الديزل المستهلك:'.allMatches(message).length, 1);
       expect('رصيد الديزل المتبقي:'.allMatches(message).length, 1);
-      expect('مدة خصم الغيم:'.allMatches(message).length, 1);
+      expect('خصم الغيم:'.allMatches(message).length, 1);
+      expect(message, contains('خصم الغيم: —'));
       expect(message, contains('الديزل المستهلك: 9 لتر - خصم الغيم: —'));
     });
   });
