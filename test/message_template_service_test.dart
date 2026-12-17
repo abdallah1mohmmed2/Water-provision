@@ -165,6 +165,31 @@ void main() {
       expect(message, isNot(contains('{')));
     });
 
+    test('quick irrigation templates support diesel fields and hybrid source selection', () {
+      const key = MessageTemplateService.quickIrrigationKey;
+      const template = 'سريعة: {اسم العميل}\\nالديزل: {الديزل المستهلك}\\nخصم الغيم: {مدة خصم الغيم}';
+      final values = const {
+        'اسم العميل': 'أحمد',
+        'الديزل المستهلك': '8 لتر',
+        'مدة خصم الغيم': '12 دقيقة',
+      };
+      final diesel = MessageTemplateService.render(
+        template, key, values,
+        systemType: 'equivalent_hybrid',
+        dieselSourceSelected: true,
+      );
+      expect(diesel, contains('8 لتر'));
+      expect(diesel, contains('12 دقيقة'));
+      final solar = MessageTemplateService.render(
+        template, key, values,
+        systemType: 'equivalent_hybrid',
+        dieselSourceSelected: false,
+      );
+      expect(solar, isNot(contains('8 لتر')));
+      expect(MessageTemplateService.availableFields(key, systemType: 'diesel'),
+          contains('الديزل المستهلك'));
+    });
+
     test('default Arabic labels distinguish irrigation amount from account balance', () {
       final quick = MessageTemplateService.defaultFor(MessageTemplateService.quickIrrigationKey);
       final irrigation = MessageTemplateService.defaultFor(MessageTemplateService.irrigationKey);
