@@ -143,6 +143,30 @@ class MessageTemplateService {
         !template.contains('{مدة خصم الغيم}')) {
       template = '$template${String.fromCharCode(10)}مدة خصم الغيم: {مدة خصم الغيم}';
     }
+    // Normalize only known shorthand labels in legacy fuel rows.
+    // Keep the user's row content and any other placeholders on that same line.
+    if ((key == irrigationKey || key == quickIrrigationKey) && fuelSelected && template.trim().isNotEmpty) {
+      const legacyFuelLabels = <String, List<String>>{
+        'رصيد الديزل السابق': ['السابق', 'رصيد سابق', 'رصيد الديزل'],
+        'الديزل المستهلك': ['المستهلك', 'استهلاك الديزل', 'المستهلك من الديزل'],
+        'رصيد الديزل المتبقي': ['المتبقي', 'الرصيد المتبقي', 'رصيد متبقٍ'],
+      };
+      final normalizedLines = template.split('\\n').map((line) {
+        for (final entry in legacyFuelLabels.entries) {
+          if (!line.contains('{\u0024{entry.key}}')) continue;
+          final trimmed = line.trimLeft();
+          final indent = line.substring(0, line.length - trimmed.length);
+          for (final legacyLabel in entry.value) {
+            final prefix = '$legacyLabel:';
+            if (trimmed.startsWith(prefix)) {
+              return '$indent${entry.key}: ${trimmed.substring(prefix.length).trimLeft()}';
+            }
+          }
+        }
+        return line;
+      }).toList();
+      template = normalizedLines.join('\\n');
+    }
     // Backfill newly introduced fuel fields for older saved templates.
     // Preserve explicitly empty templates; those are intentionally disabled.
     if ((key == irrigationKey || key == quickIrrigationKey) && fuelSelected && template.trim().isNotEmpty) {
