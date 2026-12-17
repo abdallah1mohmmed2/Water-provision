@@ -55,18 +55,17 @@ class BeneficiaryIrrigationMessageService {
     final paid = (row['paid_amount'] as num).round();
     // Messages to workers/partners must not expose unpaid wages or profit
     // allocations. Their message balance is an operational-only projection.
-    final balance = partyType == 'beneficiary'
-        ? ((await repo.accounting.beneficiaryBalance(partyId))['balance'] ?? 0)
-        : await repo.accounting.partyOperationalMessageBalance(
-            partyType: partyType, partyId: partyId);
-    // Reconstruct the balance immediately before this saved irrigation.
-    // Only its unpaid amount changes the party balance: total - paid.
-    // Beneficiary convention: positive means due (subtract irrigation debit).
-    // Worker/partner message convention: irrigation debit is negative (add it back).
+    // Rebuild the balance from transactions strictly before the irrigation's
+    // original start timestamp. Never derive an old balance from today's total.
     final irrigationOutstanding = total - paid;
     final previousBalance = partyType == 'beneficiary'
-        ? balance - irrigationOutstanding
-        : balance + irrigationOutstanding;
+        ? await repo.accounting.beneficiaryBalanceAsOf(partyId, start)
+        : await repo.accounting.partyOperationalMessageBalance(
+            partyType: partyType, partyId: partyId, before: start);
+    // Apply only this irrigation's unpaid amount to show the balance at its time.
+    final balance = partyType == 'beneficiary'
+        ? previousBalance + irrigationOutstanding
+        : previousBalance - irrigationOutstanding;
     final fuel = await IrrigationMessageFuelService(repo).forIrrigation(irrigationId);
     final settings = await repo.settings();
     final isQuick = (row['is_quick'] as num?)?.toInt() == 1;
