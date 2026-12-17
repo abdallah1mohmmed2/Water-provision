@@ -3733,6 +3733,20 @@ class AccountingService {
     return balance;
   }
   Future<int> beneficiaryBalanceAsOf(int id, DateTime before) async {
+    // Prefer the dated subledger in the general ledger: reversal entries are
+    // dated when the reversal happened, so a later cancellation cannot rewrite
+    // the balance that existed before this irrigation.
+    final ledger = await database.query(
+      "SELECT COUNT(jl.id) entry_count,COALESCE(SUM(jl.debit-jl.credit),0) balance "
+      "FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id "
+      "JOIN accounts a ON a.id=jl.account_id "
+      "WHERE je.status='posted' AND je.date<? AND a.code='1200' AND jl.beneficiary_id=?",
+      args: [before.toIso8601String(), id],
+    );
+    if (((ledger.first['entry_count'] as num?)?.toInt() ?? 0) > 0) {
+      return (ledger.first['balance'] as num?)?.round() ?? 0;
+    }
+    // Compatibility for legacy beneficiaries without posted journal lines.
     final r = await database.query(
       "SELECT ${BalanceSql.beneficiaryAsOf('b', before)} balance FROM beneficiaries b WHERE b.id=?",
       args: [id],
