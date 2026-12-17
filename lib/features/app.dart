@@ -16280,6 +16280,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
       final debtData = debtMode == null ? null : await GlobalFinancialReportService(widget.r).load(from:from,to:to,includePreviousDebt:debtMode==true);
       final debtByPartner = <int,Map<String,Object?>>{if(debtData!=null) for(final row in debtData.partners)(row['id'] as num).toInt():row};
 
+      String amountText(Object? value) => NumberFormat('#,##0').format((value as num?)?.round() ?? 0);
       final tableRows = <List<String>>[];
       var totalPartnerIncome = 0;
       var totalPartnerWithdrawals = 0;
@@ -16315,8 +16316,6 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         ]);
       }
 
-      String amountText(Object? value) =>
-          NumberFormat('#,##0').format((value as num?)?.round() ?? 0);
       final now = AppClock.now();
       await OfficialReportTemplate.preview(
         rightHeader1: stationName,
@@ -16338,7 +16337,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
             StatBoxData(number: '8',title:'أرباح الشركاء قبل خصم الدين',value:amountText(partners.fold<int>(0,(sum,p)=>sum+_n(p['net_amount'])))),
             StatBoxData(number: '9',title:'إجمالي الدين المحتسب',value:amountText(debtData.debtToDeduct),isBlueTint:true),
             StatBoxData(number: '10',title:'المسلمات خلال الفترة',value:amountText(debtData.collections)),
-            StatBoxData(number: '11',title:'المسلمات من الدين السابق',value:amountText(debtData.previousDebtCollected),isBlueTint:true),
+            if(debtMode==true) StatBoxData(number: '11',title:'المسلمات من الدين السابق',value:amountText(debtData.previousDebtCollected),isBlueTint:true),
             StatBoxData(number: '12',title:'أرباح الشركاء بعد خصم الدين',value:amountText(partners.fold<int>(0,(sum,p)=>sum+_n(p['net_amount'])-_n(debtByPartner[(p['id'] as num).toInt()]?['debt_share']))),isLarge:true),
           ],
         ],
@@ -16541,7 +16540,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
               _kpi('أرباح الشركاء قبل خصم الدين',_money(partnerProfitBefore),Icons.account_balance_wallet_rounded,_reportGreen),
               _kpi('إجمالي الدين المحتسب',_money(debtToDeduct),Icons.money_off_rounded,_reportOrange),
               _kpi('المسلمات خلال الفترة',_money(periodCollections),Icons.payments_rounded,_reportGreen),
-              _kpi('المسلمات من الدين السابق',_money(previousDebtCollected),Icons.history_rounded,_reportOliveDark),
+              if(debtMode==true) _kpi('المسلمات من الدين السابق',_money(previousDebtCollected),Icons.history_rounded,_reportOliveDark),
               _kpi('أرباح الشركاء بعد خصم الدين',_money(partnerProfitAfter),Icons.account_balance_rounded,_reportGreen),
             ],
             _kpi('الحسابات الشخصية للشركاء','${partners.length}',Icons.account_tree_rounded,_reportOrange),
