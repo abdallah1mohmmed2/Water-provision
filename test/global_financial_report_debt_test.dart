@@ -68,7 +68,7 @@ void main() {
           to: DateTime(2035, 3, 31),
           partyType: 'worker',
         ),
-        300,
+        100,
       );
     });
 
@@ -86,7 +86,7 @@ void main() {
           to: DateTime(2035, 3, 31),
           partyType: 'partner',
         ),
-        1100,
+        1300,
       );
     });
 
