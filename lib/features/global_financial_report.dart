@@ -16,7 +16,7 @@ class GlobalFinancialReportService {
  static int totalReceivable(Iterable<int> balances)=>balances.fold<int>(0,(sum,b)=>sum+(b>0?b:0));
  static int periodDebtTotal({required Iterable<int> irrigationDebts,required Iterable<int> manualDebts})=>irrigationDebts.fold<int>(0,(sum,v)=>sum+v)+manualDebts.fold<int>(0,(sum,v)=>sum+v);
  static int debtForMode({required int periodDebt,required int previousDebt,required bool includePreviousDebt})=>periodDebt+(includePreviousDebt?previousDebt:0);
- static int partyDebtInPeriod(Iterable<Map<String,Object?>> rows,{DateTime? from,DateTime? to,required String partyType}){
+ static int partyDebtInPeriod(Iterable<Map<String,Object?>> rows,{DateTime? from,DateTime? to,}){
   final start=from==null?null:DateTime(from.year,from.month,from.day);
   final end=to==null?null:DateTime(to.year,to.month,to.day+1);
   var openingBalance=0,periodMovement=0;
@@ -96,12 +96,12 @@ class GlobalFinancialReportService {
  final partnerPeriodDebtForId=<int,int>{},partnerPreviousDebtForId=<int,int>{};
  for(final worker in workers){
   final history=await repo.workerTransactions((worker['id'] as num).toInt());
-  workerPeriodDebt+=partyDebtInPeriod(history,from:from,to:to,partyType:'worker');
+  workerPeriodDebt+=partyDebtInPeriod(history,from:from,to:to);
   if(from!=null)workerPreviousDebt+=partyDebtBeforePeriod(history,from);
  }
  for(final partner in ps){
   final history=await repo.partnerTransactions((partner['id'] as num).toInt());
-  final period=partyDebtInPeriod(history,from:from,to:to,partyType:'partner');
+  final period=partyDebtInPeriod(history,from:from,to:to);
   final previous=from==null?0:partyDebtBeforePeriod(history,from);
   partnerPeriodDebtForId[(partner['id'] as num).toInt()]=period;
   partnerPreviousDebtForId[(partner['id'] as num).toInt()]=previous;
