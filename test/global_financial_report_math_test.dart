@@ -9,6 +9,16 @@ void main() {
       expect(GlobalFinancialReportService.inclusiveEndExclusive(null, now: DateTime(2026, 11, 28, 23, 59)), DateTime(2026, 11, 29));
     });
 
+    test('period-only debt excludes the previous balance while combined mode includes it', () {
+      expect(GlobalFinancialReportService.debtForMode(periodDebt: 120000, previousDebt: 45000, includePreviousDebt: false), 120000);
+      expect(GlobalFinancialReportService.debtForMode(periodDebt: 120000, previousDebt: 45000, includePreviousDebt: true), 165000);
+    });
+
+    test('profit after debt can be negative when the allocated debt exceeds profit', () {
+      expect(GlobalFinancialReportService.profitAfterDebt(80000, 30000), 50000);
+      expect(GlobalFinancialReportService.profitAfterDebt(20000, 35000), -15000);
+    });
+
     test('net is collections minus period expenses, not irrigation revenue', () {
       expect(GlobalFinancialReportService.netDistributable(500000, 50000), 450000);
       expect(GlobalFinancialReportService.netDistributable(10000, 12000), -2000);
