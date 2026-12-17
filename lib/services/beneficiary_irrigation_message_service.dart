@@ -69,20 +69,33 @@ class BeneficiaryIrrigationMessageService {
         : balance + irrigationOutstanding;
     final fuel = await IrrigationMessageFuelService(repo).forIrrigation(irrigationId);
     final settings = await repo.settings();
+    final isQuick = (row['is_quick'] as num?)?.toInt() == 1;
+    final templateKey = isQuick
+        ? MessageTemplateService.quickIrrigationKey
+        : MessageTemplateService.irrigationKey;
+    final minutes = (row['minutes'] as num?)?.toInt() ?? end.difference(start).inMinutes;
+    final hourlyRate = (row['agreed_hourly_rate_snapshot'] as num?)?.toInt() ?? 0;
+    final hybridDieselSelected = row['system_type'] == 'equivalent_hybrid' &&
+        row['hybrid_source'] == 'diesel';
+    final dieselSourceSelected = row['system_type'] == 'diesel' || hybridDieselSelected;
     String money(int amount) => '$amount ريال';
     String partyBalanceText(int amount) => amount == 0
         ? 'متوازن (0 ريال)'
         : '${amount > 0 ? 'له' : 'عليه'} ${amount.abs()} ريال';
     final text = MessageTemplateService.render(
-      settings[MessageTemplateService.irrigationKey],
-      MessageTemplateService.irrigationKey,
+      settings[templateKey],
+      templateKey,
       {
         'اسم العميل': '${owner['name']}',
         'تاريخ السقاية': DateFormat('yyyy/MM/dd').format(start),
-        'وقت البداية': MessageTime.time(start),
-        'وقت النهاية': MessageTime.time(end),
-        'إجمالي الدقائق': '${row['minutes']}',
-        'مدة خصم الغيم': '${((row['cloud_minutes'] as num?)?.toInt() ?? 0)} دقيقة',
+        'مدة السقاية': '${minutes ~/ 60} ساعة و${minutes % 60} دقيقة',
+        'سعر الساعة': money(hourlyRate),
+        if (!isQuick) 'وقت البداية': MessageTime.time(start),
+        if (!isQuick) 'وقت النهاية': MessageTime.time(end),
+        'إجمالي الدقائق': '$minutes',
+        'مدة خصم الغيم': ((row['cloud_minutes'] as num?)?.toInt() ?? 0) > 0
+            ? '${(row['cloud_minutes'] as num).toInt()} دقيقة'
+            : 'لا يوجد خصم',
         'قيمة السقاية': money(total),
         'المبلغ المدفوع': money(paid),
         'المتبقي من السقاية': money(total - paid),
@@ -94,6 +107,7 @@ class BeneficiaryIrrigationMessageService {
         ...fuel,
       },
       systemType: '${row['system_type']}',
+      dieselSourceSelected: dieselSourceSelected,
       partyType: partyType,
     );
     // Recheck status/ownership/actor after asynchronous reads, before presenting.
