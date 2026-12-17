@@ -60,7 +60,7 @@ class SmartQueueService {
          (SELECT i.minutes FROM irrigations i WHERE i.party_type=? AND i.$col=q.party_id AND i.status!='cancelled' ORDER BY i.start_datetime DESC,i.id DESC LIMIT 1) last_minutes
         FROM smart_queue_entries q JOIN $table p ON p.id=q.party_id
         WHERE q.station_id=? AND q.party_type=? AND $active ${disabled?'':'AND q.enabled=1'}
-          ${includeServedToday?'':'AND (q.last_served_at IS NULL OR date(q.last_served_at)<date(?))'}
+          ${includeServedToday?'':disabled?'AND (q.enabled=0 OR q.last_served_at IS NULL OR date(q.last_served_at)<date(?))':'AND (q.last_served_at IS NULL OR date(q.last_served_at)<date(?))'}
         ORDER BY q.position,q.id
       ''',[type,type,station,type,if(!includeServedToday) DateTime.now().toIso8601String().substring(0,10)]));
     }
