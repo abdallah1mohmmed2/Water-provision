@@ -69,6 +69,7 @@ import '../services/sync_coordinator.dart';
 import 'sync_connection_panel.dart';
 import '../services/message_template_service.dart';
 import 'general_accounts_page.dart';
+import 'smart_queue_page.dart';
 import 'reconciliation_page.dart';
 
 const MethodChannel _floatingBubbleChannel = MethodChannel('saqia/floating_bubble');
@@ -9150,6 +9151,15 @@ class _QueueState extends State<QueueBookingPage> {
           icon: const Icon(Icons.refresh_rounded),
           label: const Text('تحديث'),
         ),
+        if (!isBookingMode)
+          OutlinedButton.icon(
+            onPressed: () => Navigator.push(
+              c,
+              MaterialPageRoute(builder: (_) => SmartQueuePage(widget.r, manager: widget.manager)),
+            ),
+            icon: const Icon(Icons.auto_awesome_motion_rounded),
+            label: const Text('الدور الذكي'),
+          ),
         if (isBookingMode)
           FilledButton.icon(
             onPressed: book,
@@ -18972,6 +18982,9 @@ class _SettingsState extends State<SettingsPage> {
               setTile('financial_year_start', 'بداية السنة المالية (شهر-يوم)'),
               setTile('min_wait_days', 'الحد الأدنى لأيام الانتظار', true),
               boolTile('manager_override_required', 'اشتراط تجاوز المدير'),
+              boolTile('smart_queue_auto_workers', 'إضافة العمال تلقائيًا إلى الدور'),
+              boolTile('smart_queue_auto_partners', 'إضافة الشركاء تلقائيًا إلى الدور'),
+              boolTile('smart_queue_nine_hour_limit', 'تقييد قائمة المشاركة بتسع ساعات', defaultValue: true),
               dropdownTile('absence_policy', 'سياسة الغياب', const [
                 MapEntry('keep_order', 'إبقاء الدور'),
                 MapEntry('postpone', 'نقل لآخر الدور'),

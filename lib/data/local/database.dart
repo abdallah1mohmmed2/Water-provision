@@ -100,7 +100,7 @@ class AppDatabase {
     final path = p.join(dir, 'saqia_station_v2.db');
     return openDatabase(
       path,
-      version: 51,
+      version: 52,
       // المفاتيح الأجنبية تُعطَّل أثناء الإنشاء/الترقية لأن SQLite لا يسمح بتغيير
       // PRAGMA foreign_keys داخل معاملة الترقية، وتُفعَّل في onOpen بعد انتهائها.
       onConfigure: (d) async => d.execute('PRAGMA foreign_keys=OFF'),
@@ -118,6 +118,7 @@ class AppDatabase {
         await _ensurePartyEntitlementStartDateSchema(d);
         await _ensurePartnerHourlyRateSchema(d);
         await _ensureExpenseCategorySchema(d);
+        await _ensureSmartQueueSchema(d);
         await GlobalIdentity.ensure(d);
       },
     );
@@ -188,6 +189,25 @@ class AppDatabase {
     await d.execute('CREATE INDEX IF NOT EXISTS idx_expense_categories_station_active ON expense_categories(station_id,active,name)');
     await d.execute('DROP INDEX IF EXISTS idx_expense_daily_accrual_unique');
     await d.execute("CREATE UNIQUE INDEX idx_expense_daily_accrual_unique ON expenses(station_id,category_id,accrual_date) WHERE category_id IS NOT NULL AND accrual_date IS NOT NULL AND status='posted'");
+  }
+
+  Future<void> _ensureSmartQueueSchema(DatabaseExecutor d) async {
+    await d.execute('''
+      CREATE TABLE IF NOT EXISTS smart_queue_entries (
+        id INTEGER PRIMARY KEY,
+        station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
+        party_type TEXT NOT NULL CHECK(party_type IN ('beneficiary','worker','partner')),
+        party_id INTEGER NOT NULL,
+        position INTEGER NOT NULL DEFAULT 0,
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+        manual_order INTEGER NOT NULL DEFAULT 0 CHECK(manual_order IN (0,1)),
+        last_served_at TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE(station_id,party_type,party_id)
+      )
+    ''');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_station_order ON smart_queue_entries(station_id,enabled,position,id)');
   }
 
   Future<void> _ensurePaymentMethodTransferSchema(Database d) async {
@@ -302,6 +322,7 @@ class AppDatabase {
     await _ensureQuickIrrigationSchema(d);
     await _ensureExpenseCategorySchema(d);
     await _ensurePaymentMethodTransferSchema(d);
+    await _ensureSmartQueueSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await d.execute('CREATE TABLE IF NOT EXISTS station_settings (station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE, key TEXT NOT NULL, value TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY(station_id,key))');
@@ -320,6 +341,7 @@ class AppDatabase {
     await _ensureQuickIrrigationSchema(d);
     await _ensureExpenseCategorySchema(d);
     await _ensurePaymentMethodTransferSchema(d);
+    await _ensureSmartQueueSchema(d);
     await d.execute('CREATE TABLE IF NOT EXISTS downtime_records (id INTEGER PRIMARY KEY, station_id INTEGER NOT NULL REFERENCES stations(id), start_datetime TEXT NOT NULL, end_datetime TEXT NOT NULL, notes TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_downtime_station_start ON downtime_records(station_id,start_datetime,id)');
     await _ensureSyncSchema(d);

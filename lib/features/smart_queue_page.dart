@@ -1,0 +1,246 @@
+import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../data/repositories/repositories.dart';
+
+class SmartQueueService {
+  SmartQueueService(this.repository);
+  final StationRepository repository;
+  Future<int> _station() => repository.accounting.currentStationId();
+
+  Future<List<Map<String,Object?>>> _parties(int station, String type) async {
+    final table = switch(type) {'beneficiary'=>'beneficiaries','worker'=>'workers',_=>'partners'};
+    final col = switch(type) {'beneficiary'=>'beneficiary_id','worker'=>'worker_id',_=>'partner_id'};
+    final active = type=='beneficiary' ? "status='active'" : 'active=1';
+    return repository.db.rawQuery('''
+      SELECT p.id,p.name,
+       (SELECT i.start_datetime FROM irrigations i WHERE i.party_type=? AND i.$col=p.id AND i.status!='cancelled' ORDER BY i.start_datetime DESC,i.id DESC LIMIT 1) last_served_at,
+       (SELECT i.minutes FROM irrigations i WHERE i.party_type=? AND i.$col=p.id AND i.status!='cancelled' ORDER BY i.start_datetime DESC,i.id DESC LIMIT 1) last_minutes
+      FROM $table p WHERE p.station_id=? AND $active
+    ''',[type,type,station]);
+  }
+
+  Future<void> syncAutomatic() async {
+    final station=await _station(), settings=await repository.settings();
+    final candidates=<Map<String,Object?>>[];
+    for(final type in ['beneficiary', if(settings['smart_queue_auto_workers']=='true') 'worker', if(settings['smart_queue_auto_partners']=='true') 'partner']) {
+      candidates.addAll((await _parties(station,type)).map((x)=>{...x,'party_type':type}));
+    }
+    candidates.sort((a,b) {
+      final ad=DateTime.tryParse('${a['last_served_at']??''}'), bd=DateTime.tryParse('${b['last_served_at']??''}');
+      if(ad==null && bd==null) return 0;
+      if(ad==null) return -1;
+      if(bd==null) return 1;
+      return ad.compareTo(bd);
+    });
+    await repository.db.transaction((tx) async {
+      var pos=((await tx.rawQuery('SELECT COALESCE(MAX(position),0) n FROM smart_queue_entries WHERE station_id=?',[station])).first['n'] as num).toInt();
+      for(final p in candidates) {
+        final type='${p['party_type']}', id=(p['id'] as num).toInt();
+        final found=await tx.query('smart_queue_entries',columns:['id'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,id],limit:1);
+        if(found.isNotEmpty) continue;
+        await tx.insert('smart_queue_entries',{
+          'station_id':station,'party_type':type,'party_id':id,'position':++pos,
+          'enabled':1,'manual_order':0,'last_served_at':p['last_served_at'],
+          'created_at':DateTime.now().toIso8601String(),'updated_at':DateTime.now().toIso8601String()
+        });
+      }
+    });
+  }
+
+  Future<List<Map<String,Object?>>> entries({bool disabled=false}) async {
+    await syncAutomatic();
+    final station=await _station(), out=<Map<String,Object?>>[];
+    for(final type in ['beneficiary','worker','partner']) {
+      final table=switch(type){'beneficiary'=>'beneficiaries','worker'=>'workers',_=>'partners'};
+      final col=switch(type){'beneficiary'=>'beneficiary_id','worker'=>'worker_id',_=>'partner_id'};
+      final active=type=='beneficiary'?"p.status='active'":'p.active=1';
+      out.addAll(await repository.db.rawQuery('''
+        SELECT q.*,p.name party_name,
+         (SELECT i.start_datetime FROM irrigations i WHERE i.party_type=? AND i.$col=q.party_id AND i.status!='cancelled' ORDER BY i.start_datetime DESC,i.id DESC LIMIT 1) latest_irrigation_at,
+         (SELECT i.minutes FROM irrigations i WHERE i.party_type=? AND i.$col=q.party_id AND i.status!='cancelled' ORDER BY i.start_datetime DESC,i.id DESC LIMIT 1) last_minutes
+        FROM smart_queue_entries q JOIN $table p ON p.id=q.party_id
+        WHERE q.station_id=? AND q.party_type=? AND $active ${disabled?'':'AND q.enabled=1'}
+        ORDER BY q.position,q.id
+      ''',[type,type,station,type]));
+    }
+    out.sort((a,b)=>(a['position'] as num).compareTo(b['position'] as num));
+    return out;
+  }
+
+  Future<List<Map<String,Object?>>> available() async {
+    final station=await _station(), out=<Map<String,Object?>>[];
+    for(final type in ['beneficiary','worker','partner']) {
+      for(final p in await _parties(station,type)) {
+        final found=await repository.db.query('smart_queue_entries',columns:['enabled'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,p['id']],limit:1);
+        out.add({...p,'party_type':type,'enabled':found.isNotEmpty && found.first['enabled']==1});
+      }
+    }
+    return out.where((x)=>x['enabled']!=true).toList();
+  }
+
+  Future<void> enable(String type,int partyId,bool value) async {
+    final station=await _station(), now=DateTime.now().toIso8601String();
+    await repository.db.transaction((tx) async {
+      final found=await tx.query('smart_queue_entries',columns:['id'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,partyId],limit:1);
+      if(found.isEmpty) {
+        final n=await tx.rawQuery('SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=?',[station]);
+        await tx.insert('smart_queue_entries',{'station_id':station,'party_type':type,'party_id':partyId,'position':(n.first['n'] as num).toInt(),'enabled':value?1:0,'manual_order':1,'created_at':now,'updated_at':now});
+      } else {
+        await tx.update('smart_queue_entries',{'enabled':value?1:0,'updated_at':now},where:'id=?',whereArgs:[found.first['id']]);
+        if(value) {
+          final n=await tx.rawQuery('SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=?',[station]);
+          await tx.update('smart_queue_entries',{'position':(n.first['n'] as num).toInt(),'manual_order':1},where:'id=?',whereArgs:[found.first['id']]);
+        }
+      }
+    });
+  }
+
+  Future<void> move(int id,int direction) async {
+    final station=await _station();
+    await repository.db.transaction((tx) async {
+      final rows=await tx.query('smart_queue_entries',where:'station_id=? AND enabled=1',whereArgs:[station],orderBy:'position,id');
+      final i=rows.indexWhere((x)=>x['id']==id), j=i+direction;
+      if(i<0 || j<0 || j>=rows.length) return;
+      await tx.update('smart_queue_entries',{'position':rows[j]['position'],'manual_order':1},where:'id=?',whereArgs:[rows[i]['id']]);
+      await tx.update('smart_queue_entries',{'position':rows[i]['position'],'manual_order':1},where:'id=?',whereArgs:[rows[j]['id']]);
+    });
+  }
+
+  Future<void> autoOrder() async {
+    final station=await _station(), rows=await entries();
+    rows.sort((a,b){
+      final ad=DateTime.tryParse('${a['latest_irrigation_at']??''}'),bd=DateTime.tryParse('${b['latest_irrigation_at']??''}');
+      if(ad==null && bd==null)return 0;if(ad==null)return -1;if(bd==null)return 1;return ad.compareTo(bd);
+    });
+    await repository.db.transaction((tx) async {
+      for(var i=0;i<rows.length;i++) {
+        await tx.update('smart_queue_entries',{'position':i+1,'manual_order':0},where:'id=? AND station_id=?',whereArgs:[rows[i]['id'],station]);
+      }
+    });
+  }
+
+  Future<Map<String,Object?>> plan() async {
+    final settings=await repository.settings(), cap=(settings['smart_queue_nine_hour_limit']??'true')=='true';
+    final rows=await entries(), main=<Map<String,Object?>>[], backup=<Map<String,Object?>>[];
+    var minutes=0, index=0, pastoral=0;
+    if(!cap) {
+      final n=rows.length>2?rows.length-2:rows.length;
+      main.addAll(rows.take(n)); backup.addAll(rows.skip(n).take(2));
+      minutes=main.fold(0,(v,x)=>v+((x['last_minutes'] as num?)?.toInt()??0));
+    } else {
+      for(;index<rows.length;index++) {
+        final row=rows[index], duration=((row['last_minutes'] as num?)?.toInt()??0).clamp(0,100000);
+        if(duration>0 && minutes+duration>540) break;
+        main.add(row); minutes+=duration;
+        if(minutes>=540){index++;break;}
+      }
+      if(minutes<540) {
+        pastoral=540-minutes;
+        main.add({'party_type':'pastoral','party_name':'الرعوي','last_minutes':pastoral,'position':main.length+1});
+        minutes=540;
+      }
+      backup.addAll(rows.skip(index).take(2));
+    }
+    return {'main':main,'backup':backup,'minutes':minutes,'pastoral':pastoral,'cap':cap};
+  }
+
+  static String duration(int m) {
+    final h=m~/60,r=m%60;
+    if(h==0)return '$r دقيقة'; if(r==0)return '$h ساعة'; return '$h ساعة و$r دقيقة';
+  }
+
+  static String message(Map<String,Object?> p) {
+    final main=p['main'] as List<Map<String,Object?>>, backup=p['backup'] as List<Map<String,Object?>>;
+    final lines=<String>['المسقّيون القادمون',''];
+    for(var i=0;i<main.length;i++){
+      final x=main[i], m=(x['last_minutes'] as num?)?.toInt()??0;
+      lines.add('${i+1}. ${x['party_name']}${m>0?' — ${duration(m)}':''}');
+    }
+    lines.add(''); lines.add('إجمالي الجدول: ${duration((p['minutes'] as num).toInt())}');
+    if(backup.isNotEmpty){lines.add('');lines.add('الاحتياط:');for(var i=0;i<backup.length;i++)lines.add('${i+1}. ${backup[i]['party_name']}');}
+    lines.add('');lines.add('المدد للتقدير وحساب عدد الأسماء فقط؛ مدة السقاية الفعلية يحددها المستخدم.');
+    return lines.join('\n');
+  }
+}
+
+class SmartQueuePage extends StatefulWidget {
+  const SmartQueuePage(this.repository,{required this.manager,super.key});
+  final StationRepository repository; final bool manager;
+  @override State<SmartQueuePage> createState()=>_SmartQueuePageState();
+}
+class _SmartQueuePageState extends State<SmartQueuePage>{
+  late final service=SmartQueueService(widget.repository);
+  List<Map<String,Object?>> rows=[]; bool loading=true,busy=false;
+  @override void initState(){super.initState();load();}
+  Future<void> load() async {
+    try{final x=await service.entries(disabled:true);if(mounted)setState(()=>{rows=x,loading=false});}
+    catch(e){if(mounted)setState(()=>loading=false);rethrow;}
+  }
+  Future<void> run(Future<void> Function() f) async {
+    if(busy)return;setState(()=>busy=true);
+    try{await f();await load();}
+    catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text('تعذر تنفيذ العملية: $e')));}
+    finally{if(mounted)setState(()=>busy=false);}
+  }
+  String typeName(String t)=>switch(t){'beneficiary'=>'مستفيد','worker'=>'عامل','partner'=>'شريك',_=>t};
+  Future<void> add() async {
+    final options=await service.available();if(!mounted)return;
+    final chosen=await showDialog<Map<String,Object?>>(context:context,builder:(d)=>SimpleDialog(
+      title:const Text('إضافة اسم إلى الدور'),
+      children:[for(final x in options)SimpleDialogOption(onPressed:()=>Navigator.pop(d,x),child:Text('${x['name']} • ${typeName('${x['party_type']}')}'))],
+    ));
+    if(chosen!=null)await run(()=>service.enable('${chosen['party_type']}',(chosen['id'] as num).toInt(),true));
+  }
+  Future<void> share() async {
+    final p=await service.plan();if(!mounted)return;final msg=SmartQueueService.message(p);
+    final yes=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(
+      title:const Text('معاينة الدور قبل المشاركة'),
+      content:SingleChildScrollView(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+        Text('الأسماء الأساسية: ${(p['main'] as List).length} • الاحتياط: ${(p['backup'] as List).length}'),
+        Text('الإجمالي: ${SmartQueueService.duration((p['minutes'] as num).toInt())}'),
+        const SizedBox(height:10),SelectableText(msg),
+        const SizedBox(height:8),const Text('سيفتح واتساب والنص جاهز؛ اختر المجموعة المخصصة واضغط إرسال.',style:TextStyle(fontSize:12)),
+      ])),
+      actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('إلغاء')),FilledButton.icon(onPressed:()=>Navigator.pop(d,true),icon:const Icon(Icons.chat),label:const Text('فتح واتساب'))],
+    ));
+    if(yes!=true||!mounted)return;
+    var opened=false;
+    try{opened=await launchUrl(Uri(scheme:'whatsapp',host:'send',queryParameters:{'text':msg}),mode:LaunchMode.externalApplication);}catch(_){}
+    if(!opened)opened=await launchUrl(Uri.https('wa.me','/',{'text':msg}),mode:LaunchMode.externalApplication);
+    if(!opened&&mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح واتساب. انسخ نص الرسالة وحاول مجددًا.')));
+  }
+  @override Widget build(BuildContext context){
+    final active=rows.where((x)=>x['enabled']==1).toList(), disabled=rows.where((x)=>x['enabled']!=1).toList();
+    return Scaffold(appBar:AppBar(title:const Text('الدور الذكي للمسقّيين'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),
+      body:loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(12),children:[
+        Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+          const Text('يُرتّب الدور حسب أقدم سقاية. لا يخرج الاسم من الدور إلا بعد تسجيل سقاية فعلية له. السقاية لشخص من خارج الدور لا تغيّر ترتيب الأسماء.'),
+          const SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[
+            if(widget.manager)OutlinedButton.icon(onPressed:busy?null:add,icon:const Icon(Icons.person_add),label:const Text('إضافة يدويًا')),
+            if(widget.manager)OutlinedButton.icon(onPressed:busy?null:()=>run(service.autoOrder),icon:const Icon(Icons.sort),label:const Text('ترتيب حسب آخر سقاية')),
+            FilledButton.icon(onPressed:busy?null:share,icon:const Icon(Icons.share),label:const Text('مشاركة عبر واتساب')),
+          ]),
+        ]))),
+        Card(child:Column(children:[
+          const ListTile(title:Text('ترتيب الدور الحالي',style:TextStyle(fontWeight:FontWeight.bold))),
+          if(active.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('لا توجد أسماء في الدور')),
+          for(var i=0;i<active.length;i++)ListTile(
+            leading:CircleAvatar(child:Text('${i+1}')),
+            title:Text('${active[i]['party_name']}'),
+            subtitle:Text('${typeName('${active[i]['party_type']}')} • آخر سقاية: ${active[i]['latest_irrigation_at']??'لم يسبق له السقي'} • مدة آخر سقاية: ${SmartQueueService.duration((active[i]['last_minutes'] as num?)?.toInt()??0)}'),
+            isThreeLine:true,
+            trailing:widget.manager?Wrap(spacing:0,children:[
+              IconButton(tooltip:'تقديم',onPressed:busy||i==0?null:()=>run(()=>service.move((active[i]['id'] as num).toInt(),-1)),icon:const Icon(Icons.arrow_upward)),
+              IconButton(tooltip:'تأخير',onPressed:busy||i==active.length-1?null:()=>run(()=>service.move((active[i]['id'] as num).toInt(),1)),icon:const Icon(Icons.arrow_downward)),
+              IconButton(tooltip:'إيقاف',onPressed:busy?null:()=>run(()=>service.enable('${active[i]['party_type']}',(active[i]['party_id'] as num).toInt(),false)),icon:const Icon(Icons.visibility_off)),
+            ]):null,
+          ),
+        ])),
+        if(disabled.isNotEmpty)Card(child:Column(children:[
+          const ListTile(title:Text('أسماء موقوفة عن الدور',style:TextStyle(fontWeight:FontWeight.bold))),
+          for(final x in disabled)ListTile(title:Text('${x['party_name']}'),subtitle:Text(typeName('${x['party_type']}')),
+            trailing:widget.manager?IconButton(tooltip:'إعادة إلى الدور',onPressed:busy?null:()=>run(()=>service.enable('${x['party_type']}',(x['party_id'] as num).toInt(),true)),icon:const Icon(Icons.visibility)):null),
+        ])),
+      ]));
+  }
+}

@@ -1777,6 +1777,37 @@ class AccountingService {
             (qt.isEmpty ? 'circular' : '${qt.first['value']}') == 'circular';
         await completeQueueEntryTx(tx, queueId, now, circular: circular);
       }
+      // الدور الذكي مستقل عن طابور الجلسات القديم: لا يغيّر إلا صاحب
+      // السقاية الموجود فعلًا في قائمته، ولا يُدخل أصحاب السقايات الخارجية.
+      final smartPartyId = partyType == 'beneficiary'
+          ? beneficiaryId
+          : partyType == 'worker' ? workerId : partnerId;
+      if (smartPartyId != null) {
+        final smartRows = await tx.query(
+          'smart_queue_entries',
+          columns: ['id'],
+          where: 'station_id=? AND party_type=? AND party_id=? AND enabled=1',
+          whereArgs: [stationId, partyType, smartPartyId],
+          limit: 1,
+        );
+        if (smartRows.isNotEmpty) {
+          final nextPosition = await tx.rawQuery(
+            'SELECT COALESCE(MAX(position),0)+1 next_position FROM smart_queue_entries WHERE station_id=? AND enabled=1',
+            [stationId],
+          );
+          await tx.update(
+            'smart_queue_entries',
+            {
+              'position': (nextPosition.first['next_position'] as num).toInt(),
+              'manual_order': 0,
+              'last_served_at': now,
+              'updated_at': now,
+            },
+            where: 'id=?',
+            whereArgs: [smartRows.first['id']],
+          );
+        }
+      }
       if (bookingId != null) {
         await tx.update(
           'booking_requests',
