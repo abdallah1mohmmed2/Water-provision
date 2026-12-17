@@ -200,6 +200,7 @@ class AppDatabase {
         party_id INTEGER NOT NULL,
         position INTEGER NOT NULL DEFAULT 0,
         enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0,1)),
+        auto_managed INTEGER NOT NULL DEFAULT 0 CHECK(auto_managed IN (0,1)),
         manual_order INTEGER NOT NULL DEFAULT 0 CHECK(manual_order IN (0,1)),
         last_served_at TEXT,
         created_at TEXT NOT NULL,
@@ -207,6 +208,10 @@ class AppDatabase {
         UNIQUE(station_id,party_type,party_id)
       )
     ''');
+    final queueColumns = await d.rawQuery('PRAGMA table_info(smart_queue_entries)');
+    if (!queueColumns.any((row) => row['name'] == 'auto_managed')) {
+      await d.execute('ALTER TABLE smart_queue_entries ADD COLUMN auto_managed INTEGER NOT NULL DEFAULT 0 CHECK(auto_managed IN (0,1))');
+    }
     await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_station_order ON smart_queue_entries(station_id,enabled,position,id)');
   }
 

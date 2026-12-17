@@ -18663,6 +18663,12 @@ class _SettingsState extends State<SettingsPage> {
       )) {
         return;
       }
+      if (k == 'smart_queue_auto_workers' || k == 'smart_queue_auto_partners') {
+        await SmartQueueService(widget.r).setAutoMode(
+          k == 'smart_queue_auto_workers' ? 'worker' : 'partner',
+          v,
+        );
+      }
       await load();
     },
     secondary: const Icon(Icons.toggle_on_outlined),

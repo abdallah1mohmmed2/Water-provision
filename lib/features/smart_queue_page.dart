@@ -37,11 +37,16 @@ class SmartQueueService {
       var pos=((await tx.rawQuery('SELECT COALESCE(MAX(position),0) n FROM smart_queue_entries WHERE station_id=?',[station])).first['n'] as num).toInt();
       for(final p in candidates) {
         final type='${p['party_type']}', id=(p['id'] as num).toInt();
-        final found=await tx.query('smart_queue_entries',columns:['id'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,id],limit:1);
-        if(found.isNotEmpty) continue;
+        final found=await tx.query('smart_queue_entries',columns:['id','auto_managed'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,id],limit:1);
+        if(found.isNotEmpty) {
+          if ((found.first['auto_managed'] as num?)?.toInt() == 1) {
+            await tx.update('smart_queue_entries',{'enabled':1,'updated_at':AppClock.now().toIso8601String()},where:'id=?',whereArgs:[found.first['id']]);
+          }
+          continue;
+        }
         await tx.insert('smart_queue_entries',{
           'station_id':station,'party_type':type,'party_id':id,'position':++pos,
-          'enabled':1,'manual_order':0,'last_served_at':p['last_served_at'],
+          'enabled':1,'auto_managed':1,'manual_order':0,'last_served_at':p['last_served_at'],
           'created_at':AppClock.now().toIso8601String(),'updated_at':AppClock.now().toIso8601String()
         });
       }
@@ -86,15 +91,29 @@ class SmartQueueService {
       final found=await tx.query('smart_queue_entries',columns:['id'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,partyId],limit:1);
       if(found.isEmpty) {
         final n=await tx.rawQuery('SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=?',[station]);
-        await tx.insert('smart_queue_entries',{'station_id':station,'party_type':type,'party_id':partyId,'position':(n.first['n'] as num).toInt(),'enabled':value?1:0,'manual_order':1,'created_at':now,'updated_at':now});
+        await tx.insert('smart_queue_entries',{'station_id':station,'party_type':type,'party_id':partyId,'position':(n.first['n'] as num).toInt(),'enabled':value?1:0,'auto_managed':0,'manual_order':1,'created_at':now,'updated_at':now});
       } else {
-        await tx.update('smart_queue_entries',{'enabled':value?1:0,'updated_at':now},where:'id=?',whereArgs:[found.first['id']]);
+        await tx.update('smart_queue_entries',{'enabled':value?1:0,'auto_managed':0,'updated_at':now},where:'id=?',whereArgs:[found.first['id']]);
         if(value) {
           final n=await tx.rawQuery('SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=?',[station]);
           await tx.update('smart_queue_entries',{'position':(n.first['n'] as num).toInt(),'manual_order':1},where:'id=?',whereArgs:[found.first['id']]);
         }
       }
     });
+  }
+
+  Future<void> setAutoMode(String partyType, bool enabled) async {
+    final station=await _station();
+    if (enabled) {
+      await syncAutomatic();
+    } else {
+      await repository.db.update(
+        'smart_queue_entries',
+        {'enabled':0,'updated_at':AppClock.now().toIso8601String()},
+        where:'station_id=? AND party_type=? AND auto_managed=1',
+        whereArgs:[station,partyType],
+      );
+    }
   }
 
   Future<void> move(int id,int direction) async {
