@@ -173,7 +173,7 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
   List<Map<String,Object?>> rows=[]; bool loading=true,busy=false;
   @override void initState(){super.initState();load();}
   Future<void> load() async {
-    try{final x=await service.entries(disabled:true);if(mounted)setState(()=>{rows=x,loading=false});}
+    try{final x=await service.entries(disabled:true);if(mounted)setState(() { rows=x; loading=false; });}
     catch(e){if(mounted)setState(()=>loading=false);rethrow;}
   }
   Future<void> run(Future<void> Function() f) async {
