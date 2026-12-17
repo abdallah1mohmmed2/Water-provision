@@ -191,6 +191,15 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }, variant: TargetPlatformVariant.only(TargetPlatform.android));
   }
+  test('resend uses the balance at the saved irrigation time, excluding later irrigations', () async {
+    final id = await record('solar', atHour: 8, paid: 300);
+    await record('solar', atHour: 10, paid: 300);
+    final prepared = await BeneficiaryIrrigationMessageService(repo).prepare(
+      userId: 1, beneficiaryId: beneficiary, irrigationId: id,
+    );
+    expect(prepared.text, contains('رصيد الحساب قبل السقاية: متوازن (0 ريال)'));
+    expect(prepared.text, contains('رصيد الحساب بعد السقاية: عليه 5700 ريال'));
+  });
   test('resend rejects a wrong beneficiary, unavailable actor, missing or cancelled irrigation', () async {
     final id = await record('diesel');
     final service = BeneficiaryIrrigationMessageService(repo);
