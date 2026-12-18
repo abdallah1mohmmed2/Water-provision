@@ -16293,18 +16293,27 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
       String amountText(Object? value) => NumberFormat('#,##0').format((value as num?)?.round() ?? 0);
       final tableRows = <List<String>>[];
       var totalPartnerIncome = 0;
+      var totalPartnerProfitBeforeDebt = 0;
+      var totalPartnerDebtShare = 0;
+      var totalPartnerProfitAfterDebt = 0;
       var totalPartnerWithdrawals = 0;
       var totalPartnerBalance = 0;
       for (final p in partners) {
         final name = '${p['name'] ?? 'غير محدد'}';
         final id = (p['id'] as num?)?.toInt();
-        final income = _n(p['gross_amount']);
-        final withdrawal = id == null ? 0 : (withdrawalsByPartner[id] ?? 0);
-        final balance = income - withdrawal;
-        final debtShare = debtData == null || id == null ? 0 : _n(debtByPartner[id]?['debt_share']);
+        // gross_amount هو دخل الشريك قبل مصروفاته الخاصة، أما net_amount
+        // فهو صافي ربحه بعد تلك المصروفات وقبل خصم المديونية.
+        final incomeBeforePersonalExpenses = _n(p['gross_amount']);
         final profitBeforeDebt = _n(p['net_amount']);
+        final withdrawal = id == null ? 0 : (withdrawalsByPartner[id] ?? 0);
+        final debtShare = debtData == null || id == null ? 0 : _n(debtByPartner[id]?['debt_share']);
         final profitAfterDebt = profitBeforeDebt - debtShare;
-        totalPartnerIncome += income;
+        // المتبقي النهائي يعكس الربح بعد الخصم وبعد المسحوبات.
+        final balance = profitAfterDebt - withdrawal;
+        totalPartnerIncome += incomeBeforePersonalExpenses;
+        totalPartnerProfitBeforeDebt += profitBeforeDebt;
+        totalPartnerDebtShare += debtShare;
+        totalPartnerProfitAfterDebt += profitAfterDebt;
         totalPartnerWithdrawals += withdrawal;
         totalPartnerBalance += balance;
         final mode = p['mode'] == 'percentage'
@@ -16318,11 +16327,13 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         tableRows.add([
           name,
           mode,
-          NumberFormat('#,##0').format(income),
-          NumberFormat('#,##0').format(withdrawal),
+          amountText(incomeBeforePersonalExpenses),
+          amountText(profitBeforeDebt),
+          if(debtData!=null) amountText(debtShare),
+          if(debtData!=null) amountText(profitAfterDebt),
+          amountText(withdrawal),
           balanceLabel,
           '',
-          if(debtData!=null) ...[amountText(debtShare),amountText(profitBeforeDebt),amountText(profitAfterDebt)],
         ]);
       }
 
@@ -16353,18 +16364,23 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         ],
         columns: [
           'اسم الشريك',
-          'حصص الشريك',
-          'الدخل الخاص بالشريك',
-          'مسحوبات الشريك',
-          'المتبقي له أو عليه',
+          'الحصص',
+          'الدخل قبل المصروفات الخاصة',
+          'الربح قبل الخصم',
+          if(debtData!=null) 'نصيب الدين',
+          if(debtData!=null) 'الربح بعد الخصم',
+          'المسحوبات',
+          'المتبقي (له / عليه)',
           'ملاحظات',
-          if(debtData!=null) ...['نصيب الشريك من الدين','الربح قبل الخصم','الربح بعد الخصم'],
         ],
         rows: tableRows,
         footerTotalRow: [
           'الإجمالي',
           '',
           amountText(totalPartnerIncome),
+          amountText(totalPartnerProfitBeforeDebt),
+          if(debtData!=null) amountText(totalPartnerDebtShare),
+          if(debtData!=null) amountText(totalPartnerProfitAfterDebt),
           amountText(totalPartnerWithdrawals),
           totalPartnerBalance > 0
               ? 'له ${amountText(totalPartnerBalance)}'
@@ -16372,12 +16388,8 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
                   ? 'عليه ${amountText(totalPartnerBalance.abs())}'
                   : 'مصفّى',
           '',
-          if(debtData!=null) ...[
-            amountText(debtData.debtToDeduct),
-            amountText(partners.fold<int>(0,(sum,p)=>sum+_n(p['net_amount']))),
-            amountText(partners.fold<int>(0,(sum,p)=>sum+_n(p['net_amount'])-_n(debtByPartner[(p['id'] as num).toInt()]?['debt_share']))),
-          ],
         ],
+        pageFormat: PdfPageFormat.a4.landscape,
         minTableRows: 7,
       );
     } catch (e) {
