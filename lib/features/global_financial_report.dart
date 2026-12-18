@@ -19,9 +19,9 @@ class GlobalFinancialReportService {
   final end=to==null?null:DateTime(to.year,to.month,to.day+1);
   var total=0;
   for(final row in rows){
-   final type='\u0024{row['type']??''}';
+   final type='${row['type']??''}';
    if(type!='opening_balance'&&type!='previous_receivable')continue;
-   final date=DateTime.tryParse('\u0024{row['date']??''}');
+   final date=DateTime.tryParse('${row['date']??''}');
    if(date==null||(start!=null&&date.isBefore(start))||(end!=null&&!date.isBefore(end)))continue;
    final signed=(row['signed_amount'] as num?)?.round()??0;
    if(owedByPartner&&signed<0)total+=-signed;
@@ -32,9 +32,9 @@ class GlobalFinancialReportService {
  static int partnerOpeningManualAmountBefore(Iterable<Map<String,Object?>> rows,DateTime from,{required bool owedByPartner}) {
   final start=DateTime(from.year,from.month,from.day);var total=0;
   for(final row in rows){
-   final type='\u0024{row['type']??''}';
+   final type='${row['type']??''}';
    if(type!='opening_balance'&&type!='previous_receivable')continue;
-   final date=DateTime.tryParse('\u0024{row['date']??''}');
+   final date=DateTime.tryParse('${row['date']??''}');
    if(date==null||!date.isBefore(start))continue;
    final signed=(row['signed_amount'] as num?)?.round()??0;
    if(owedByPartner&&signed<0)total+=-signed;
