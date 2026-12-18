@@ -14579,15 +14579,6 @@ class _ReportPreviewPageState extends State<ReportPreviewPage> {
         ],
         columns: const ['التاريخ', 'البيان', 'له', 'عليه', 'الرصيد التراكمي'],
         rows: tableRows,
-        columnWidthWeights: [
-          1.0, 0.9, 1.25, 1.1,
-          if(debtData!=null) 1.0,
-          if(debtData!=null) 0.68,
-          if(debtData!=null) 0.95,
-          if(debtData!=null) 1.0,
-          if(includePreviousEntitlements) 1.0,
-          0.9, 1.0,
-        ],
         footerTotalRow: [
           'الإجمالي',
           '',
@@ -16397,6 +16388,15 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
           'المتبقي (له / عليه)',
         ],
         rows: tableRows,
+        columnWidthWeights: [
+          1.05, 0.55, 1.0, 1.0,
+          if(debtData!=null) 0.85,
+          if(debtData!=null) 0.68,
+          if(debtData!=null) 0.85,
+          if(debtData!=null) 1.0,
+          if(includePreviousEntitlements) 0.9,
+          0.85, 1.0,
+        ],
         footerTotalRow: [
           'الإجمالي',
           '',
