@@ -1783,7 +1783,7 @@ class StationRepository {
         : "a.code=? AND jl.$partyColumn=?";
     final args = partyColumn == null ? [accountCode, legacyAccountCode, id] : [accountCode, id];
     final rows = await db.rawQuery('''
-      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name,pt.reference_type partner_tx_reference_type,pt.ownership_snapshot partner_ownership_snapshot,pt.notes partner_transaction_notes
+      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name,pt.reference_type partner_tx_reference_type,pt.ownership_snapshot partner_ownership_snapshot,pt.notes partner_transaction_notes,CASE WHEN EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reference_type='reversal' AND rev.reference_id=je.id AND rev.status='posted') THEN 1 ELSE 0 END is_reversed
       FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id
       LEFT JOIN partner_transactions pt ON je.reference_type='partner' AND pt.id=je.reference_id
       LEFT JOIN payments p ON p.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
