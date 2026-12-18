@@ -14579,6 +14579,15 @@ class _ReportPreviewPageState extends State<ReportPreviewPage> {
         ],
         columns: const ['التاريخ', 'البيان', 'له', 'عليه', 'الرصيد التراكمي'],
         rows: tableRows,
+        columnWidthWeights: [
+          1.0, 0.9, 1.25, 1.1,
+          if(debtData!=null) 1.0,
+          if(debtData!=null) 0.68,
+          if(debtData!=null) 0.95,
+          if(debtData!=null) 1.0,
+          if(includePreviousEntitlements) 1.0,
+          0.9, 1.0,
+        ],
         footerTotalRow: [
           'الإجمالي',
           '',
@@ -16346,7 +16355,6 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
           if(includePreviousEntitlements) amountText(previousEntitlement),
           amountText(withdrawal),
           balanceLabel,
-          '',
         ]);
       }
 
@@ -16381,13 +16389,12 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
           'الدخل قبل المصروفات الخاصة',
           'الربح قبل الخصم',
           if(debtData!=null) 'الدين الخاص بالشريك',
-          if(debtData!=null) 'نصيبه من الدين العام (المستفيدون والعاملون)',
+          if(debtData!=null) 'نصيبه من الدين العام',
           if(debtData!=null) 'نصيب الدين الإجمالي',
           if(debtData!=null) 'الربح بعد الخصم',
           if(includePreviousEntitlements) 'مستحقات سابقة (له)',
           'المسحوبات',
           'المتبقي (له / عليه)',
-          'ملاحظات',
         ],
         rows: tableRows,
         footerTotalRow: [
@@ -16406,7 +16413,6 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
               : totalPartnerBalance < 0
                   ? 'عليه ${amountText(totalPartnerBalance.abs())}'
                   : 'مصفّى',
-          '',
         ],
         pageFormat: PdfPageFormat.a4.landscape,
         minTableRows: 7,
