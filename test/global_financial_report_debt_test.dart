@@ -42,6 +42,27 @@ void main() {
       );
     });
 
+    test('private partner debt is excluded from the general debt pool', () {
+      final breakdown = GlobalFinancialReportService.partnerDebtBreakdown(
+        generalDebt: 100000,
+        partners: [
+          {'id': 1, 'active': 1, 'ownership_mode': 'shares', 'shares_count': 10},
+          {'id': 2, 'active': 1, 'ownership_mode': 'shares', 'shares_count': 6},
+          {'id': 3, 'active': 1, 'ownership_mode': 'shares', 'shares_count': 4},
+        ],
+        ownDebtByPartner: {1: 100000},
+      );
+
+      expect(breakdown[1]!['general_debt_share'], 50000);
+      expect(breakdown[2]!['general_debt_share'], 30000);
+      expect(breakdown[3]!['general_debt_share'], 20000);
+      expect(breakdown.values.fold<int>(0, (sum, row) => sum + row['general_debt_share']!), 100000);
+      expect(breakdown[1]!['own_debt'], 100000);
+      expect(breakdown[1]!['debt_share'], 150000);
+      expect(breakdown[2]!['debt_share'], 30000);
+      expect(breakdown[3]!['debt_share'], 20000);
+    });
+
     test('general debt share is combined only with that partner own debt', () {
       expect(
         GlobalFinancialReportService.partnerDebtShare(
