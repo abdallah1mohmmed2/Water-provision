@@ -20,6 +20,9 @@ class GlobalFinancialReportService {
   var total=0;
   for(final row in rows){
    final type='${row['type']??''}';
+   // Reversed vouchers remain in the immutable ledger for audit, but must not
+   // contribute to the active private debt/entitlement totals.
+   if(row['is_reversed']==true || (row['is_reversed'] as num?)?.toInt()==1)continue;
    if(type!='opening_balance'&&type!='previous_receivable')continue;
    final date=DateTime.tryParse('${row['date']??''}');
    if(date==null||(start!=null&&date.isBefore(start))||(end!=null&&!date.isBefore(end)))continue;
@@ -33,6 +36,9 @@ class GlobalFinancialReportService {
   final start=DateTime(from.year,from.month,from.day);var total=0;
   for(final row in rows){
    final type='${row['type']??''}';
+   // Reversed vouchers remain in the immutable ledger for audit, but must not
+   // contribute to the active private debt/entitlement totals.
+   if(row['is_reversed']==true || (row['is_reversed'] as num?)?.toInt()==1)continue;
    if(type!='opening_balance'&&type!='previous_receivable')continue;
    final date=DateTime.tryParse('${row['date']??''}');
    if(date==null||!date.isBefore(start))continue;
