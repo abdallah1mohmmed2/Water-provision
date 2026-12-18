@@ -14,10 +14,34 @@ class GlobalFinancialReportService {
  static DateTime inclusiveEndExclusive(DateTime? to,{DateTime? now}){final d=to??now??DateTime.now();return DateTime(d.year,d.month,d.day+1);}
  static int netDistributable(int collections,int expenses)=>collections-expenses;
  static int totalReceivable(Iterable<int> balances)=>balances.fold<int>(0,(sum,b)=>sum+(b>0?b:0));
- static List<Object?> previousEntitlementQueryArgs({required int stationId,required String endExclusive,required int partnerId,DateTime? from})=>[
-  stationId,endExclusive,'2200.P$partnerId',partnerId,
-  if(from!=null)DateTime(from.year,from.month,from.day).toIso8601String(),
- ];
+ static int partnerOpeningManualAmount(Iterable<Map<String,Object?>> rows,{DateTime? from,DateTime? to,required bool owedByPartner}) {
+  final start=from==null?null:DateTime(from.year,from.month,from.day);
+  final end=to==null?null:DateTime(to.year,to.month,to.day+1);
+  var total=0;
+  for(final row in rows){
+   final type='\u0024{row['type']??''}';
+   if(type!='opening_balance'&&type!='previous_receivable')continue;
+   final date=DateTime.tryParse('\u0024{row['date']??''}');
+   if(date==null||(start!=null&&date.isBefore(start))||(end!=null&&!date.isBefore(end)))continue;
+   final signed=(row['signed_amount'] as num?)?.round()??0;
+   if(owedByPartner&&signed<0)total+=-signed;
+   if(!owedByPartner&&signed>0)total+=signed;
+  }
+  return total;
+ }
+ static int partnerOpeningManualAmountBefore(Iterable<Map<String,Object?>> rows,DateTime from,{required bool owedByPartner}) {
+  final start=DateTime(from.year,from.month,from.day);var total=0;
+  for(final row in rows){
+   final type='\u0024{row['type']??''}';
+   if(type!='opening_balance'&&type!='previous_receivable')continue;
+   final date=DateTime.tryParse('\u0024{row['date']??''}');
+   if(date==null||!date.isBefore(start))continue;
+   final signed=(row['signed_amount'] as num?)?.round()??0;
+   if(owedByPartner&&signed<0)total+=-signed;
+   if(!owedByPartner&&signed>0)total+=signed;
+  }
+  return total;
+ }
  static int periodDebtTotal({required Iterable<int> irrigationDebts,required Iterable<int> manualDebts})=>irrigationDebts.fold<int>(0,(sum,v)=>sum+v)+manualDebts.fold<int>(0,(sum,v)=>sum+v);
  static int debtForMode({required int periodDebt,required int previousDebt,required bool includePreviousDebt})=>periodDebt+(includePreviousDebt?previousDebt:0);
  static int partyDebtInPeriod(Iterable<Map<String,Object?>> rows,{DateTime? from,DateTime? to,}){
@@ -115,24 +139,30 @@ class GlobalFinancialReportService {
   workerPeriodDebt+=partyDebtInPeriod(history,from:from,to:to);
   if(from!=null)workerPreviousDebt+=partyDebtBeforePeriod(history,from);
  }
+ final partnerHistoryById=<int,List<Map<String,Object?>>>{};
+ final partnerPreviousEntitlementById=<int,int>{};
  for(final partner in ps){
-  final history=await repo.partnerTransactions((partner['id'] as num).toInt());
-  final period=partyDebtInPeriod(history,from:from,to:to);
-  final previous=from==null?0:partyDebtBeforePeriod(history,from);
-  partnerPeriodDebtForId[(partner['id'] as num).toInt()]=period;
-  partnerPreviousDebtForId[(partner['id'] as num).toInt()]=previous;
+  final id=(partner['id'] as num).toInt();
+  final history=await repo.partnerTransactions(id);
+  partnerHistoryById[id]=history;
+  final period=partnerOpeningManualAmount(history,from:from,to:to,owedByPartner:true);
+  final previous=from==null?0:partnerOpeningManualAmountBefore(history,from,owedByPartner:true);
+  partnerPeriodDebtForId[id]=period;
+  partnerPreviousDebtForId[id]=previous;
   partnerPeriodDebt+=period;
   partnerPreviousDebt+=previous;
+  if(includePreviousEntitlements){
+   final periodEntitlement=partnerOpeningManualAmount(history,from:from,to:to,owedByPartner:false);
+   final previousEntitlement=from==null?0:partnerOpeningManualAmountBefore(history,from,owedByPartner:false);
+   partnerPreviousEntitlementById[id]=periodEntitlement+(includePreviousDebt?previousEntitlement:0);
+  }
  }
  final generalPeriodDebt=periodDebt+workerPeriodDebt;
  final generalPreviousDebt=previousDebt+workerPreviousDebt;
  final debtToDeduct=totalDebtToDeduct(deductDebt:deductDebt,generalPeriodDebt:generalPeriodDebt,generalPreviousDebt:generalPreviousDebt,partnerPeriodDebt:partnerPeriodDebt,partnerPreviousDebt:partnerPreviousDebt,includePreviousDebt:includePreviousDebt);
  final due=totalReceivable(ben.map((row)=>n(row['closing_balance'])));int prior=0;if(from!=null){final endFilter=to==null?'':' AND date(p.date)<date(?)';final priorSql="SELECT COALESCE(SUM(MIN(MAX(b.opening_balance+b.carried_balance+COALESCE((SELECT SUM(CASE WHEN COALESCE(md.party_owes_station,1)=1 THEN md.amount ELSE -md.amount END) FROM beneficiary_manual_debts md WHERE md.beneficiary_id=b.id AND md.status='posted' AND date(md.date)<date(?)),0)+COALESCE((SELECT SUM(i.total_amount) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status!='cancelled' AND date(COALESCE(i.date,i.start_datetime))<date(?)),0)+COALESCE((SELECT SUM(d.amount) FROM diesel_movements d WHERE d.station_id=b.station_id AND d.beneficiary_id=b.id AND d.kind='advance' AND d.irrigation_id IS NULL AND date(d.date)<date(?)),0)-COALESCE((SELECT SUM(p0.amount) FROM payments p0 WHERE (p0.station_id=b.station_id OR p0.station_id IS NULL) AND p0.beneficiary_id=b.id AND p0.status='posted' AND date(p0.date)<date(?)),0)${dieselCredit?"-COALESCE((SELECT SUM(dc.amount) FROM diesel_movements dc WHERE dc.station_id=b.station_id AND dc.beneficiary_id=b.id AND dc.kind='delivery' AND date(dc.date)<date(?)),0)":""},0),COALESCE((SELECT SUM(p.amount) FROM payments p WHERE (p.station_id=b.station_id OR p.station_id IS NULL) AND p.beneficiary_id=b.id AND p.status='posted' AND date(p.date)>=date(?)${endFilter}),0))),0) v FROM beneficiaries b WHERE b.station_id=?";final params=<Object?>[from.toIso8601String(),from.toIso8601String(),from.toIso8601String(),from.toIso8601String()];if(dieselCredit)params.add(from.toIso8601String());params.add(from.toIso8601String());if(to!=null)params.add(DateTime(to.year,to.month,to.day+1).toIso8601String());params.add(station);final row=(await repo.db.rawQuery(priorSql,params)).first['v'];prior=n(row).clamp(0,collections);}
 final net=netDistributable(collections,expenses);final distributable=net>0?net:0;final activePartners=ps.where((p)=>n(p['active'])==1).toList();final allocations=AccountingCalculations.partnerDistributionAmounts(distributable:distributable,partners:activePartners);final generalDebt=deductDebt?(generalPeriodDebt+(includePreviousDebt?generalPreviousDebt:0)):0;final ownDebtByPartner=<int,int>{for(final p in ps)(p['id'] as num).toInt():deductDebt?((partnerPeriodDebtForId[(p['id'] as num).toInt()]??0)+(includePreviousDebt?(partnerPreviousDebtForId[(p['id'] as num).toInt()]??0):0)):0};final debtBreakdown=partnerDebtBreakdown(generalDebt:generalDebt,partners:ps,ownDebtByPartner:ownDebtByPartner);final partners=<Map<String,Object?>>[];var partnerWithdrawals=0;final withdrawalArgs=<Object?>[];final withdrawalPeriod=range('p.date',from,to,withdrawalArgs);for(final p in ps){final id=(p['id'] as num).toInt();final amount=n(p['active'])==1?(allocations[id]??0):0;final withdrawals=n((await repo.db.rawQuery("SELECT COALESCE(SUM(p.amount),0) v FROM payments p WHERE p.partner_id=? AND (p.station_id=? OR p.station_id IS NULL) AND p.status='posted'$withdrawalPeriod",[id,station,...withdrawalArgs])).first['v']);final closingBalance=await _partnerBalanceAt(id,station,endExclusive);
- final previousEntitlementArgs=previousEntitlementQueryArgs(stationId:station,endExclusive:end,partnerId:id,from:from);
- final previousEntitlementDate=from==null?'':' AND date(je.date)<date(?)';
- final previousEntitlementRows=includePreviousEntitlements?await repo.db.rawQuery("SELECT COALESCE(SUM(jl.credit),0) amount FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.status='posted' AND (je.station_id=? OR je.station_id IS NULL) AND je.reference_type='partner_opening' AND je.date<? AND (a.code=? OR (a.code='2200' AND jl.partner_id=?))$previousEntitlementDate",previousEntitlementArgs):const <Map<String,Object?>>[];
- final previousEntitlement=includePreviousEntitlements?n(previousEntitlementRows.first['amount']).clamp(0,1<<62).toInt():0;
+ final previousEntitlement=includePreviousEntitlements?(partnerPreviousEntitlementById[id]??0):0;
  partnerWithdrawals+=withdrawals;partners.add({...p,'previous_entitlement':previousEntitlement,'weight':p['ownership_mode']=='percentage'?p['ownership_percentage']:p['shares_count'],'ratio':net>0?amount/net:0,'share_amount':amount,'general_debt_share':debtBreakdown[id]?['general_debt_share']??0,'own_debt':debtBreakdown[id]?['own_debt']??0,'debt_share':debtBreakdown[id]?['debt_share']??0,'share_after_debt':amount-(debtBreakdown[id]?['debt_share']??0),'withdrawals':withdrawals,'closing_balance':closingBalance});}
  return GlobalFinancialData(from:from,to:to,revenue:revenue,collections:collections,expenses:expenses,workerEntitlements:workerEntitlements,net:net,receivable:due,previousDebtCollected:prior,partnerWithdrawals:partnerWithdrawals,periodDebt:generalPeriodDebt,previousDebt:generalPreviousDebt,debtToDeduct:debtToDeduct,partnerPeriodDebt:partnerPeriodDebt,partnerPreviousDebt:partnerPreviousDebt,deductDebt:deductDebt,includePreviousDebt:includePreviousDebt,includePreviousEntitlements:includePreviousEntitlements,beneficiaries:ben,partners:partners,expenseRows:expenseRows);
  }
