@@ -41,6 +41,38 @@ void main() {
       ),500);
     });
 
+    test('reversed opening and manual debt vouchers are excluded from both totals', () {
+      final rows = <Map<String, Object?>>[
+        {'date': '2035-03-01', 'type': 'opening_balance', 'signed_amount': -1000},
+        {'date': '2035-03-02', 'type': 'previous_receivable', 'signed_amount': -500},
+        {'date': '2035-03-03', 'type': 'opening_balance', 'signed_amount': 700},
+        {'date': '2035-03-04', 'type': 'previous_receivable', 'signed_amount': 900},
+        {'date': '2035-03-05', 'type': 'previous_receivable', 'signed_amount': -300, 'is_reversed': 1},
+        {'date': '2035-03-06', 'type': 'opening_balance', 'signed_amount': 400, 'is_reversed': true},
+        {'date': '2035-03-07', 'type': 'irrigation', 'signed_amount': -2000},
+        {'date': '2035-03-08', 'type': 'payment', 'signed_amount': 600},
+      ];
+
+      expect(
+        GlobalFinancialReportService.partnerOpeningManualAmount(
+          rows,
+          from: DateTime(2035, 3, 1),
+          to: DateTime(2035, 3, 31),
+          owedByPartner: true,
+        ),
+        1500,
+      );
+      expect(
+        GlobalFinancialReportService.partnerOpeningManualAmount(
+          rows,
+          from: DateTime(2035, 3, 1),
+          to: DateTime(2035, 3, 31),
+          owedByPartner: false,
+        ),
+        1600,
+      );
+    });
+
     test('does not deduct debt until one of the options is selected', () {
       expect(
         GlobalFinancialReportService.totalDebtToDeduct(
