@@ -16294,6 +16294,8 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
       final tableRows = <List<String>>[];
       var totalPartnerIncome = 0;
       var totalPartnerProfitBeforeDebt = 0;
+      var totalPartnerOwnDebt = 0;
+      var totalPartnerGeneralDebtShare = 0;
       var totalPartnerDebtShare = 0;
       var totalPartnerProfitAfterDebt = 0;
       var totalPartnerWithdrawals = 0;
@@ -16306,12 +16308,17 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
         final incomeBeforePersonalExpenses = _n(p['gross_amount']);
         final profitBeforeDebt = _n(p['net_amount']);
         final withdrawal = id == null ? 0 : (withdrawalsByPartner[id] ?? 0);
-        final debtShare = debtData == null || id == null ? 0 : _n(debtByPartner[id]?['debt_share']);
+        final ownDebt = debtData == null || id == null ? 0 : _n(debtByPartner[id]?['own_debt']);
+        // الدين العام يشمل مديونية المستفيدين والعاملين، ويوزع حسب حصص الملكية.
+        final generalDebtShare = debtData == null || id == null ? 0 : _n(debtByPartner[id]?['general_debt_share']);
+        final debtShare = ownDebt + generalDebtShare;
         final profitAfterDebt = profitBeforeDebt - debtShare;
         // المتبقي النهائي يعكس الربح بعد الخصم وبعد المسحوبات.
         final balance = profitAfterDebt - withdrawal;
         totalPartnerIncome += incomeBeforePersonalExpenses;
         totalPartnerProfitBeforeDebt += profitBeforeDebt;
+        totalPartnerOwnDebt += ownDebt;
+        totalPartnerGeneralDebtShare += generalDebtShare;
         totalPartnerDebtShare += debtShare;
         totalPartnerProfitAfterDebt += profitAfterDebt;
         totalPartnerWithdrawals += withdrawal;
@@ -16329,6 +16336,8 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
           mode,
           amountText(incomeBeforePersonalExpenses),
           amountText(profitBeforeDebt),
+          if(debtData!=null) amountText(ownDebt),
+          if(debtData!=null) amountText(generalDebtShare),
           if(debtData!=null) amountText(debtShare),
           if(debtData!=null) amountText(profitAfterDebt),
           amountText(withdrawal),
@@ -16367,7 +16376,9 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
           'الحصص',
           'الدخل قبل المصروفات الخاصة',
           'الربح قبل الخصم',
-          if(debtData!=null) 'نصيب الدين',
+          if(debtData!=null) 'الدين الخاص بالشريك',
+          if(debtData!=null) 'نصيبه من الدين العام (المستفيدون والعاملون)',
+          if(debtData!=null) 'نصيب الدين الإجمالي',
           if(debtData!=null) 'الربح بعد الخصم',
           'المسحوبات',
           'المتبقي (له / عليه)',
@@ -16379,6 +16390,8 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
           '',
           amountText(totalPartnerIncome),
           amountText(totalPartnerProfitBeforeDebt),
+          if(debtData!=null) amountText(totalPartnerOwnDebt),
+          if(debtData!=null) amountText(totalPartnerGeneralDebtShare),
           if(debtData!=null) amountText(totalPartnerDebtShare),
           if(debtData!=null) amountText(totalPartnerProfitAfterDebt),
           amountText(totalPartnerWithdrawals),
