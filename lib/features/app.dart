@@ -16076,7 +16076,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
       if(debtMode==null){
         if(mounted)setState((){summary=a;irrigationAudit=auditResult;partners=p;periodDebt=0;previousDebt=0;debtToDeduct=0;previousDebtCollected=0;periodCollections=0;loading=false;});
       }else{
-        final debtData=await GlobalFinancialReportService(widget.r).load(from:from,to:to,includePreviousDebt:debtMode==true);
+        final debtData=await GlobalFinancialReportService(widget.r).load(from:from,to:to,deductDebt:true,includePreviousDebt:debtMode==true);
         final debtByPartner=<int,Map<String,Object?>>{for(final row in debtData.partners)(row['id'] as num).toInt():row};
         final previewPartners=p.map((row){final id=(row['id'] as num).toInt();final debtShare=(debtByPartner[id]?['debt_share'] as num?)?.round()??0;final before=(row['net_amount'] as num?)?.round()??0;return <String,Object?>{...row,'debt_share':debtShare,'net_after_debt':before-debtShare};}).toList();
         if(mounted)setState((){summary=a;irrigationAudit=auditResult;partners=previewPartners;periodDebt=debtData.periodDebt;previousDebt=debtData.previousDebt;debtToDeduct=debtData.debtToDeduct;previousDebtCollected=debtData.previousDebtCollected;periodCollections=debtData.collections;loading=false;});
@@ -16287,7 +16287,7 @@ class _PartnerProfitDistributionState extends State<PartnerProfitDistributionPag
       final totalExpenses = _n(summary['expenses']);
       final salaries = _n(summary['workers']);
       final distributableProfit = _n(summary['distributable']);
-      final debtData = debtMode == null ? null : await GlobalFinancialReportService(widget.r).load(from:from,to:to,includePreviousDebt:debtMode==true);
+      final debtData = debtMode == null ? null : await GlobalFinancialReportService(widget.r).load(from:from,to:to,deductDebt:true,includePreviousDebt:debtMode==true);
       final debtByPartner = <int,Map<String,Object?>>{if(debtData!=null) for(final row in debtData.partners)(row['id'] as num).toInt():row};
 
       String amountText(Object? value) => NumberFormat('#,##0').format((value as num?)?.round() ?? 0);
