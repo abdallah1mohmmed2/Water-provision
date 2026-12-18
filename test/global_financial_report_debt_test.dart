@@ -3,6 +3,24 @@ import '../lib/features/global_financial_report.dart';
 
 void main() {
   group('Global financial report debt allocation', () {
+    test('previous entitlement query binds station, end date, partner account and partner id in SQL order', () {
+      expect(
+        GlobalFinancialReportService.previousEntitlementQueryArgs(
+          stationId: 7,
+          endExclusive: '2035-04-01T00:00:00.000',
+          partnerId: 12,
+          from: DateTime(2035, 3, 1),
+        ),
+        [
+          7,
+          '2035-04-01T00:00:00.000',
+          '2200.P12',
+          12,
+          '2035-03-01T00:00:00.000',
+        ],
+      );
+    });
+
     test('does not deduct debt until one of the options is selected', () {
       expect(
         GlobalFinancialReportService.totalDebtToDeduct(
