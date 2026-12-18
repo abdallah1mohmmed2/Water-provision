@@ -3,22 +3,42 @@ import '../lib/features/global_financial_report.dart';
 
 void main() {
   group('Global financial report debt allocation', () {
-    test('previous entitlement query binds station, end date, partner account and partner id in SQL order', () {
-      expect(
-        GlobalFinancialReportService.previousEntitlementQueryArgs(
-          stationId: 7,
-          endExclusive: '2035-04-01T00:00:00.000',
-          partnerId: 12,
-          from: DateTime(2035, 3, 1),
-        ),
-        [
-          7,
-          '2035-04-01T00:00:00.000',
-          '2200.P12',
-          12,
-          '2035-03-01T00:00:00.000',
-        ],
-      );
+    test('partner private debt sums only opening and manual debt entries owed by partner', () {
+      final rows=<Map<String,Object?>>[
+        {'date':'2035-03-01','type':'opening_balance','signed_amount':-100},
+        {'date':'2035-03-02','type':'previous_receivable','signed_amount':-250},
+        {'date':'2035-03-03','type':'opening_balance','signed_amount':300},
+        {'date':'2035-03-04','type':'irrigation','signed_amount':-900},
+        {'date':'2035-04-01','type':'previous_receivable','signed_amount':-400},
+      ];
+      expect(GlobalFinancialReportService.partnerOpeningManualAmount(
+        rows,from:DateTime(2035,3,1),to:DateTime(2035,3,31),owedByPartner:true,
+      ),350);
+      expect(GlobalFinancialReportService.partnerOpeningManualAmountBefore(
+        rows,DateTime(2035,3,1),owedByPartner:true,
+      ),0);
+    });
+
+    test('previous partner debt and entitlements follow the selected date range and direction', () {
+      final rows=<Map<String,Object?>>[
+        {'date':'2035-02-01','type':'opening_balance','signed_amount':-1000},
+        {'date':'2035-02-02','type':'previous_receivable','signed_amount':700},
+        {'date':'2035-03-01','type':'opening_balance','signed_amount':-200},
+        {'date':'2035-03-02','type':'previous_receivable','signed_amount':500},
+        {'date':'2035-03-03','type':'payment','signed_amount':-900},
+      ];
+      expect(GlobalFinancialReportService.partnerOpeningManualAmountBefore(
+        rows,DateTime(2035,3,1),owedByPartner:true,
+      ),1000);
+      expect(GlobalFinancialReportService.partnerOpeningManualAmountBefore(
+        rows,DateTime(2035,3,1),owedByPartner:false,
+      ),700);
+      expect(GlobalFinancialReportService.partnerOpeningManualAmount(
+        rows,from:DateTime(2035,3,1),to:DateTime(2035,3,31),owedByPartner:true,
+      ),200);
+      expect(GlobalFinancialReportService.partnerOpeningManualAmount(
+        rows,from:DateTime(2035,3,1),to:DateTime(2035,3,31),owedByPartner:false,
+      ),500);
     });
 
     test('does not deduct debt until one of the options is selected', () {
