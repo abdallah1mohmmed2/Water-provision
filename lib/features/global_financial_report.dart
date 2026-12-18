@@ -139,12 +139,10 @@ class GlobalFinancialReportService {
   workerPeriodDebt+=partyDebtInPeriod(history,from:from,to:to);
   if(from!=null)workerPreviousDebt+=partyDebtBeforePeriod(history,from);
  }
- final partnerHistoryById=<int,List<Map<String,Object?>>>{};
  final partnerPreviousEntitlementById=<int,int>{};
  for(final partner in ps){
   final id=(partner['id'] as num).toInt();
   final history=await repo.partnerTransactions(id);
-  partnerHistoryById[id]=history;
   final period=partnerOpeningManualAmount(history,from:from,to:to,owedByPartner:true);
   final previous=from==null?0:partnerOpeningManualAmountBefore(history,from,owedByPartner:true);
   partnerPeriodDebtForId[id]=period;
