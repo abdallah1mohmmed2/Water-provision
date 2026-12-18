@@ -67,6 +67,7 @@ class OfficialReportTemplate {
     required List<String> columns,
     required List<List<String>> rows,
     List<String>? footerTotalRow,
+    List<double>? columnWidthWeights,
     List<OfficialReportTableSection> additionalSections = const [],
     Uint8List? emblemImageBytes,
     String thirdSignatureLabel = 'اعتماد وتوقيع مدير المحطة: ....................',
@@ -227,6 +228,7 @@ class OfficialReportTemplate {
               columns: localizedColumns,
               rows: localizedRows.map((row) => _fitRow(row, localizedColumns.length)).toList(),
               footerRow: localizedFooter,
+              columnWidthWeights: columnWidthWeights,
               font: arabicFont,
               boldFont: arabicBold,
               cellFontSize: cellFontSize,
@@ -487,12 +489,22 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     required List<String> columns,
     required List<List<String>> rows,
     List<String>? footerRow,
+    List<double>? columnWidthWeights,
     required pw.Font font,
     required pw.Font boldFont,
     required double cellFontSize,
     required double cellVerticalPadding,
   }) {
+    final visualWidths = columnWidthWeights == null
+        ? null
+        : columnWidthWeights.reversed.toList(growable: false);
     return pw.Table(
+      columnWidths: visualWidths == null
+          ? null
+          : {
+              for (var i = 0; i < visualWidths.length && i < columns.length; i++)
+                i: pw.FlexColumnWidth(visualWidths[i]),
+            },
       border: pw.TableBorder.all(color: PdfColors.black, width: 0.8),
       defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
       children: [
