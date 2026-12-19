@@ -213,15 +213,15 @@ void main() {
           from: DateTime(2035, 3, 1),
           to: DateTime(2035, 3, 31),
         ),
-        250,
+        50,
       );
     });
 
-    test('worker period debt does not count worker wage accruals or payments as debt', () {
+    test('worker entitlement reduces debt while cash payment increases it', () {
       final rows = <Map<String, Object?>>[
-        {'date':'2035-03-01','type':'accrual','signed_amount':-500},
-        {'date':'2035-03-02','type':'payment','signed_amount':-300},
-        {'date':'2035-03-03','type':'worker_entitlement','signed_amount':-200},
+        {'date':'2035-03-01','type':'accrual','signed_amount':500},
+        {'date':'2035-03-02','type':'payment','signed_amount':-800},
+        {'date':'2035-03-03','type':'worker_entitlement','signed_amount':200},
       ];
 
       expect(
@@ -230,7 +230,7 @@ void main() {
           from: DateTime(2035, 3, 1),
           to: DateTime(2035, 3, 31),
         ),
-        0,
+        100,
       );
     });
 
