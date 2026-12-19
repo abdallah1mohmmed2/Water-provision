@@ -57,14 +57,14 @@ class GlobalFinancialReportService {
   for(final row in rows){
    final date=DateTime.tryParse('${row['date']??''}');
    if(date==null||(start!=null&&date.isBefore(start))||(end!=null&&!date.isBefore(end)))continue;
+   // Reversed originals are replaced by their posted reversal entry.
    if(row['is_reversed']==true||(row['is_reversed'] as num?)?.toInt()==1)continue;
    final type='${row['type']??''}';
+   if(!const {'accrual','salary','worker_entitlement','opening_balance','previous_receivable','payment','payment_reversal','irrigation','irrigation_reversal','reversal'}.contains(type))continue;
+   // Worker ledger sign is credit - debit: positive entitlements reduce
+   // what the worker owes; negative cash payments increase it.
    final signed=(row['signed_amount'] as num?)?.round()??0;
-   // Count only movements that create a debt owed by the worker.
-   // Worker accruals and payments are not new debt owed to the station.
-   if((type=='previous_receivable'||type=='opening_balance'||type=='irrigation')&&signed<0)total+=-signed;
-   // Legacy reversal of a debt-generating irrigation cancels that debt.
-   if(type=='irrigation_reversal'&&signed>0&&!'${row['notes']??''}'.startsWith('عكس استحقاق العامل'))total-=signed;
+   total-=signed;
   }
   return total.clamp(0,1<<62).toInt();
  }
