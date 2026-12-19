@@ -194,5 +194,45 @@ void main() {
         600,
       );
     });
+
+    test('worker period debt counts debt-originating movements before settlements', () {
+      final rows = <Map<String, Object?>>[
+        {'date':'2035-02-28','type':'previous_receivable','signed_amount':-900},
+        {'date':'2035-03-01','type':'previous_receivable','signed_amount':-100},
+        {'date':'2035-03-02','type':'irrigation','signed_amount':-200},
+        {'date':'2035-03-03','type':'payment','signed_amount':-500},
+        {'date':'2035-03-04','type':'accrual','signed_amount':700},
+        {'date':'2035-03-05','type':'irrigation_reversal','signed_amount':50,'notes':'عكس حركة سقاية'},
+        {'date':'2035-03-06','type':'previous_receivable','signed_amount':-1000,'is_reversed':1},
+        {'date':'2035-04-01','type':'previous_receivable','signed_amount':-300},
+      ];
+
+      expect(
+        GlobalFinancialReportService.workerDebtAccruedInPeriod(
+          rows,
+          from: DateTime(2035, 3, 1),
+          to: DateTime(2035, 3, 31),
+        ),
+        250,
+      );
+    });
+
+    test('worker period debt does not count worker wage accruals or payments as debt', () {
+      final rows = <Map<String, Object?>>[
+        {'date':'2035-03-01','type':'accrual','signed_amount':-500},
+        {'date':'2035-03-02','type':'payment','signed_amount':-300},
+        {'date':'2035-03-03','type':'worker_entitlement','signed_amount':-200},
+      ];
+
+      expect(
+        GlobalFinancialReportService.workerDebtAccruedInPeriod(
+          rows,
+          from: DateTime(2035, 3, 1),
+          to: DateTime(2035, 3, 31),
+        ),
+        0,
+      );
+    });
+
   });
 }
