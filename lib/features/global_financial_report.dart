@@ -50,23 +50,30 @@ class GlobalFinancialReportService {
  }
  static int periodDebtTotal({required Iterable<int> irrigationDebts,required Iterable<int> manualDebts})=>irrigationDebts.fold<int>(0,(sum,v)=>sum+v)+manualDebts.fold<int>(0,(sum,v)=>sum+v);
  static int debtForMode({required int periodDebt,required int previousDebt,required bool includePreviousDebt})=>periodDebt+(includePreviousDebt?previousDebt:0);
- static int partyDebtInPeriod(Iterable<Map<String,Object?>> rows,{DateTime? from,DateTime? to,}){
+ static int workerDebtAccruedInPeriod(Iterable<Map<String,Object?>> rows,{DateTime? from,DateTime? to,}){
   final start=from==null?null:DateTime(from.year,from.month,from.day);
   final end=to==null?null:DateTime(to.year,to.month,to.day+1);
-  var openingBalance=0,periodMovement=0;
+  var total=0;
   for(final row in rows){
    final date=DateTime.tryParse('${row['date']??''}');
-   if(date==null)continue;
+   if(date==null||(start!=null&&date.isBefore(start))||(end!=null&&!date.isBefore(end)))continue;
+   // A reversed journal voucher must not be counted alongside its reversal.
+   if(row['is_reversed']==true||(row['is_reversed'] as num?)?.toInt()==1)continue;
+   final type='${row['type']??''}';
    final signed=(row['signed_amount'] as num?)?.round()??0;
-   if(start!=null&&date.isBefore(start)){openingBalance+=signed;continue;}
-   if(end!=null&&!date.isBefore(end))continue;
-   periodMovement+=signed;
+   // Count debt-originating worker movements only. Worker accruals and
+   // payments are station obligations/settlements, not new worker debt.
+   if((type=='previous_receivable'||type=='opening_balance'||type=='irrigation')&&signed<0){
+    total+=-signed;
+   }
+   // A legacy reversal of a debt-generating irrigation offsets that debt.
+   if(type=='irrigation_reversal'&&signed>0&&!'${row['notes']??''}'.startsWith('عكس استحقاق العامل')){
+    total-=signed;
+   }
   }
-  final openingDebt=openingBalance<0?-openingBalance:0;
-  final closingBalance=openingBalance+periodMovement;
-  final closingDebt=closingBalance<0?-closingBalance:0;
-  return (closingDebt-openingDebt).clamp(0,1<<62).toInt();
+  return total.clamp(0,1<<62).toInt();
  }
+ static int partyDebtInPeriod(Iterable<Map<String,Object?>> rows,{DateTime? from,DateTime? to,})=>workerDebtAccruedInPeriod(rows,from:from,to:to);
  static int partyDebtBeforePeriod(Iterable<Map<String,Object?>> rows,DateTime from){final start=DateTime(from.year,from.month,from.day);var balance=0;for(final row in rows){final date=DateTime.tryParse('${row['date']??''}');if(date==null||!date.isBefore(start))continue;balance+=(row['signed_amount'] as num?)?.round()??0;}return balance<0?-balance:0;}
  static int totalDebtToDeduct({required bool deductDebt,required int generalPeriodDebt,required int generalPreviousDebt,required int partnerPeriodDebt,required int partnerPreviousDebt,required bool includePreviousDebt})=>!deductDebt?0:generalPeriodDebt+partnerPeriodDebt+(includePreviousDebt?generalPreviousDebt+partnerPreviousDebt:0);
  static int partnerDebtShare({required int generalDebtShare,required int ownDebt})=>generalDebtShare+ownDebt;
