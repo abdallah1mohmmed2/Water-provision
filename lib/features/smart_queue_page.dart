@@ -281,7 +281,6 @@ class SmartQueueService {
   Future<Map<String,Object?>> plan() async {
     final settings=await repository.settings(), cap=(settings['smart_queue_nine_hour_limit']??'true')=='true';
     final rows=await entries();
-    final settings=await repository.settings();
     if ((settings['smart_queue_zero_duration_last'] ?? 'false') == 'true') {
       rows.sort((a,b) {
         final am=(a['last_minutes'] as num?)?.toInt() ?? 0;
