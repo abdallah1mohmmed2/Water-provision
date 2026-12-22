@@ -982,12 +982,14 @@ class StationRepository {
           'party_id': smart.first['party_id'],
           'party_name_snapshot': party.first['name'],
           'dispatch_mode': 'queue',
-          'action': served ? 'served' : 'returned',
-          'status': served ? 'served' : 'not_served',
+          // Manual queue completion is not proof of an actual irrigation.
+          // Only recordIrrigation() may mark a dispatch as served.
+          'action': 'returned',
+          'status': 'not_served',
           'original_position': dispatch['original_position'],
           'queue_entry_id': queueEntryId,
           'occurred_at': eventNow,
-          'details': served ? 'إنهاء من شاشة الطابور' : 'تأجيل أو عدم تقديم الخدمة',
+          'details': served ? 'إنهاء الطابور دون تسجيل سقاية فعلية' : 'تأجيل أو عدم تقديم الخدمة',
         });
       }
     }
