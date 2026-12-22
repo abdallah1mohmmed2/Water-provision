@@ -262,6 +262,30 @@ void main() {
     await db.update('settings', {'value': originalSystemType}, 'key=?', ['system_type']);
   });
 
+  test('مقاصة مديونية المستفيد تتم داخل حسابه وتفصل الدين السابق عن دين الفترة', () {
+    int period(int opening, int movement) =>
+        GlobalFinancialReportService.beneficiaryPeriodDebt(
+          openingBalance: opening, periodMovement: movement,
+        );
+    int previous(int opening) =>
+        GlobalFinancialReportService.beneficiaryPreviousDebt(opening);
+
+    // دين سابق 31,000 + صافي حركة الفترة 20,000 = 51,000.
+    expect(previous(31000), 31000);
+    expect(period(31000, 20000), 20000);
+    expect(previous(31000) + period(31000, 20000), 51000);
+
+    // رصيد دائن سابق 10,000 يخصم من حركة الفترة: 25,000 - قبض 5,000 - 10,000.
+    expect(period(-10000, 20000), 10000);
+    // الرصيد الدائن السابق يغطي كامل سقايات الفترة فلا ينشأ دين.
+    expect(period(-31000, 25000), 0);
+    // رصيد المستفيد الأول لا يُستخدم في تسوية حساب المستفيد الثاني.
+    final partyOneDebt = period(-10000, 20000);
+    final partyTwoDebt = period(0, 7000);
+    expect(partyOneDebt + partyTwoDebt, 17000);
+    expect(partyTwoDebt, 7000);
+  });
+
   test('التقرير المالي العام يضم يوم النهاية ويظل للقراءة فقط ويحد قبض الدين السابق لكل مستفيد', () async {
     final stationId = await StationRepository(db).accounting.currentStationId();
     final reportDay = DateTime.now();
