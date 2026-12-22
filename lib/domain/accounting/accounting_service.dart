@@ -1847,6 +1847,36 @@ class AccountingService {
           where: 'id=?',
           whereArgs: [bookingId],
         );
+        final bookingDispatches = await tx.query(
+          'smart_queue_booking_dispatches',
+          where: 'booking_id=?',
+          whereArgs: [bookingId],
+          limit: 1,
+        );
+        if (bookingDispatches.isNotEmpty) {
+          final dispatch = bookingDispatches.single;
+          final nextSmartPosition = await tx.rawQuery(
+            'SELECT COALESCE(MAX(position),0)+1 next_position FROM smart_queue_entries WHERE station_id=?',
+            [dispatch['station_id']],
+          );
+          await tx.update(
+            'smart_queue_entries',
+            {
+              'enabled': 1,
+              'position': (nextSmartPosition.first['next_position'] as num).toInt(),
+              'manual_order': 0,
+              'last_served_at': now,
+              'updated_at': now,
+            },
+            where: 'id=? AND station_id=?',
+            whereArgs: [dispatch['smart_queue_entry_id'], dispatch['station_id']],
+          );
+          await tx.delete(
+            'smart_queue_booking_dispatches',
+            where: 'id=?',
+            whereArgs: [dispatch['id']],
+          );
+        }
       }
       return id;
     }, captureSyncTables: const {'irrigations', 'payments'}));
