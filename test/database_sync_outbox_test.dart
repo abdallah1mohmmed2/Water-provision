@@ -94,6 +94,13 @@ void main() {
     );
     await database.delete('workers', "name LIKE 'SYNC-TEST-PREVIOUS-DEBT-%'", const []);
     await database.delete('partners', "name LIKE 'SYNC-TEST-PREVIOUS-DEBT-%'", const []);
+    // History intentionally survives party deletion in production. Clean
+    // only test-party history before SQLite can reuse those local IDs.
+    await database.delete(
+      'smart_queue_dispatch_history',
+      "party_type='beneficiary' AND party_id IN (SELECT id FROM beneficiaries WHERE name LIKE 'SYNC-TEST-%')",
+      const [],
+    );
     await database.delete('beneficiaries', "name LIKE 'SYNC-TEST-%'", const []);
     await database.delete('sync_queue', '1=1', const []);
   });
