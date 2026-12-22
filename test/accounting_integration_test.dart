@@ -4873,14 +4873,14 @@ void main() {
           'SELECT DISTINCT je.id FROM journal_entries je LEFT JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.beneficiary_id=? OR (je.reference_type=? AND je.reference_id=?) OR (je.reference_type=? AND je.reference_id=?) OR (je.reference_type=? AND je.reference_id=?)',
           [beneficiaryId, 'irrigation', irrigationId ?? -1, 'beneficiary_manual_debt', debtId ?? -1, 'diesel_opening_balance', stockMovementId ?? -1],
         );
+        // Source tables hold foreign keys to their journal entries. Remove
+        // them before deleting journal lines/entries to keep FK enforcement on.
+        await tx.delete('beneficiary_manual_debts', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('diesel_movements', where: 'notes IN (?,?)', whereArgs: ['مخزون اختبار الأثر التاريخي', 'سلفة اختبار الأثر التاريخي']);
         for (final row in ids) {
           await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [row['id']]);
           await tx.delete('journal_entries', where: 'id=?', whereArgs: [row['id']]);
         }
-        // Remove source rows first: beneficiary_manual_debts.journal_entry_id
-        // references journal_entries and must be cleared before deleting entries.
-        await tx.delete('beneficiary_manual_debts', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
-        await tx.delete('diesel_movements', where: 'notes IN (?,?)', whereArgs: ['مخزون اختبار الأثر التاريخي', 'سلفة اختبار الأثر التاريخي']);
         if (irrigationId != null) {
           await tx.delete('cloud_periods', where: 'irrigation_id=?', whereArgs: [irrigationId]);
           await tx.delete('irrigations', where: 'id=?', whereArgs: [irrigationId]);
