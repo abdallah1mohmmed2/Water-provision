@@ -36,6 +36,7 @@ class SyncInboxApplier {
     'period_closures': 'accounting',
     'cash_reconciliations': 'accounting',
     'downtime_records': 'operations',
+    'smart_queue_dispatch_history': 'operations',
   };
 
   static const _reserved = {'_global_id', '_global_refs', '_unresolved_refs', '_derived_global_ids', '_p1_effect_ids', '_p2_effect_ids', '_p2_replacement', '_p3c_batch', '_p3c_monthly_batch', '_p3d_distribution', '_command'};
@@ -45,7 +46,7 @@ class SyncInboxApplier {
     'worker_transactions', 'partner_transactions', 'journal_entries',
     'journal_lines', 'diesel_movements', 'beneficiary_manual_debts',
     'general_account_transactions', 'accountant_reconciliation_months',
-    'period_closures', 'cash_reconciliations', 'downtime_records',
+    'period_closures', 'cash_reconciliations', 'downtime_records', 'smart_queue_dispatch_history',
   };
   static final _uuid = RegExp(
     r'^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-4[0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$',
