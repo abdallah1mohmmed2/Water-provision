@@ -24,20 +24,49 @@ class BusinessSyncPayload {
   }) async {
     final payload = Map<String, Object?>.from(original);
     if (table == 'smart_queue_dispatch_history') {
-      final partyType = '${payload['party_type'] ?? ''}';
-      // Queue/irrigation paths may provide either the domain party type
-      // or the backing table name. Normalize both forms before resolving the
-      // cross-device identity; never reject a valid party for this difference.
-      final partyTable = switch (partyType) {
-        'beneficiary' || 'beneficiaries' => 'beneficiaries',
-        'worker' || 'workers' => 'workers',
-        'partner' || 'partners' => 'partners',
-        _ => throw StateError('نوع الطرف في سجل الدور الذكي غير صالح: $partyType'),
-      };
+      final partyType = '${payload['party_type'] ?? ''}'.trim();
       final partyId = (payload['party_id'] as num?)?.toInt();
       if (partyId == null || partyId <= 0) {
         throw StateError('معرف الطرف في سجل الدور الذكي غير صالح');
       }
+      // Older locally retained lifecycle rows may predate party_type being
+      // populated. Resolve that legacy case only when exactly one party table
+      // contains the local ID for this station; never guess across ID spaces.
+      var normalizedPartyType = partyType;
+      if (normalizedPartyType.isEmpty) {
+        final stationId = (payload['station_id'] as num?)?.toInt();
+        if (stationId == null || stationId <= 0) {
+          throw StateError('محطة سجل الدور الذكي غير صالحة');
+        }
+        final matches = <String>[];
+        for (final candidate in const {
+          'beneficiaries': 'beneficiary',
+          'workers': 'worker',
+          'partners': 'partner',
+        }.entries) {
+          final rows = await executor.query(
+            candidate.key,
+            columns: ['id'],
+            where: 'id=? AND station_id=?',
+            whereArgs: [partyId, stationId],
+            limit: 1,
+          );
+          if (rows.isNotEmpty) matches.add(candidate.value);
+        }
+        if (matches.length != 1) {
+          throw StateError(
+            'تعذر تحديد نوع الطرف لسجل الدور الذكي القديم: $partyId',
+          );
+        }
+        normalizedPartyType = matches.single;
+      }
+      // Accept both domain names and backing table names from current writers.
+      final partyTable = switch (normalizedPartyType) {
+        'beneficiary' || 'beneficiaries' => 'beneficiaries',
+        'worker' || 'workers' => 'workers',
+        'partner' || 'partners' => 'partners',
+        _ => throw StateError('نوع الطرف في سجل الدور الذكي غير صالح: $normalizedPartyType'),
+      };
       await GlobalIdentity.ensureRecord(executor, partyTable, partyId);
       final partyIdentity = await executor.query(
         'sync_global_identities',
