@@ -4785,4 +4785,111 @@ void main() {
   });
 
 
+  test('التقرير التاريخي يحتفظ بأثر السقايات والديون المعكوسة بعد نهاية الفترة', () async {
+    final stationId = await svc.currentStationId();
+    final repo = StationRepository(db);
+    final day = DateTime(2020, 2, 3);
+    final settings = await svc.settings();
+    final previous = <String, String>{
+      for (final key in ['system_type', 'solar_hourly_rate', 'partial_hour', 'rounding'])
+        key: settings[key] ?? '',
+    };
+    final beneficiaryId = await repo.createBeneficiary(
+      name: 'مستفيد اختبار الأثر التاريخي',
+    );
+    int? irrigationId;
+    int? debtId;
+    int? stockMovementId;
+    try {
+      await db.update('settings', {'value': 'solar'}, 'key=?', ['system_type']);
+      await db.update('settings', {'value': '6000'}, 'key=?', ['solar_hourly_rate']);
+      await db.update('settings', {'value': 'true'}, 'key=?', ['partial_hour']);
+      await db.update('settings', {'value': 'nearest'}, 'key=?', ['rounding']);
+
+      irrigationId = await svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: int.parse((await svc.settings())['selected_pump_id']!),
+        beneficiaryId: beneficiaryId,
+        start: day.add(const Duration(hours: 8)),
+        end: day.add(const Duration(hours: 9)),
+        systemType: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      );
+      debtId = await svc.addBeneficiaryDebt(
+        beneficiaryId: beneficiaryId,
+        amount: 5000,
+        date: day,
+        notes: 'مديونية تاريخية للاختبار',
+      );
+
+      await svc.addDieselMovement(
+        kind: 'opening_balance',
+        liters: 10,
+        unitPrice: 100,
+        date: day,
+        notes: 'مخزون اختبار الأثر التاريخي',
+      );
+      stockMovementId = (await db.query(
+        "SELECT id FROM diesel_movements WHERE kind='opening_balance' AND notes=? ORDER BY id DESC LIMIT 1",
+        args: ['مخزون اختبار الأثر التاريخي'],
+      )).single['id'] as int;
+      await svc.addDieselMovement(
+        beneficiaryId: beneficiaryId,
+        kind: 'advance',
+        liters: 2,
+        unitPrice: 100,
+        date: day,
+        notes: 'سلفة اختبار الأثر التاريخي',
+      );
+      final dieselAdvanceId = (await db.query(
+        "SELECT id FROM diesel_movements WHERE beneficiary_id=? AND kind='advance' AND notes=? ORDER BY id DESC LIMIT 1",
+        args: [beneficiaryId, 'سلفة اختبار الأثر التاريخي'],
+      )).single['id'] as int;
+
+      // All three originals are cancelled now, years after the report cutoff.
+      await svc.cancelBeneficiaryDebt(debtId, 1, 'اختبار عكس بعد الفترة');
+      await svc.cancelDieselMovement(dieselAdvanceId, 1, 'اختبار عكس بعد الفترة');
+      await svc.cancelIrrigation(irrigationId, 1, 'اختبار عكس بعد الفترة');
+
+      final report = await GlobalFinancialReportService(repo).load(from: day, to: day);
+      final party = report.beneficiaries.singleWhere((row) => row['id'] == beneficiaryId);
+      expect(party['irrigation_total'], 6000);
+      expect(report.revenue, 6000);
+      // Irrigation (6000) + manual debt (5000) + diesel advance (200)
+      // all existed at the historical cutoff; later reversals must not erase them.
+      expect(party['closing_balance'], 11200);
+      expect(party['period_movement'], 11200);
+    } finally {
+      await db.transaction((tx) async {
+        final ids = await tx.rawQuery(
+          'SELECT DISTINCT je.id FROM journal_entries je LEFT JOIN journal_lines jl ON jl.journal_entry_id=je.id WHERE jl.beneficiary_id=? OR (je.reference_type=? AND je.reference_id=?) OR (je.reference_type=? AND je.reference_id=?) OR (je.reference_type=? AND je.reference_id=?)',
+          [beneficiaryId, 'irrigation', irrigationId ?? -1, 'beneficiary_manual_debt', debtId ?? -1, 'diesel_opening_balance', stockMovementId ?? -1],
+        );
+        for (final row in ids) {
+          await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [row['id']]);
+          await tx.delete('journal_entries', where: 'id=?', whereArgs: [row['id']]);
+        }
+        await tx.delete('beneficiary_manual_debts', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
+        await tx.delete('diesel_movements', where: 'notes IN (?,?)', whereArgs: ['مخزون اختبار الأثر التاريخي', 'سلفة اختبار الأثر التاريخي']);
+        if (irrigationId != null) {
+          await tx.delete('cloud_periods', where: 'irrigation_id=?', whereArgs: [irrigationId]);
+          await tx.delete('irrigations', where: 'id=?', whereArgs: [irrigationId]);
+        }
+        await tx.delete('beneficiaries', where: 'id=?', whereArgs: [beneficiaryId]);
+      });
+      for (final entry in previous.entries) {
+        if (entry.value.isNotEmpty) {
+          await db.update('settings', {'value': entry.value}, 'key=?', [entry.key]);
+        }
+      }
+    }
+  });
+
+
 }
