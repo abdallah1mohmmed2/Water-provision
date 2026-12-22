@@ -954,7 +954,7 @@ void main() {
       whereArgs: ['smart_queue_dispatch_history'],
       orderBy: 'id',
     );
-    expect(outbox.length, greaterThanOrEqualTo(5));
+    expect(outbox.length, greaterThanOrEqualTo(6));
     for (final event in outbox) {
       final payload = jsonDecode(event['payload'] as String) as Map<String, dynamic>;
       expect(payload['_global_id'], isA<String>());
