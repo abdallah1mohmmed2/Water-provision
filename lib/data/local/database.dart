@@ -242,6 +242,18 @@ class AppDatabase {
       )
     ''');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_dispatch_entry ON smart_queue_dispatches(station_id,smart_queue_entry_id)');
+    await d.execute('''
+      CREATE TABLE IF NOT EXISTS smart_queue_booking_dispatches (
+        id INTEGER PRIMARY KEY,
+        station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
+        smart_queue_entry_id INTEGER NOT NULL REFERENCES smart_queue_entries(id) ON DELETE CASCADE,
+        booking_id INTEGER NOT NULL UNIQUE REFERENCES booking_requests(id) ON DELETE CASCADE,
+        original_position INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_booking_dispatch_entry ON smart_queue_booking_dispatches(station_id,smart_queue_entry_id)');
+
 
   }
 
