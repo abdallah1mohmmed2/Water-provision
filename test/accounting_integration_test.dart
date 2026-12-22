@@ -4865,28 +4865,6 @@ void main() {
       expect(report.revenue - baselineRevenue, 6000);
       // Irrigation (6000) + manual debt (5000) + diesel advance (200)
       // all existed at the historical cutoff; later reversals must not erase them.
-      // Temporary diagnostics: identify the exact source of any historical balance delta.
-      print('HISTORICAL_REPORT_DIAGNOSTIC party=${jsonEncode(party)}');
-      print('HISTORICAL_REPORT_DIAGNOSTIC beneficiary=${jsonEncode((await db.query(
-        'SELECT id,opening_balance,carried_balance FROM beneficiaries WHERE id=?',
-        args: [beneficiaryId],
-      )).single)}');
-      print('HISTORICAL_REPORT_DIAGNOSTIC debts=${jsonEncode(await db.query(
-        'SELECT id,amount,status,date,cancelled_at,journal_entry_id FROM beneficiary_manual_debts WHERE beneficiary_id=?',
-        args: [beneficiaryId],
-      ))}');
-      print('HISTORICAL_REPORT_DIAGNOSTIC irrigations=${jsonEncode(await db.query(
-        'SELECT id,total_amount,paid_amount,status,date,cancelled_at FROM irrigations WHERE beneficiary_id=?',
-        args: [beneficiaryId],
-      ))}');
-      print('HISTORICAL_REPORT_DIAGNOSTIC diesel=${jsonEncode(await db.query(
-        'SELECT id,amount,kind,date,beneficiary_id,irrigation_id FROM diesel_movements WHERE beneficiary_id=? OR notes IN (?,?)',
-        args: [beneficiaryId, 'مخزون اختبار الأثر التاريخي', 'سلفة اختبار الأثر التاريخي'],
-      ))}');
-      print('HISTORICAL_REPORT_DIAGNOSTIC ledger1200=${jsonEncode(await db.query(
-        "SELECT je.id,je.date,je.reference_type,je.reference_id,je.status,jl.id line_id,jl.debit,jl.credit,jl.beneficiary_id,a.code FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id WHERE jl.beneficiary_id=? OR a.code='1200' ORDER BY je.id,jl.id",
-        args: [beneficiaryId],
-      ))}');
       expect(party['closing_balance'], 11200);
       expect(party['period_movement'], 11200);
     } finally {
