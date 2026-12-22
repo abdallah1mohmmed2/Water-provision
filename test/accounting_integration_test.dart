@@ -4877,6 +4877,8 @@ void main() {
           await tx.delete('journal_lines', where: 'journal_entry_id=?', whereArgs: [row['id']]);
           await tx.delete('journal_entries', where: 'id=?', whereArgs: [row['id']]);
         }
+        // Remove source rows first: beneficiary_manual_debts.journal_entry_id
+        // references journal_entries and must be cleared before deleting entries.
         await tx.delete('beneficiary_manual_debts', where: 'beneficiary_id=?', whereArgs: [beneficiaryId]);
         await tx.delete('diesel_movements', where: 'notes IN (?,?)', whereArgs: ['مخزون اختبار الأثر التاريخي', 'سلفة اختبار الأثر التاريخي']);
         if (irrigationId != null) {
