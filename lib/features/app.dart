@@ -85,16 +85,43 @@ String money(Object? v) =>
 
 Widget _partyActivityAge(BuildContext context, String label, Object? rawDate) {
   final days = elapsedCalendarDaysSince(rawDate, AppClock.now());
-  final value = days == null ? 'لا توجد عملية مسجلة' : '$days يوم';
-  final color = Theme.of(context).colorScheme.onSurfaceVariant;
-  return Padding(
-    padding: const EdgeInsets.only(top: 7),
+  final isReceipt = label.contains('قبض');
+  final value = days == null ? 'لا يوجد' : '$days يوم';
+  final foreground = isReceipt
+      ? const Color(0xFF087443)
+      : const Color(0xFF15558B);
+  final background = isReceipt
+      ? const Color(0xFFEAF7F0)
+      : const Color(0xFFEDF6FF);
+  final border = isReceipt
+      ? const Color(0xFFA9DCC0)
+      : const Color(0xFFB8D9F4);
+  return Container(
+    height: 28,
+    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+    decoration: BoxDecoration(
+      color: background,
+      border: Border.all(color: border, width: 0.9),
+      borderRadius: BorderRadius.circular(8),
+    ),
     child: Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(Icons.schedule_rounded, size: 15, color: color),
-        const SizedBox(width: 6),
-        Expanded(child: Text('$label: $value',
-            style: TextStyle(fontSize: 12, color: color))),
+        Icon(
+          isReceipt ? Icons.receipt_long_rounded : Icons.water_drop_rounded,
+          size: 14,
+          color: foreground,
+        ),
+        const SizedBox(width: 4),
+        Text(
+          '${isReceipt ? 'آخر قبض' : 'آخر سقاية'}: $value',
+          style: TextStyle(
+            fontSize: 11,
+            height: 1,
+            fontWeight: FontWeight.w700,
+            color: foreground,
+          ),
+        ),
       ],
     ),
   );
@@ -5358,9 +5385,18 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
                                           color: b > 0 ? SaqiaTheme.reportError : _green,
                                         ),
                                       ),
-                                      if (b > 0)
-                                        _partyActivityAge(context, 'الأيام منذ آخر قبض نقدي منه', x['last_cash_receipt_date']),
-                                      _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
+                                      Padding(
+                                        padding: const EdgeInsets.only(top: 8),
+                                        child: Wrap(
+                                          spacing: 8,
+                                          runSpacing: 6,
+                                          children: [
+                                            if (b > 0)
+                                              _partyActivityAge(context, 'قبض', x['last_cash_receipt_date']),
+                                            _partyActivityAge(context, 'سقاية', x['last_irrigation_date']),
+                                          ],
+                                        ),
+                                      ),
                                       const SizedBox(height: 10),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
@@ -12357,7 +12393,7 @@ style: TextStyle(
       : _green,
 ),
                                           ),
-                                          _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
+                                          _partyActivityAge(context, 'سقاية', x['last_irrigation_date']),
                                           const SizedBox(height: 12),
                                       if (x['party_diesel_balance'] is num)
                                         PartyDieselBalance(x['party_diesel_balance'] as num),
