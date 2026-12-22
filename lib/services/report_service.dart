@@ -627,6 +627,15 @@ class ReportService {
                   // Informational irrigation rows have no running balance.
                   // Preserve a real zero balance on financial rows.
                   if (header == 'balance' &&
+                      (key == 'beneficiary_statement' || key == 'beneficiary_detailed')) {
+                    final rawBalance = row['balance'];
+                    final balance = rawBalance is num
+                        ? rawBalance
+                        : num.tryParse('${rawBalance ?? ''}');
+                    if (balance == null) return _shapeArabic('—');
+                    return _shapeArabic(_beneficiaryBalanceLabel(balance, money));
+                  }
+                  if (header == 'balance' &&
                       (key == 'worker_transactions' || key == 'partner_accounts') &&
                       !PartyStatementBalanceDisplay.hasBalance(row)) {
                     return _shapeArabic('—');
@@ -788,6 +797,21 @@ class ReportService {
           value: '${money(sumOf('net_amount'))} ريال',
           isBlueTint: true,
         ),
+      if ((key == 'beneficiary_statement' || key == 'beneficiary_detailed') &&
+          beneficiaryId != null && rows.isNotEmpty) ...[
+        StatBoxData(
+          number: 'B1',
+          title: 'الرصيد الختامي للمستفيد',
+          value: _beneficiaryBalanceLabel(
+            rows.last['balance'] is num
+                ? rows.last['balance'] as num
+                : num.tryParse('${rows.last['balance'] ?? ''}') ?? 0,
+            money,
+          ),
+          isLarge: true,
+          isBlueTint: true,
+        ),
+      ],
       if (partnerClosing != null) ...[
         StatBoxData(number: 'P1', title: 'إجمالي له', value: '${money(partnerLah)} ريال'),
         StatBoxData(number: 'P2', title: 'إجمالي عليه', value: '${money(partnerAlayh)} ريال', isBlueTint: true),
@@ -2038,6 +2062,18 @@ class ReportService {
   String _workerPeriod(DateTime? value) =>
       value == null ? 'غير محدد' : DateFormat('yyyy/MM/dd').format(value);
 
+  /// Beneficiary balances use the opposite sign convention to worker balances:
+  /// positive means the beneficiary owes the station; negative means the
+  /// station owes the beneficiary.
+  String _beneficiaryBalanceLabel(
+    num balance,
+    String Function(num) money,
+  ) {
+    if (balance > 0) return 'عليه ${money(balance.abs())} ريال';
+    if (balance < 0) return 'له ${money(balance.abs())} ريال';
+    return 'متوازن (0 ريال)';
+  }
+
   /// معاينة كشف حساب مستفيد واحد بالقالب الرسمي الجديد.
   Future<void> printBeneficiaryStatementOfficial({
     required int beneficiaryId,
@@ -2088,7 +2124,7 @@ class ReportService {
           '${rows[i]['description'] ?? '—'}',
           NumberFormat('#,##0').format(number(rows[i]['lah'])),
           NumberFormat('#,##0').format(number(rows[i]['alayh'])),
-          NumberFormat('#,##0').format(number(rows[i]['balance'])),
+          _beneficiaryBalanceLabel(number(rows[i]['balance']), (value) => NumberFormat('#,##0').format(value)),
         ],
     ];
 
@@ -2104,11 +2140,29 @@ class ReportService {
         StatBoxData(number: '1', title: 'عدد الحركات', value: NumberFormat('#,##0').format(rows.length), isBlueTint: true),
         StatBoxData(number: '2', title: 'إجمالي له', value: '${NumberFormat('#,##0').format(totalCredit)} ريال'),
         StatBoxData(number: '3', title: 'إجمالي عليه', value: '${NumberFormat('#,##0').format(totalDebit)} ريال', isBlueTint: true),
-        StatBoxData(number: '4', title: 'الرصيد الحالي', value: '${NumberFormat('#,##0').format(balance)} ريال', isLarge: true),
+        StatBoxData(
+          number: '4',
+          title: 'الرصيد الحالي',
+          value: _beneficiaryBalanceLabel(
+            balance,
+            (value) => NumberFormat('#,##0').format(value),
+          ),
+          isLarge: true,
+        ),
       ],
-      columns: const ['م', 'التاريخ', 'البيان', 'له (ريال)', 'عليه (ريال)', 'الرصيد المتراكم (ريال)'],
+      columns: const ['م', 'التاريخ', 'البيان', 'له (ريال)', 'عليه (ريال)', 'الرصيد المتراكم (له / عليه)'],
       rows: tableRows,
-      footerTotalRow: ['', 'الإجمالي', '', NumberFormat('#,##0').format(totalCredit), NumberFormat('#,##0').format(totalDebit), NumberFormat('#,##0').format(balance)],
+      footerTotalRow: [
+        '',
+        'الإجمالي',
+        '',
+        NumberFormat('#,##0').format(totalCredit),
+        NumberFormat('#,##0').format(totalDebit),
+        _beneficiaryBalanceLabel(
+          balance,
+          (value) => NumberFormat('#,##0').format(value),
+        ),
+      ],
       thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: _pdfFileName('كشف حساب المستفيد $name'),
       minTableRows: 7,
