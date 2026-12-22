@@ -1786,6 +1786,27 @@ class AccountingService {
         );
         if (dispatches.isNotEmpty) {
           final dispatch = dispatches.single;
+          final smartParty = await tx.query('smart_queue_entries', columns: ['party_type','party_id'], where: 'id=? AND station_id=?', whereArgs: [dispatch['smart_queue_entry_id'], dispatch['station_id']], limit: 1);
+          if (smartParty.isNotEmpty) {
+            final party = await tx.query('beneficiaries', columns: ['name'], where: 'id=? AND station_id=?', whereArgs: [smartParty.first['party_id'], dispatch['station_id']], limit: 1);
+            if (party.isNotEmpty) {
+              await tx.insert('smart_queue_dispatch_history', {
+                'station_id': dispatch['station_id'],
+                'event_key': const Uuid().v4(),
+                'dispatch_key': dispatch['dispatch_key'] ?? const Uuid().v4(),
+                'party_type': 'beneficiary',
+                'party_id': smartParty.first['party_id'],
+                'party_name_snapshot': party.first['name'],
+                'dispatch_mode': 'queue',
+                'action': 'served',
+                'status': 'served',
+                'original_position': dispatch['original_position'],
+                'queue_entry_id': queueId,
+                'occurred_at': now,
+                'details': 'تم تسجيل السقاية الفعلية',
+              });
+            }
+          }
           final nextSmartPosition = await tx.rawQuery(
             'SELECT COALESCE(MAX(position),0)+1 next_position FROM smart_queue_entries WHERE station_id=?',
             [dispatch['station_id']],
@@ -1855,6 +1876,27 @@ class AccountingService {
         );
         if (bookingDispatches.isNotEmpty) {
           final dispatch = bookingDispatches.single;
+          final smartParty = await tx.query('smart_queue_entries', columns: ['party_type','party_id'], where: 'id=? AND station_id=?', whereArgs: [dispatch['smart_queue_entry_id'], dispatch['station_id']], limit: 1);
+          if (smartParty.isNotEmpty) {
+            final party = await tx.query('beneficiaries', columns: ['name'], where: 'id=? AND station_id=?', whereArgs: [smartParty.first['party_id'], dispatch['station_id']], limit: 1);
+            if (party.isNotEmpty) {
+              await tx.insert('smart_queue_dispatch_history', {
+                'station_id': dispatch['station_id'],
+                'event_key': const Uuid().v4(),
+                'dispatch_key': dispatch['dispatch_key'] ?? const Uuid().v4(),
+                'party_type': 'beneficiary',
+                'party_id': smartParty.first['party_id'],
+                'party_name_snapshot': party.first['name'],
+                'dispatch_mode': 'booking',
+                'action': 'served',
+                'status': 'served',
+                'original_position': dispatch['original_position'],
+                'booking_id': bookingId,
+                'occurred_at': now,
+                'details': 'تم تسجيل السقاية الفعلية من الحجز',
+              });
+            }
+          }
           final nextSmartPosition = await tx.rawQuery(
             'SELECT COALESCE(MAX(position),0)+1 next_position FROM smart_queue_entries WHERE station_id=?',
             [dispatch['station_id']],
