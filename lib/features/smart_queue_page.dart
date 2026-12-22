@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
+import 'package:sqflite/sqflite.dart';
 import '../data/repositories/repositories.dart';
 import '../core/app_clock.dart';
 import '../services/official_report_template.dart';
@@ -115,6 +116,22 @@ class SmartQueueService {
         );
       }
       await tx.insert('smart_queue_history',{'station_id':station,'party_type':type,'party_id':partyId,'party_name_snapshot':party.first['name'],'action':value?'manually_enabled':'manually_disabled','happened_at':now,'position_snapshot':position});
+      if (value && found.isNotEmpty) {
+        await _appendDispatchHistory(
+          tx,
+          station: station,
+          dispatchKey: const Uuid().v4(),
+          partyType: type,
+          partyId: partyId,
+          partyName: '${party.first['name']}',
+          mode: 'queue',
+          action: 'reactivated',
+          status: 'reactivated',
+          originalPosition: position,
+          occurredAt: now,
+          details: 'إعادة تفعيل يدوية بعد إيقاف سابق',
+        );
+      }
     });
   }
 
