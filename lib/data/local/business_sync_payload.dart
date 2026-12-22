@@ -11,6 +11,7 @@ class BusinessSyncPayload {
     'beneficiary_manual_debts',
     'worker_transactions',
     'partner_transactions',
+    'smart_queue_dispatch_history',
   };
   final DatabaseExecutor executor;
   BusinessSyncPayload(this.executor);
