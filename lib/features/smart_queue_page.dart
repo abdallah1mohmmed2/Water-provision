@@ -45,6 +45,7 @@ class SmartQueueService {
           'enabled':1,'auto_managed':1,'manual_order':0,'last_served_at':p['last_served_at'],
           'created_at':AppClock.now().toIso8601String(),'updated_at':AppClock.now().toIso8601String()
         });
+        await tx.insert('smart_queue_history',{'station_id':station,'party_type':type,'party_id':id,'party_name_snapshot':p['name'],'action':'auto_added','happened_at':AppClock.now().toIso8601String(),'position_snapshot':pos});
       }
     });
   }
@@ -212,6 +213,23 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
     finally{if(mounted)setState(()=>busy=false);}
   }
   String typeName(String t)=>switch(t){'beneficiary'=>'مستفيد','worker'=>'عامل','partner'=>'شريك',_=>t};
+  Future<void> showHistory() async {
+    final items=await service.history();
+    if(!mounted)return;
+    await showDialog<void>(context:context,builder:(d)=>AlertDialog(
+      title:const Text('سجل اختيارات الدور الذكي'),
+      content:SizedBox(width:420,child:items.isEmpty
+        ? const Text('لا يوجد سجل اختيارات حتى الآن.')
+        : ListView.builder(shrinkWrap:true,itemCount:items.length,itemBuilder:(ctx,i){
+          final x=items[i];
+          final action=switch('${x['action']}'){
+            'auto_added'=>'إضافة تلقائية','manually_enabled'=>'إعادة تفعيل يدوية','manually_disabled'=>'إلغاء يدوي',_=>'تغيير'
+          };
+          return ListTile(dense:true,title:Text('${x['party_name_snapshot']}'),subtitle:Text('${typeName('${x['party_type']}')} • $action • ${x['happened_at']}'));
+        })),
+      actions:[TextButton(onPressed:()=>Navigator.pop(d),child:const Text('إغلاق'))],
+    ));
+  }
   Future<void> add() async {
     final options=await service.available();if(!mounted)return;
     final chosen=await showDialog<Map<String,Object?>>(context:context,builder:(d)=>SimpleDialog(
@@ -240,7 +258,7 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
   }
   @override Widget build(BuildContext context){
     final active=rows.where((x)=>x['enabled']==1).toList(), disabled=rows.where((x)=>x['enabled']!=1).toList();
-    return Scaffold(appBar:AppBar(title:const Text('الدور الذكي للمسقّيين'),actions:[IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),
+    return Scaffold(appBar:AppBar(title:const Text('الدور الذكي للمسقّيين'),actions:[IconButton(tooltip:'سجل اختيارات الدور',onPressed:busy?null:showHistory,icon:const Icon(Icons.history)),IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),
       body:loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(12),children:[
         Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           const Text('يُرتّب الدور حسب أقدم سقاية. لا يخرج الاسم من الدور إلا بعد تسجيل سقاية فعلية له. السقاية لشخص من خارج الدور لا تغيّر ترتيب الأسماء.'),
