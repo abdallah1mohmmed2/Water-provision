@@ -25,11 +25,14 @@ class BusinessSyncPayload {
     final payload = Map<String, Object?>.from(original);
     if (table == 'smart_queue_dispatch_history') {
       final partyType = '${payload['party_type'] ?? ''}';
+      // Queue/irrigation paths may provide either the domain party type
+      // or the backing table name. Normalize both forms before resolving the
+      // cross-device identity; never reject a valid party for this difference.
       final partyTable = switch (partyType) {
-        'beneficiary' => 'beneficiaries',
-        'worker' => 'workers',
-        'partner' => 'partners',
-        _ => throw StateError('نوع الطرف في سجل الدور الذكي غير صالح'),
+        'beneficiary' || 'beneficiaries' => 'beneficiaries',
+        'worker' || 'workers' => 'workers',
+        'partner' || 'partners' => 'partners',
+        _ => throw StateError('نوع الطرف في سجل الدور الذكي غير صالح: $partyType'),
       };
       final partyId = (payload['party_id'] as num?)?.toInt();
       if (partyId == null || partyId <= 0) {
