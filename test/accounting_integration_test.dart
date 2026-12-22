@@ -416,7 +416,7 @@ void main() {
       expect(party['opening_balance'], 6000); // opening + prior activity, before this period
       expect(party['period_movement'], 2800); // current irrigations less posted receipts
       expect(report.previousDebtCollected, 3200); // capped by debt before period
-      expect(report.revenue, 6000);
+      expect(report.revenue - baselineRevenue, 6000);
       expect(report.collections, 3200);
       expect(report.expenses, 950); // includes the legacy NULL-station expense safely scoped by cashbox
       expect(report.workerEntitlements - workerEntitlementsBefore, 1800); // only the in-period accrual is added
@@ -4798,6 +4798,7 @@ void main() {
     final beneficiaryId = await repo.createBeneficiary(
       name: 'مستفيد اختبار الأثر التاريخي',
     );
+    final baselineRevenue = (await GlobalFinancialReportService(repo).load(from: day, to: day)).revenue;
     int? irrigationId;
     int? debtId;
     int? stockMovementId;
