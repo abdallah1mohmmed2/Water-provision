@@ -887,6 +887,11 @@ class StationRepository {
         reason: reason,
       );
     });
+    // A postponed smart-queue dispatch means no irrigation took place:
+    // restore its exact prior priority unless the queue policy cancelled it.
+    if (policy != 'cancel') {
+      await _restoreSmartQueueDispatch(id, served: false);
+    }
   }
 
   Future<void> serveSpecific(int id, int userId, String reason) async {
@@ -916,8 +921,18 @@ class StationRepository {
       'SELECT * FROM queue_entries WHERE id=?',
       [id],
     )).first;
+    final dispatch = await db.query(
+      'smart_queue_dispatches',
+      columns: ['id'],
+      where: 'queue_entry_id=?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    final isSmartDispatch = dispatch.isNotEmpty;
     final circular = ((await settings())['queue_type'] ?? 'circular') == 'circular';
-    if (circular) {
+    // A smart-queue item completes its temporary visit here and returns to
+    // the smart queue; ordinary circular entries retain their old rotation.
+    if (circular && !isSmartDispatch) {
       await rotateCircularQueue(id);
     } else {
       await db.transaction(
@@ -936,6 +951,50 @@ class StationRepository {
       recordId: id,
       oldValues: old,
     );
+    if (isSmartDispatch) {
+      await _restoreSmartQueueDispatch(id, served: true);
+    }
+  }
+
+  Future<void> _restoreSmartQueueDispatch(
+    int queueEntryId, {
+    required bool served,
+  }) async {
+    final now = AppClock.now().toIso8601String();
+    await db.transaction((tx) async {
+      final rows = await tx.query(
+        'smart_queue_dispatches',
+        where: 'queue_entry_id=?',
+        whereArgs: [queueEntryId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      final dispatch = rows.single;
+      var position = (dispatch['original_position'] as num).toInt();
+      if (served) {
+        final next = await tx.rawQuery(
+          'SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=?',
+          [dispatch['station_id']],
+        );
+        position = (next.first['n'] as num).toInt();
+      }
+      await tx.update(
+        'smart_queue_entries',
+        {
+          'enabled': 1,
+          'position': position,
+          'manual_order': served ? 0 : 1,
+          'updated_at': now,
+        },
+        where: 'id=? AND station_id=?',
+        whereArgs: [dispatch['smart_queue_entry_id'], dispatch['station_id']],
+      );
+      await tx.delete(
+        'smart_queue_dispatches',
+        where: 'id=?',
+        whereArgs: [dispatch['id']],
+      );
+    });
   }
 
   Future<void> rotateCircularQueue(int servedId) => db.transaction(
