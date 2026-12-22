@@ -306,16 +306,19 @@ void main() {
       'opening_balance': 1000, 'carried_balance': 0, 'status': 'active',
       'created_at': priorDay.toIso8601String(), 'updated_at': priorDay.toIso8601String(),
     });
-    Future<int> irrigation(DateTime date, int amount, {String type = 'solar', String? hybridSource}) => db.insert('irrigations', {
+    Future<int> irrigation(DateTime date, int amount, {String type = 'solar', String? hybridSource, String status = 'posted'}) => db.insert('irrigations', {
       'station_id': stationId, 'pump_id': 1, 'beneficiary_id': beneficiaryId,
       'party_type': 'beneficiary', 'date': date.toIso8601String(),
       'start_datetime': date.toIso8601String(), 'end_datetime': date.add(const Duration(hours: 1)).toIso8601String(),
       'minutes': 60, 'system_type': type, 'hybrid_source': hybridSource, 'chargeable_minutes': 60,
-      'total_amount': amount, 'paid_amount': 0, 'status': 'posted',
+      'total_amount': amount, 'paid_amount': 0, 'status': status,
       'created_at': date.toIso8601String(), 'updated_at': date.toIso8601String(),
     });
     await irrigation(priorDay, 5000);
     final inPeriodIrrigationId = await irrigation(reportDay, 3000);
+    final cancelledIrrigationId = await irrigation(reportDay, 9000);
+    await svc.cancelIrrigation(cancelledIrrigationId, 1, 'إلغاء سقاية ضمن اختبار التقرير');
+    final pendingIrrigationId = await irrigation(reportDay, 7000, status: 'pending');
     await irrigation(reportDay, 1000, type: 'diesel');
     await irrigation(reportDay, 2000, type: 'equivalent_hybrid', hybridSource: 'solar');
     final expenseId = await db.insert('expenses', {
@@ -456,6 +459,8 @@ void main() {
           whereArgs: [1],
         );
       });
+      await db.delete('irrigations', 'id=?', [cancelledIrrigationId]);
+      await db.delete('irrigations', 'id=?', [pendingIrrigationId]);
       await db.delete('payments', 'id=?', [paymentId]);
       await db.transaction((tx) async {
         final entries = await tx.query(
