@@ -171,8 +171,8 @@ class GlobalFinancialReportService {
    final ledgerClosing=await _beneficiaryLedgerBalanceAt(n(row['id']),station,endExclusive);
    // Use journal snapshots only when both cutoffs are represented. This
    // captures later cancellations without mixing a partial GL with legacy rows.
-   if(ledgerOpening!=null&&ledgerClosing!=null){
-    opening=ledgerOpening;
+   if(ledgerClosing!=null){
+    opening=ledgerOpening??opening;
     closing=ledgerClosing;
     periodMovement=closing-opening;
     row['closing_balance']=closing;
