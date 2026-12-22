@@ -38,12 +38,8 @@ class SmartQueueService {
       for(final p in candidates) {
         final type='${p['party_type']}', id=(p['id'] as num).toInt();
         final found=await tx.query('smart_queue_entries',columns:['id','auto_managed'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,id],limit:1);
-        if(found.isNotEmpty) {
-          if ((found.first['auto_managed'] as num?)?.toInt() == 1) {
-            await tx.update('smart_queue_entries',{'enabled':1,'updated_at':AppClock.now().toIso8601String()},where:'id=?',whereArgs:[found.first['id']]);
-          }
-          continue;
-        }
+        // Existing entries are authoritative. Automatic discovery must never undo a manual cancellation.
+        if(found.isNotEmpty) continue;
         await tx.insert('smart_queue_entries',{
           'station_id':station,'party_type':type,'party_id':id,'position':++pos,
           'enabled':1,'auto_managed':1,'manual_order':0,'last_served_at':p['last_served_at'],
