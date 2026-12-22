@@ -997,17 +997,33 @@ void main() {
     try {
       await repository.setSetting('system_type', 'diesel');
       await repository.setSetting('queue_type', 'circular');
-      await database.insert('smart_queue_entries', {
-        'station_id': stationId,
-        'party_type': 'beneficiary',
-        'party_id': partyId,
-        'position': 1,
-        'enabled': 1,
-        'auto_managed': 0,
-        'manual_order': 0,
-        'created_at': stamp,
-        'updated_at': stamp,
-      });
+      final existingSmartEntry = await database.query(
+        'smart_queue_entries',
+        columns: ['id'],
+        where: "station_id=? AND party_type='beneficiary' AND party_id=?",
+        whereArgs: [stationId, partyId],
+        limit: 1,
+      );
+      if (existingSmartEntry.isEmpty) {
+        await database.insert('smart_queue_entries', {
+          'station_id': stationId,
+          'party_type': 'beneficiary',
+          'party_id': partyId,
+          'position': 1,
+          'enabled': 1,
+          'auto_managed': 0,
+          'manual_order': 0,
+          'created_at': stamp,
+          'updated_at': stamp,
+        });
+      } else {
+        await database.update(
+          'smart_queue_entries',
+          {'enabled': 1, 'updated_at': stamp},
+          where: 'id=?',
+          whereArgs: [existingSmartEntry.first['id']],
+        );
+      }
       final smartQueue = SmartQueueService(repository);
       expect(await smartQueue.dispatchBeneficiariesToQueue([partyId]), 1);
       final queue = (await database.query(
