@@ -62,7 +62,7 @@ class SmartQueueService {
          (SELECT i.start_datetime FROM irrigations i WHERE i.party_type=? AND i.$col=q.party_id AND i.status!='cancelled' ORDER BY i.start_datetime DESC,i.id DESC LIMIT 1) latest_irrigation_at,
          (SELECT i.minutes FROM irrigations i WHERE i.party_type=? AND i.$col=q.party_id AND i.status!='cancelled' ORDER BY i.start_datetime DESC,i.id DESC LIMIT 1) last_minutes
         FROM smart_queue_entries q JOIN $table p ON p.id=q.party_id
-        WHERE q.station_id=? AND q.party_type=? AND $active ${disabled?'':'AND q.enabled=1'}
+        WHERE q.station_id=? AND q.party_type=? AND $active ${disabled?'':'AND q.enabled=1'}\n          AND NOT EXISTS (SELECT 1 FROM smart_queue_dispatches sd WHERE sd.smart_queue_entry_id=q.id)
           ${includeServedToday?'':disabled?'AND (q.enabled=0 OR q.last_served_at IS NULL OR date(q.last_served_at)<date(?))':'AND (q.last_served_at IS NULL OR date(q.last_served_at)<date(?))'}
         ORDER BY q.position,q.id
       ''',[type,type,station,type,if(!includeServedToday) AppClock.now().toIso8601String().substring(0,10)]));
@@ -105,6 +105,64 @@ class SmartQueueService {
   Future<List<Map<String,Object?>>> history({int limit=100}) async {
     final station=await _station();
     return repository.db.query('smart_queue_history',where:'station_id=?',whereArgs:[station],orderBy:'happened_at DESC,id DESC',limit:limit);
+  }
+
+  /// Move selected beneficiaries into the live circular queue atomically.
+  /// The dispatch mapping preserves their smart-queue priority until the
+  /// queue is either served or postponed without service.
+  Future<int> dispatchBeneficiariesToQueue(List<int> beneficiaryIds) async {
+    if (beneficiaryIds.isEmpty) return 0;
+    final station = await _station();
+    final now = AppClock.now().toIso8601String();
+    var moved = 0;
+    await repository.db.transaction((tx) async {
+      for (final partyId in beneficiaryIds.toSet()) {
+        final smart = await tx.query(
+          'smart_queue_entries',
+          where: "station_id=? AND party_type='beneficiary' AND party_id=? AND enabled=1",
+          whereArgs: [station, partyId],
+          limit: 1,
+        );
+        if (smart.isEmpty) continue;
+        final alreadyQueued = await tx.query(
+          'queue_entries',
+          columns: ['id'],
+          where: "beneficiary_id=? AND status IN ('waiting','postponed')",
+          whereArgs: [partyId],
+          limit: 1,
+        );
+        if (alreadyQueued.isNotEmpty) {
+          throw StateError('المستفيد رقم $partyId موجود مسبقًا في الطابور');
+        }
+        final next = await tx.rawQuery(
+          "SELECT COALESCE(MAX(position),0)+1 n FROM queue_entries WHERE status IN ('waiting','postponed')",
+        );
+        final position = (next.first['n'] as num).toInt();
+        final queueId = await tx.insert('queue_entries', {
+          'beneficiary_id': partyId,
+          'position': position,
+          'cycle_number': 1,
+          'status': 'waiting',
+          'created_at': now,
+          'updated_at': now,
+        });
+        await tx.insert('smart_queue_dispatches', {
+          'station_id': station,
+          'smart_queue_entry_id': smart.first['id'],
+          'queue_entry_id': queueId,
+          'original_position': smart.first['position'],
+          'created_at': now,
+        });
+        await tx.update(
+          'smart_queue_entries',
+          {'enabled': 0, 'updated_at': now},
+          where: 'id=?',
+          whereArgs: [smart.first['id']],
+        );
+        moved++;
+      }
+    });
+    return moved;
   }
 
   Future<void> setAutoMode(String partyType, bool enabled) async {
@@ -200,7 +258,7 @@ class SmartQueuePage extends StatefulWidget {
 }
 class _SmartQueuePageState extends State<SmartQueuePage>{
   late final service=SmartQueueService(widget.repository);
-  List<Map<String,Object?>> rows=[]; bool loading=true,busy=false;
+  List<Map<String,Object?>> rows=[]; bool loading=true,busy=false;\n  final Set<int> selectedBeneficiaries = <int>{};
   @override void initState(){super.initState();load();}
   Future<void> load() async {
     try{final x=await service.entries(disabled:true);if(mounted)setState(() { rows=x; loading=false; });}
@@ -238,6 +296,18 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
     ));
     if(chosen!=null)await run(()=>service.enable('${chosen['party_type']}',(chosen['id'] as num).toInt(),true));
   }
+  Future<void> transferSelected() async {
+    if (selectedBeneficiaries.isEmpty) return;
+    await run(() async {
+      final count = await service.dispatchBeneficiariesToQueue(selectedBeneficiaries.toList());
+      if (mounted) {
+        setState(() => selectedBeneficiaries.clear());
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تم نقل $count مستفيد إلى الطابور')),
+        );
+      }
+    });
+  }
   Future<void> share() async {
     final p=await service.plan();if(!mounted)return;final msg=SmartQueueService.message(p);
     final yes=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(
@@ -264,6 +334,11 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
           const Text('يُرتّب الدور حسب أقدم سقاية. لا يخرج الاسم من الدور إلا بعد تسجيل سقاية فعلية له. السقاية لشخص من خارج الدور لا تغيّر ترتيب الأسماء.'),
           const SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[
             if(widget.manager)OutlinedButton.icon(onPressed:busy?null:add,icon:const Icon(Icons.person_add),label:const Text('إضافة يدويًا')),
+            if(widget.manager)FilledButton.tonalIcon(
+              onPressed:busy||selectedBeneficiaries.isEmpty?null:transferSelected,
+              icon:const Icon(Icons.move_to_inbox),
+              label:Text('نقل المحددين للطابور (${selectedBeneficiaries.length})'),
+            ),
             if(widget.manager)OutlinedButton.icon(onPressed:busy?null:()=>run(service.autoOrder),icon:const Icon(Icons.sort),label:const Text('ترتيب حسب آخر سقاية')),
             FilledButton.icon(onPressed:busy?null:share,icon:const Icon(Icons.share),label:const Text('مشاركة عبر واتساب')),
           ]),
@@ -272,7 +347,15 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
           const ListTile(title:Text('ترتيب الدور الحالي',style:TextStyle(fontWeight:FontWeight.bold))),
           if(active.isEmpty)const Padding(padding:EdgeInsets.all(16),child:Text('لا توجد أسماء في الدور')),
           for(var i=0;i<active.length;i++)ListTile(
-            leading:CircleAvatar(child:Text('${i+1}')),
+            leading: active[i]['party_type']=='beneficiary' && widget.manager
+              ? Checkbox(
+                  value:selectedBeneficiaries.contains((active[i]['party_id'] as num).toInt()),
+                  onChanged:busy?null:(v)=>setState(() {
+                    final id=(active[i]['party_id'] as num).toInt();
+                    if(v==true) selectedBeneficiaries.add(id); else selectedBeneficiaries.remove(id);
+                  }),
+                )
+              : CircleAvatar(child:Text('${i+1}')),
             title:Text('${active[i]['party_name']}'),
             subtitle:Text('${typeName('${active[i]['party_type']}')} • آخر سقاية: ${active[i]['latest_irrigation_at']??'لم يسبق له السقي'} • مدة آخر سقاية: ${SmartQueueService.duration((active[i]['last_minutes'] as num?)?.toInt()??0)}'),
             isThreeLine:true,
