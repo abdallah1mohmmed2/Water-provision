@@ -21,11 +21,13 @@ jobs:
         with:
           channel: stable
           flutter-version: '3.47.9'
-          
+
       - name: Install App dependencies (تجهيز التطبيق)
         run: flutter pub get
-        
+
       - name: Verify the uploaded station database upgrade (اختبار ترقية قاعدة المحطة المرفوعة)
+        id: station_upgrade
+        continue-on-error: true
         run: flutter test test/database_uploaded_station_upgrade_test.dart
 
       - name: Install Server dependencies (تجهيز الخادم)
@@ -33,50 +35,133 @@ jobs:
         run: dart pub get
 
       - name: Verify real SQLite VACUUM INTO and local restore
+        id: sqlite_backup
+        continue-on-error: true
         run: flutter test test/backup_vacuum_into_sqlite_test.dart --reporter expanded
 
       - name: Test standalone downtime server sync (اختبار مزامنة الطفّي)
+        id: downtime_server
+        continue-on-error: true
         working-directory: ./server
         run: dart test test/sync_protocol_test.dart -n 'standalone downtime sync'
 
       - name: Test expense category and daily accrual server sync
+        id: expense_sync
+        continue-on-error: true
         working-directory: ./server
         run: dart test test/sync_protocol_test.dart
-        
+
       - name: Test Firebase activation gate
+        id: firebase_gate
+        continue-on-error: true
         run: flutter test test/firebase_access_gate_test.dart
 
       - name: Verify two-client conflict resolution regression
+        id: two_clients
+        continue-on-error: true
         run: flutter test test/p0_two_clients_test.dart --reporter expanded
 
       - name: Run audio feedback and local preference tests
+        id: audio_tests
+        continue-on-error: true
         run: flutter test test/audio_feedback_service_test.dart test/audio_feedback_persistence_test.dart
 
-      - name: Test standalone downtime local sync and inbox (اختبارات الطفّي المحلية والمزامنة)
-        run: |
-          flutter test test/database_sync_outbox_test.dart --plain-name 'standalone downtime writes'
-          flutter test test/sync_inbox_applier_test.dart --plain-name 'applies a standalone downtime record'
+      - name: Test standalone downtime local outbox
+        id: downtime_outbox
+        continue-on-error: true
+        run: flutter test test/database_sync_outbox_test.dart --plain-name 'standalone downtime writes'
+
+      - name: Test standalone downtime local inbox
+        id: downtime_inbox
+        continue-on-error: true
+        run: flutter test test/sync_inbox_applier_test.dart --plain-name 'applies a standalone downtime record'
 
       - name: Run accounting integration tests (اختبارات المحاسبة والتراجع)
-        run: flutter test test/accounting_integration_test.dart
+        id: accounting_integration
+        continue-on-error: true
+        run: flutter test test/accounting_integration_test.dart --reporter expanded
 
       - name: Test person-detail irrigation edit actions
+        id: party_actions
+        continue-on-error: true
         run: flutter test test/party_irrigation_actions_test.dart --reporter expanded
 
       - name: Test configurable solar operating window
+        id: solar_window
+        continue-on-error: true
         run: flutter test test/solar_operating_hours_test.dart
 
       - name: Run accounting calculation and balance unit tests (اختبارات الحسابات والأرصدة)
-        run: flutter test test/calculations_test.dart test/general_account_balance_test.dart test/global_financial_report_math_test.dart test/global_financial_report_debt_test.dart
+        id: accounting_units
+        continue-on-error: true
+        run: flutter test test/calculations_test.dart test/general_account_balance_test.dart test/global_financial_report_math_test.dart test/global_financial_report_debt_test.dart --reporter expanded
 
       - name: Test party entitlement start dates
+        id: entitlement_dates
+        continue-on-error: true
         run: flutter test test/party_entitlement_date_test.dart
 
       - name: Run saved message template tests (اختبارات قوالب الرسائل المحفوظة)
+        id: message_templates
+        continue-on-error: true
         run: flutter test test/message_template_service_test.dart
 
       - name: Run SQLite journal and rollback logic checks (فحص منطق SQLite والقيود العكسية)
+        id: sql_logic
+        continue-on-error: true
         run: python3 tools/sql_logic_check.py
 
       - name: Analyze ALL project source (الفحص الشامل لكل شيء)
+        id: flutter_analyze
+        continue-on-error: true
         run: flutter analyze --no-fatal-infos
+
+      - name: Summarize all test and analysis failures
+        if: always()
+        env:
+          STATION_UPGRADE: ${{ steps.station_upgrade.outcome }}
+          SQLITE_BACKUP: ${{ steps.sqlite_backup.outcome }}
+          DOWNTIME_SERVER: ${{ steps.downtime_server.outcome }}
+          EXPENSE_SYNC: ${{ steps.expense_sync.outcome }}
+          FIREBASE_GATE: ${{ steps.firebase_gate.outcome }}
+          TWO_CLIENTS: ${{ steps.two_clients.outcome }}
+          AUDIO_TESTS: ${{ steps.audio_tests.outcome }}
+          DOWNTIME_OUTBOX: ${{ steps.downtime_outbox.outcome }}
+          DOWNTIME_INBOX: ${{ steps.downtime_inbox.outcome }}
+          ACCOUNTING_INTEGRATION: ${{ steps.accounting_integration.outcome }}
+          PARTY_ACTIONS: ${{ steps.party_actions.outcome }}
+          SOLAR_WINDOW: ${{ steps.solar_window.outcome }}
+          ACCOUNTING_UNITS: ${{ steps.accounting_units.outcome }}
+          ENTITLEMENT_DATES: ${{ steps.entitlement_dates.outcome }}
+          MESSAGE_TEMPLATES: ${{ steps.message_templates.outcome }}
+          SQL_LOGIC: ${{ steps.sql_logic.outcome }}
+          FLUTTER_ANALYZE: ${{ steps.flutter_analyze.outcome }}
+        run: |
+          echo "===== FULL CHECK SUMMARY ====="
+          failed=0
+          for item in \
+            "station_upgrade:$STATION_UPGRADE" \
+            "sqlite_backup:$SQLITE_BACKUP" \
+            "downtime_server:$DOWNTIME_SERVER" \
+            "expense_sync:$EXPENSE_SYNC" \
+            "firebase_gate:$FIREBASE_GATE" \
+            "two_clients:$TWO_CLIENTS" \
+            "audio_tests:$AUDIO_TESTS" \
+            "downtime_outbox:$DOWNTIME_OUTBOX" \
+            "downtime_inbox:$DOWNTIME_INBOX" \
+            "accounting_integration:$ACCOUNTING_INTEGRATION" \
+            "party_actions:$PARTY_ACTIONS" \
+            "solar_window:$SOLAR_WINDOW" \
+            "accounting_units:$ACCOUNTING_UNITS" \
+            "entitlement_dates:$ENTITLEMENT_DATES" \
+            "message_templates:$MESSAGE_TEMPLATES" \
+            "sql_logic:$SQL_LOGIC" \
+            "flutter_analyze:$FLUTTER_ANALYZE"; do
+            echo "$item"
+            case "$item" in *:failure|*:cancelled|*:skipped) failed=1 ;; esac
+          done
+          if [ "$failed" -ne 0 ]; then
+            echo "One or more checks failed. Review every preceding test log; the workflow intentionally ran all independent checks."
+            exit 1
+          fi
+          echo "All checks passed."
