@@ -102,6 +102,8 @@ void main() {
       const [],
     );
     await database.delete('beneficiaries', "name LIKE 'SYNC-TEST-%'", const []);
+    // Fixture cleanup is not a business event to be replicated by the next test.
+    await database.delete('sync_change_log', '1=1', const []);
     await database.delete('sync_queue', '1=1', const []);
   });
 
