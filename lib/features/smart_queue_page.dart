@@ -98,6 +98,15 @@ class SmartQueueService {
         if(wasEnabled==value) return;
         await tx.update('smart_queue_entries',{'enabled':value?1:0,'auto_managed':0,'updated_at':now,if(value)'position':position,if(value)'manual_order':1},where:'id=?',whereArgs:[found.first['id']]);
       }
+      if (value && found.isNotEmpty) {
+        // A deliberate manual reactivation releases the old queue dispatch
+        // marker; the operator explicitly chose to put this person back.
+        await tx.delete(
+          'smart_queue_dispatches',
+          where: 'smart_queue_entry_id=?',
+          whereArgs: [found.first['id']],
+        );
+      }
       await tx.insert('smart_queue_history',{'station_id':station,'party_type':type,'party_id':partyId,'party_name_snapshot':party.first['name'],'action':value?'manually_enabled':'manually_disabled','happened_at':now,'position_snapshot':position});
     });
   }
