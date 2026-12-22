@@ -5752,7 +5752,21 @@ void _applyPartyDieselReceipt({
     if (operation != 'create') throw UnsupportedError('سجل دورة الدور الذكي تراكمي ولا يقبل التعديل أو الحذف');
     final dispatchKey = '${payload['dispatch_key'] ?? ''}';
     final partyType = '${payload['party_type'] ?? ''}';
-    final partyId = (payload['party_id'] as num?)?.toInt();
+    final rawPartyId = (payload['party_id'] as num?)?.toInt();
+    final refs = payload['_global_refs'];
+    if (refs is! Map || refs['party_id'] is! Map) {
+      throw StateError('الهوية العالمية لطرف سجل الدور الذكي مفقودة');
+    }
+    final partyRef = refs['party_id'] as Map;
+    if (partyRef['table'] != partyTable) {
+      throw StateError('نوع مرجع الطرف لا يطابق سجل الدور الذكي');
+    }
+    final partyGlobalId = '${partyRef['global_id'] ?? ''}';
+    final partyLinks = db.select(
+      'SELECT local_id FROM sync_entity_links WHERE station_id=? AND entity_type=? AND global_id=? LIMIT 1',
+      [station, partyTable, partyGlobalId],
+    );
+    final partyId = partyLinks.isEmpty ? rawPartyId : (partyLinks.first['local_id'] as num).toInt();
     final mode = '${payload['dispatch_mode'] ?? ''}';
     final action = '${payload['action'] ?? ''}';
     final status = '${payload['status'] ?? ''}';
