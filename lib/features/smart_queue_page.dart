@@ -181,14 +181,13 @@ class SmartQueueService {
     });
   }
 
-  Future<List<Map<String,Object?>>> dispatchHistory({int limit=1000}) async {
+  Future<List<Map<String,Object?>>> dispatchHistory() async {
     final station = await _station();
     return repository.db.query(
       'smart_queue_dispatch_history',
       where: 'station_id=?',
       whereArgs: [station],
       orderBy: 'occurred_at DESC,id DESC',
-      limit: limit,
     );
   }
 
@@ -442,7 +441,7 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
   }
   String typeName(String t)=>switch(t){'beneficiary'=>'مستفيد','worker'=>'عامل','partner'=>'شريك',_=>t};
   Future<void> exportDispatchHistoryPdf() async {
-    final items = await service.dispatchHistory(limit: 5000);
+    final items = await service.dispatchHistory();
     final latestByDispatch = <String, Map<String,Object?>>{};
     for (final item in items.reversed) {
       latestByDispatch['${item['dispatch_key']}'] = item;
