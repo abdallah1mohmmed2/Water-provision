@@ -1066,7 +1066,7 @@ class StationRepository {
           'enabled': 1,
           'position': position,
           'manual_order': served ? 0 : 1,
-          'last_served_at': served ? AppClock.now().toIso8601String() : null,
+          if (served) 'last_served_at': AppClock.now().toIso8601String(),
           'updated_at': AppClock.now().toIso8601String(),
         },
         where: 'id=? AND station_id=?',
