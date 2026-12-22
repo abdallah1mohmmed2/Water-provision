@@ -4788,7 +4788,8 @@ void main() {
   test('التقرير التاريخي يحتفظ بأثر السقايات والديون المعكوسة بعد نهاية الفترة', () async {
     final stationId = await svc.currentStationId();
     final repo = StationRepository(db);
-    final day = DateTime(2020, 2, 3);
+    final today = DateTime.now();
+    final day = DateTime(today.year, today.month, today.day - 1);
     final settings = await svc.settings();
     final previous = <String, String>{
       for (final key in ['system_type', 'solar_hourly_rate', 'partial_hour', 'rounding'])
