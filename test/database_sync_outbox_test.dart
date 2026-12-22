@@ -12,6 +12,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:saqia_station/data/local/database.dart';
 import 'package:saqia_station/data/repositories/repositories.dart';
 import 'package:saqia_station/domain/accounting/accounting_service.dart';
+import 'package:saqia_station/features/smart_queue_page.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -864,6 +865,103 @@ void main() {
       newer,
     );
     expect(await database.clearBackupDirtyIfUnchanged(newer), isTrue);
+  });
+
+  test('smart queue dispatch, no-service return, booking cancellation and reactivation are durable and queued for peer sync', () async {
+    final repository = StationRepository(database);
+    final service = SmartQueueService(repository);
+    final now = DateTime.now().toIso8601String();
+
+    Future<int> makeParty(String name, int position) async {
+      final partyId = await database.insert('beneficiaries', {
+        'station_id': 1,
+        'name': name,
+        'status': 'active',
+        'created_at': now,
+        'updated_at': now,
+      });
+      await database.insert('smart_queue_entries', {
+        'station_id': 1,
+        'party_type': 'beneficiary',
+        'party_id': partyId,
+        'position': position,
+        'enabled': 1,
+        'auto_managed': 0,
+        'manual_order': 0,
+        'created_at': now,
+        'updated_at': now,
+      });
+      return partyId;
+    }
+
+    final queueParty = await makeParty('SYNC-TEST-smart-queue-return', 1);
+    await repository.setSetting('queue_type', 'circular');
+    await repository.setSetting('absence_policy', 'keep_order');
+    expect(await service.dispatchBeneficiariesToQueue([queueParty]), 1);
+    final queueEntry = (await database.query(
+      'queue_entries',
+      columns: ['id'],
+      where: 'beneficiary_id=? AND status=?',
+      whereArgs: [queueParty, 'waiting'],
+      limit: 1,
+    )).single;
+    await repository.postponeQueue((queueEntry['id'] as num).toInt(), 'تأجيل اختبار');
+    final queueEvents = await database.query(
+      'smart_queue_dispatch_history',
+      where: 'party_id=?',
+      whereArgs: [queueParty],
+      orderBy: 'id',
+    );
+    expect(queueEvents.map((x) => x['action']).toList(), ['dispatched', 'returned']);
+    expect(queueEvents.last['status'], 'not_served');
+    await service.enable('beneficiary', queueParty, false);
+    await service.enable('beneficiary', queueParty, true);
+    final reactivated = await database.query(
+      'smart_queue_dispatch_history',
+      where: "party_id=? AND action='reactivated'",
+      whereArgs: [queueParty],
+    );
+    expect(reactivated, hasLength(1));
+
+    final bookingParty = await makeParty('SYNC-TEST-smart-booking-cancel', 2);
+    await repository.setSetting('queue_type', 'booking');
+    expect(await service.dispatchBeneficiariesToQueue([bookingParty]), 1);
+    final booking = (await database.query(
+      'booking_requests',
+      columns: ['id'],
+      where: 'beneficiary_id=? AND notes=?',
+      whereArgs: [bookingParty, 'طلب محوّل من الدور الذكي'],
+      limit: 1,
+    )).single;
+    await repository.reviewBooking(
+      (booking['id'] as num).toInt(),
+      status: 'cancelled',
+      reviewer: 1,
+      reason: 'إلغاء اختبار',
+    );
+    final bookingEvents = await database.query(
+      'smart_queue_dispatch_history',
+      where: 'party_id=?',
+      whereArgs: [bookingParty],
+      orderBy: 'id',
+    );
+    expect(bookingEvents.map((x) => x['action']).toList(), ['dispatched', 'cancelled']);
+    expect(bookingEvents.last['status'], 'cancelled');
+
+    final outbox = await database.query(
+      'sync_queue',
+      where: 'table_name=?',
+      whereArgs: ['smart_queue_dispatch_history'],
+      orderBy: 'id',
+    );
+    expect(outbox.length, greaterThanOrEqualTo(7));
+    for (final event in outbox) {
+      final payload = jsonDecode(event['payload'] as String) as Map<String, dynamic>;
+      expect(payload['_global_id'], isA<String>());
+      expect(payload['station_id'], 1);
+      expect(payload['event_key'], isA<String>());
+      expect(event['operation'], 'create');
+    }
   });
 
 }
