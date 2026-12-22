@@ -3410,4 +3410,74 @@ test('legacy beneficiary rows receive a stable global identity on first API read
     expect(database.select("SELECT * FROM downtime_records WHERE station_id=1 AND start_datetime='2099-11-01T09:00:00.000'"), isEmpty);
   });
 
+  test('smart queue lifecycle history sync resolves party by global identity and enforces station ownership', () async {
+    const partyGlobal = 'abababab-abab-4bab-8bab-abababababab';
+    const eventGlobal = 'bcbcbcbc-bcbc-4bcb-8bcb-bcbcbcbcbcbc';
+    const dispatchGlobal = 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd';
+    database.execute("INSERT INTO beneficiaries(id,station_id,name,status) VALUES(91,1,'Smart Queue Peer Party','active')");
+    database.execute(
+      "INSERT INTO sync_entity_links(station_id,entity_type,global_id,local_id,created_at) VALUES(1,'beneficiaries',?,91,'2026-12-23T00:00:00Z')",
+      [partyGlobal],
+    );
+    final result = await postEvents(stationOneToken, [{
+      'event_id':'dededede-dede-4ded-8ded-dededededede',
+      'entity_type':'smart_queue_dispatch_history',
+      'entity_key':'smart_queue_dispatch_history:$eventGlobal',
+      'operation':'create',
+      'base_version':0,
+      'payload':{
+        '_global_id':eventGlobal,
+        '_global_refs':{
+          'party_id':{'table':'beneficiaries','global_id':partyGlobal},
+        },
+        'dispatch_key':dispatchGlobal,
+        'party_type':'beneficiary',
+        'party_id':777,
+        'party_name_snapshot':'Smart Queue Peer Party',
+        'dispatch_mode':'queue',
+        'action':'dispatched',
+        'status':'active',
+        'original_position':4,
+        'queue_entry_id':null,
+        'booking_id':null,
+        'occurred_at':'2026-12-23T00:00:00.000Z',
+        'details':'peer-sync-test',
+      },
+    }]);
+    expect((result['results'] as List).single['status'], 'accepted');
+    final saved = database.select(
+      "SELECT * FROM smart_queue_dispatch_history WHERE station_id=1 AND event_key=?",
+      [eventGlobal],
+    ).single;
+    expect(saved['party_id'], 91);
+    expect(saved['dispatch_key'], dispatchGlobal);
+    final inbox = await getInbox(stationOneToken, device:'peer-device');
+    expect((inbox['events'] as List).any((x) => x['entity_type'] == 'smart_queue_dispatch_history'), isTrue);
+
+    final foreign = await postEvents(stationTwoToken, [{
+      'event_id':'dfdfdfdf-dfdf-4dfd-8dfd-dfdfdfdfdfdf',
+      'entity_type':'smart_queue_dispatch_history',
+      'entity_key':'smart_queue_dispatch_history:eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+      'operation':'create',
+      'base_version':0,
+      'payload':{
+        '_global_id':'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee',
+        '_global_refs':{
+          'party_id':{'table':'beneficiaries','global_id':partyGlobal},
+        },
+        'dispatch_key':dispatchGlobal,
+        'party_type':'beneficiary',
+        'party_id':777,
+        'party_name_snapshot':'Smart Queue Peer Party',
+        'dispatch_mode':'queue',
+        'action':'dispatched',
+        'status':'active',
+        'original_position':4,
+        'occurred_at':'2026-12-23T00:00:00.000Z',
+      },
+    }]);
+    expect((foreign['results'] as List).single['status'], 'rejected');
+    expect(database.select("SELECT * FROM smart_queue_dispatch_history WHERE station_id=2"), isEmpty);
+  });
+
 }
