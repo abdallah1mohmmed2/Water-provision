@@ -119,6 +119,7 @@ class AppDatabase {
         await _ensurePartnerHourlyRateSchema(d);
         await _ensureExpenseCategorySchema(d);
         await _ensureSmartQueueSchema(d);
+        await _ensureSyncSchema(d);
         await GlobalIdentity.ensure(d);
       },
     );
@@ -1127,7 +1128,7 @@ class AppDatabase {
       'queue_entries', 'booking_requests', 'irrigation_sessions',
       'beneficiary_manual_debts', 'general_accounts',
       'general_account_transactions', 'accountant_reconciliation_months',
-      'period_closures', 'cash_reconciliations', 'downtime_records',
+      'period_closures', 'cash_reconciliations', 'downtime_records', 'smart_queue_dispatch_history',
     ];
     for (final table in syncTables) {
       final tableInfo = await d.rawQuery('PRAGMA table_info($table)');
