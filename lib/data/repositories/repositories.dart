@@ -1039,6 +1039,47 @@ class StationRepository {
     return id;
   }
 
+  Future<void> _restoreSmartQueueBookingDispatch(
+    int bookingId, {
+    required bool served,
+  }) async {
+    await db.transaction((tx) async {
+      final rows = await tx.query(
+        'smart_queue_booking_dispatches',
+        where: 'booking_id=?',
+        whereArgs: [bookingId],
+        limit: 1,
+      );
+      if (rows.isEmpty) return;
+      final dispatch = rows.single;
+      var position = (dispatch['original_position'] as num).toInt();
+      if (served) {
+        final next = await tx.rawQuery(
+          'SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=?',
+          [dispatch['station_id']],
+        );
+        position = (next.first['n'] as num).toInt();
+      }
+      await tx.update(
+        'smart_queue_entries',
+        {
+          'enabled': 1,
+          'position': position,
+          'manual_order': served ? 0 : 1,
+          'last_served_at': served ? AppClock.now().toIso8601String() : null,
+          'updated_at': AppClock.now().toIso8601String(),
+        },
+        where: 'id=? AND station_id=?',
+        whereArgs: [dispatch['smart_queue_entry_id'], dispatch['station_id']],
+      );
+      await tx.delete(
+        'smart_queue_booking_dispatches',
+        where: 'id=?',
+        whereArgs: [dispatch['id']],
+      );
+    });
+  }
+
   Future<void> reviewBooking(
     int id, {
     required String status,
@@ -1086,6 +1127,9 @@ class StationRepository {
       },
       reason: reason,
     );
+    if (status == 'cancelled') {
+      await _restoreSmartQueueBookingDispatch(id, served: false);
+    }
     if ((status == 'scheduled' || status == 'accepted') &&
         old['beneficiary_id'] != null) {
       final dateText = start == null
