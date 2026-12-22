@@ -23,6 +23,35 @@ class BusinessSyncPayload {
     List<Map<String, Object?>>? changes,
   }) async {
     final payload = Map<String, Object?>.from(original);
+    if (table == 'smart_queue_dispatch_history') {
+      final partyType = '${payload['party_type'] ?? ''}';
+      final partyTable = switch (partyType) {
+        'beneficiary' => 'beneficiaries',
+        'worker' => 'workers',
+        'partner' => 'partners',
+        _ => throw StateError('نوع الطرف في سجل الدور الذكي غير صالح'),
+      };
+      final partyId = (payload['party_id'] as num?)?.toInt();
+      if (partyId == null || partyId <= 0) {
+        throw StateError('معرف الطرف في سجل الدور الذكي غير صالح');
+      }
+      await GlobalIdentity.ensureRecord(executor, partyTable, partyId);
+      final partyIdentity = await executor.query(
+        'sync_global_identities',
+        columns: ['global_id'],
+        where: 'table_name=? AND local_id=?',
+        whereArgs: [partyTable, partyId],
+        limit: 1,
+      );
+      if (partyIdentity.isEmpty) throw StateError('الهوية العالمية للطرف في سجل الدور الذكي مفقودة');
+      final refs = Map<String, Object?>.from((payload['_global_refs'] as Map?) ?? {});
+      refs['party_id'] = {'table': partyTable, 'global_id': partyIdentity.single['global_id']};
+      payload['_global_refs'] = refs;
+      // These are device-local queue/booking IDs. They are intentionally not
+      // replicated as numeric IDs; dispatch_key is the cross-device link.
+      payload['queue_entry_id'] = null;
+      payload['booking_id'] = null;
+    }
     if (table == 'expenses' && original['accrual_irrigation_id'] != null) {
       final irrigationId = (original['accrual_irrigation_id'] as num).toInt();
       await GlobalIdentity.ensureRecord(executor, 'irrigations', irrigationId);
