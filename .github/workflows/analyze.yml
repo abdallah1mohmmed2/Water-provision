@@ -76,6 +76,22 @@ jobs:
         continue-on-error: true
         run: flutter test test/sync_inbox_applier_test.dart --plain-name 'applies a standalone downtime record'
 
+      - name: Test smart queue lifecycle outbox and actual irrigation
+        id: smart_queue_outbox
+        continue-on-error: true
+        run: flutter test test/database_sync_outbox_test.dart --plain-name 'smart queue'
+
+      - name: Test smart queue lifecycle peer inbox
+        id: smart_queue_inbox
+        continue-on-error: true
+        run: flutter test test/sync_inbox_applier_test.dart --plain-name 'smart queue lifecycle history'
+
+      - name: Test smart queue lifecycle server sync and station isolation
+        id: smart_queue_server
+        continue-on-error: true
+        working-directory: ./server
+        run: dart test test/sync_protocol_test.dart --plain-name 'smart queue lifecycle history'
+
       - name: Run accounting integration tests (اختبارات المحاسبة والتراجع)
         id: accounting_integration
         continue-on-error: true
@@ -128,6 +144,9 @@ jobs:
           AUDIO_TESTS: ${{ steps.audio_tests.outcome }}
           DOWNTIME_OUTBOX: ${{ steps.downtime_outbox.outcome }}
           DOWNTIME_INBOX: ${{ steps.downtime_inbox.outcome }}
+          SMART_QUEUE_OUTBOX: ${{ steps.smart_queue_outbox.outcome }}
+          SMART_QUEUE_INBOX: ${{ steps.smart_queue_inbox.outcome }}
+          SMART_QUEUE_SERVER: ${{ steps.smart_queue_server.outcome }}
           ACCOUNTING_INTEGRATION: ${{ steps.accounting_integration.outcome }}
           PARTY_ACTIONS: ${{ steps.party_actions.outcome }}
           SOLAR_WINDOW: ${{ steps.solar_window.outcome }}
@@ -149,6 +168,9 @@ jobs:
             "audio_tests:$AUDIO_TESTS" \
             "downtime_outbox:$DOWNTIME_OUTBOX" \
             "downtime_inbox:$DOWNTIME_INBOX" \
+            "smart_queue_outbox:$SMART_QUEUE_OUTBOX" \
+            "smart_queue_inbox:$SMART_QUEUE_INBOX" \
+            "smart_queue_server:$SMART_QUEUE_SERVER" \
             "accounting_integration:$ACCOUNTING_INTEGRATION" \
             "party_actions:$PARTY_ACTIONS" \
             "solar_window:$SOLAR_WINDOW" \
