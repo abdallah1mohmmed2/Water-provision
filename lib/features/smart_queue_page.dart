@@ -146,6 +146,7 @@ class SmartQueueService {
     if (beneficiaryIds.isEmpty) return 0;
     final station = await _station();
     final now = AppClock.now().toIso8601String();
+    final queueType = (await repository.settings())['queue_type'] ?? 'circular';
     var moved = 0;
     await repository.db.transaction((tx) async {
       for (final partyId in beneficiaryIds.toSet()) {
@@ -156,6 +157,39 @@ class SmartQueueService {
           limit: 1,
         );
         if (smart.isEmpty) continue;
+        if (queueType == 'booking') {
+          final existingBooking = await tx.query(
+            'booking_requests',
+            columns: ['id'],
+            where: "beneficiary_id=? AND status IN ('new','under_review','scheduled','accepted','notified')",
+            whereArgs: [partyId],
+            limit: 1,
+          );
+          if (existingBooking.isNotEmpty) {
+            throw StateError('للمستفيد رقم $partyId طلب حجز نشط مسبقًا');
+          }
+          final bookingId = await tx.insert('booking_requests', {
+            'beneficiary_id': partyId,
+            'created_at': now,
+            'status': 'new',
+            'notes': 'طلب محوّل من الدور الذكي',
+          });
+          await tx.insert('smart_queue_booking_dispatches', {
+            'station_id': station,
+            'smart_queue_entry_id': smart.first['id'],
+            'booking_id': bookingId,
+            'original_position': smart.first['position'],
+            'created_at': now,
+          });
+          await tx.update(
+            'smart_queue_entries',
+            {'enabled': 0, 'updated_at': now},
+            where: 'id=?',
+            whereArgs: [smart.first['id']],
+          );
+          moved++;
+          continue;
+        }
         final alreadyQueued = await tx.query(
           'queue_entries',
           columns: ['id'],
