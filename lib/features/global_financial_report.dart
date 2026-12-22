@@ -116,6 +116,15 @@ class GlobalFinancialReportService {
  }
  int n(Object? x)=>(x is num?x:num.tryParse('$x')??0).round();
  String range(String col,DateTime? f,DateTime? t,List<Object?> a){final w=<String>[];if(f!=null){w.add('date($col)>=date(?)');a.add(DateTime(f.year,f.month,f.day).toIso8601String());}if(t!=null){w.add('date($col)<=date(?)');a.add(DateTime(t.year,t.month,t.day).toIso8601String());}return w.isEmpty?'':' AND ${w.join(' AND ')}';}
+ Future<int?> _beneficiaryLedgerBalanceAt(int beneficiaryId,int station,DateTime endExclusive) async {
+  // The journal is event-dated: an original posting remains in an old
+  // reporting period, while its reversal affects only periods after reversal.
+  // Return null when this beneficiary has no journal history so legacy/imported
+  // rows continue to use the subledger calculation below.
+  final rows=await repo.db.rawQuery("SELECT COUNT(jl.id) entry_count,COALESCE(SUM(jl.debit-jl.credit),0) balance FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.status='posted' AND je.date<? AND (je.station_id=? OR je.station_id IS NULL) AND a.code='1200' AND jl.beneficiary_id=?",[endExclusive.toIso8601String(),station,beneficiaryId]);
+  if(n(rows.first['entry_count'])==0)return null;
+  return n(rows.first['balance']);
+ }
  Future<int> _partnerBalanceAt(int partnerId,int station,DateTime endExclusive) async {
   final end=endExclusive.toIso8601String();
   final rows=await repo.db.rawQuery("SELECT COUNT(jl.id) entry_count,COALESCE(SUM(jl.credit-jl.debit),0) balance FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.status='posted' AND je.date<? AND (je.station_id=? OR je.station_id IS NULL) AND (a.code=? OR (a.code='2200' AND jl.partner_id=?))",[end,station,'2200.P$partnerId',partnerId]);
@@ -153,9 +162,22 @@ class GlobalFinancialReportService {
  final ben=(await repo.db.rawQuery("SELECT b.id,b.name,COALESCE((SELECT SUM(i.total_amount) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status='posted'$irrigationPeriod),0) irrigation_total,COALESCE((SELECT SUM(i.minutes) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status='posted'$irrigationPeriod),0) irrigation_minutes,COALESCE((SELECT SUM(p.amount) FROM payments p WHERE (p.station_id=b.station_id OR p.station_id IS NULL) AND p.beneficiary_id=b.id AND p.status='posted'$collectionPeriod),0) collections,COALESCE((SELECT SUM(md.amount) FROM beneficiary_manual_debts md WHERE md.beneficiary_id=b.id AND md.status='posted' AND COALESCE(md.party_owes_station,1)=1$manualPeriod),0) manual_debt_period,COALESCE((SELECT SUM(md.amount) FROM beneficiary_manual_debts md WHERE md.beneficiary_id=b.id AND md.status='posted' AND COALESCE(md.party_owes_station,1)=0$manualPeriod),0) manual_credit_period,COALESCE((SELECT SUM(d.amount) FROM diesel_movements d WHERE d.station_id=b.station_id AND d.beneficiary_id=b.id AND d.kind='advance' AND d.irrigation_id IS NULL$dieselPeriod),0) diesel_advance_period,COALESCE((SELECT SUM(d.amount) FROM diesel_movements d WHERE d.station_id=b.station_id AND d.beneficiary_id=b.id AND d.kind='delivery'$dieselPeriod),0) diesel_delivery_period,($balance) closing_balance FROM beneficiaries b WHERE b.station_id=? ORDER BY b.name",[...irrigationArgs,...irrigationArgs,...collectionPeriodArgs,...manualPeriodArgs,...manualPeriodArgs,...dieselPeriodArgs,...dieselPeriodArgs,...q])).map((row)=>Map<String,Object?>.from(row)).toList();
  var periodDebt=0,previousDebt=0;
  for(final row in ben){
-  final closing=n(row['closing_balance']);
-  final periodMovement=from==null?closing:beneficiaryPeriodMovement(irrigation:n(row['irrigation_total']),collections:n(row['collections']),manualDebt:n(row['manual_debt_period']),manualCredit:n(row['manual_credit_period']),dieselAdvance:n(row['diesel_advance_period']),dieselDelivery:n(row['diesel_delivery_period']),dieselCredit:dieselCredit);
-  final opening=from==null?0:closing-periodMovement;
+  var closing=n(row['closing_balance']);
+  var periodMovement=from==null?closing:beneficiaryPeriodMovement(irrigation:n(row['irrigation_total']),collections:n(row['collections']),manualDebt:n(row['manual_debt_period']),manualCredit:n(row['manual_credit_period']),dieselAdvance:n(row['diesel_advance_period']),dieselDelivery:n(row['diesel_delivery_period']),dieselCredit:dieselCredit);
+  var opening=from==null?0:closing-periodMovement;
+  if(from!=null){
+   final openingAt=DateTime(from.year,from.month,from.day);
+   final ledgerOpening=await _beneficiaryLedgerBalanceAt(n(row['id']),station,openingAt);
+   final ledgerClosing=await _beneficiaryLedgerBalanceAt(n(row['id']),station,endExclusive);
+   // Use journal snapshots only when both cutoffs are represented. This
+   // captures later cancellations without mixing a partial GL with legacy rows.
+   if(ledgerOpening!=null&&ledgerClosing!=null){
+    opening=ledgerOpening;
+    closing=ledgerClosing;
+    periodMovement=closing-opening;
+    row['closing_balance']=closing;
+   }
+  }
   row['opening_balance']=opening;
   row['period_movement']=periodMovement;
   periodDebt+=beneficiaryPeriodDebt(openingBalance:opening,periodMovement:periodMovement);
