@@ -1141,6 +1141,36 @@ class _ShellState extends State<AdminShell> with WidgetsBindingObserver {
   Timer? _alertTimer;
   bool _exitBackupInProgress = false;
   bool _dailyExpenseCheckInProgress = false;
+  DateTime? _lastBackPressAt;
+
+  void _handleSystemBack() {
+    // أي قسم داخل لوحة التحكم يعيد المستخدم أولاً إلى الشاشة الرئيسية.
+    if (index != 0) {
+      setState(() {
+        index = 0;
+        _lastBackPressAt = null;
+      });
+      return;
+    }
+
+    // لا نغلق التطبيق من الرئيسية إلا بعد ضغطتين خلال ثانيتين.
+    final now = DateTime.now();
+    final previous = _lastBackPressAt;
+    if (previous != null && now.difference(previous) <= const Duration(seconds: 2)) {
+      _lastBackPressAt = null;
+      unawaited(_requestExitWithBackup());
+      return;
+    }
+    _lastBackPressAt = now;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(
+          content: Text('اضغط مرة أخرى خلال ثانيتين للخروج من التطبيق'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+  }
 
   Future<void> _requestExitWithBackup() async {
     if (_exitBackupInProgress || !mounted) return;
@@ -1511,7 +1541,7 @@ class _ShellState extends State<AdminShell> with WidgetsBindingObserver {
     return PopScope<Object?>(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) {
-        if (!didPop) unawaited(_requestExitWithBackup());
+        if (!didPop) _handleSystemBack();
       },
       child: Directionality(
         textDirection: TextDirection.rtl,
