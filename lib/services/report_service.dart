@@ -2145,7 +2145,7 @@ class ReportService {
         StatBoxData(number: '3', title: 'إجمالي عليه', value: '${NumberFormat('#,##0').format(totalDebit)} ريال', isBlueTint: true),
         StatBoxData(
           number: '4',
-          title: 'الرصيد الحالي',
+          title: 'الرصيد الختامي',
           value: _beneficiaryBalanceLabel(
             balance,
             (value) => NumberFormat('#,##0').format(value),
