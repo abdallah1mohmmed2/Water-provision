@@ -1587,7 +1587,7 @@ class AppDatabase {
              ((table == 'irrigations' || table == 'payments') && captureSyncTables?.contains(table) == true)) ||
             (captureSyncTables?.contains(table) == true &&
              BusinessSyncPayload.additionalCommands.contains(table)) ||
-            table == 'smart_queue_dispatch_history') {
+            (table == 'smart_queue_dispatch_history' && operation != 'delete')) {
           payload = await BusinessSyncPayload(tx).prepare(table, recordId, payload,
             changes: allChanges);
         }
