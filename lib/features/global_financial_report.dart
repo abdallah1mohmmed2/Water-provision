@@ -182,7 +182,7 @@ class GlobalFinancialReportService {
    // retain the subledger opening value for legacy/imported balances.
    final ledgerReconciled=await _beneficiaryLedgerMatchesCurrentSubledger(n(row['id']),station,dieselCredit);
    if(ledgerReconciled&&ledgerClosing!=null){
-    opening=ledgerOpening??opening;
+    opening=ledgerOpening??0;
     closing=ledgerClosing;
     periodMovement=closing-opening;
     row['closing_balance']=closing;
