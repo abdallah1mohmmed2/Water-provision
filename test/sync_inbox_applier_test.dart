@@ -1079,4 +1079,61 @@ void main() {
       whereArgs: ['2099-09-01T08:00:00.000']), isEmpty);
   });
 
+  test('applies smart queue lifecycle history from a peer using the party global identity', () async {
+    final now = DateTime.now().toUtc().toIso8601String();
+    final partyId = await database.insert('beneficiaries', {
+      'station_id': 1,
+      'name': 'INBOX-TEST-smart-queue-party',
+      'status': 'active',
+      'created_at': now,
+      'updated_at': now,
+    });
+    final partyIdentity = (await database.query(
+      'sync_global_identities',
+      columns: ['global_id'],
+      where: 'table_name=? AND local_id=?',
+      whereArgs: ['beneficiaries', partyId],
+      limit: 1,
+    )).single['global_id'] as String;
+    const eventGlobal = 'a1a1a1a1-a1a1-41a1-81a1-a1a1a1a1a1a1';
+    const dispatchGlobal = 'a2a2a2a2-a2a2-42a2-82a2-a2a2a2a2a2a2';
+    final result = await database.transaction((tx) => SyncInboxApplier.apply(tx, {
+      'event_id': 'a3a3a3a3-a3a3-43a3-83a3-a3a3a3a3a3a3',
+      'entity_type': 'smart_queue_dispatch_history',
+      'entity_key': 'smart_queue_dispatch_history:$eventGlobal',
+      'operation': 'create',
+      'server_version': 1,
+      'payload': {
+        '_global_id': eventGlobal,
+        '_global_refs': {
+          'party_id': {'table': 'beneficiaries', 'global_id': partyIdentity},
+        },
+        'event_key': eventGlobal,
+        'dispatch_key': dispatchGlobal,
+        'party_type': 'beneficiary',
+        'party_id': 9999,
+        'party_name_snapshot': 'INBOX-TEST-smart-queue-party',
+        'dispatch_mode': 'queue',
+        'action': 'dispatched',
+        'status': 'active',
+        'original_position': 3,
+        'queue_entry_id': null,
+        'booking_id': null,
+        'occurred_at': now,
+        'details': 'peer inbox test',
+      },
+    }), captureSync: false);
+    expect(result, InboxApplyResult.applied);
+    final saved = await database.query(
+      'smart_queue_dispatch_history',
+      where: 'event_key=?',
+      whereArgs: [eventGlobal],
+      limit: 1,
+    );
+    expect(saved, hasLength(1));
+    expect(saved.single['party_id'], partyId);
+    expect(saved.single['dispatch_key'], dispatchGlobal);
+    expect(saved.single['station_id'], 1);
+  });
+
 }
