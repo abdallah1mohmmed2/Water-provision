@@ -1776,6 +1776,38 @@ class AccountingService {
         final circular =
             (qt.isEmpty ? 'circular' : '${qt.first['value']}') == 'circular';
         await completeQueueEntryTx(tx, queueId, now, circular: circular);
+        // A smart-queue dispatch is completed by the actual irrigation
+        // transaction (not by the manual "served without irrigation" action).
+        final dispatches = await tx.query(
+          'smart_queue_dispatches',
+          where: 'queue_entry_id=?',
+          whereArgs: [queueId],
+          limit: 1,
+        );
+        if (dispatches.isNotEmpty) {
+          final dispatch = dispatches.single;
+          final nextSmartPosition = await tx.rawQuery(
+            'SELECT COALESCE(MAX(position),0)+1 next_position FROM smart_queue_entries WHERE station_id=?',
+            [dispatch['station_id']],
+          );
+          await tx.update(
+            'smart_queue_entries',
+            {
+              'enabled': 1,
+              'position': (nextSmartPosition.first['next_position'] as num).toInt(),
+              'manual_order': 0,
+              'last_served_at': now,
+              'updated_at': now,
+            },
+            where: 'id=? AND station_id=?',
+            whereArgs: [dispatch['smart_queue_entry_id'], dispatch['station_id']],
+          );
+          await tx.delete(
+            'smart_queue_dispatches',
+            where: 'id=?',
+            whereArgs: [dispatch['id']],
+          );
+        }
       }
       // الدور الذكي مستقل عن طابور الجلسات القديم: لا يغيّر إلا صاحب
       // السقاية الموجود فعلًا في قائمته، ولا يُدخل أصحاب السقايات الخارجية.
