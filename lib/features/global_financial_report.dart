@@ -49,6 +49,7 @@ class GlobalFinancialReportService {
   return total;
  }
  static int periodDebtTotal({required Iterable<int> irrigationDebts,required Iterable<int> manualDebts})=>irrigationDebts.fold<int>(0,(sum,v)=>sum+v)+manualDebts.fold<int>(0,(sum,v)=>sum+v);
+ static int beneficiaryPeriodMovement({required int irrigation,required int collections, int manualDebt=0,int manualCredit=0,int dieselAdvance=0,int dieselDelivery=0,bool dieselCredit=false})=>irrigation+manualDebt-manualCredit+dieselAdvance-(dieselCredit?dieselDelivery:0)-collections;
  static int beneficiaryPeriodDebt({required int openingBalance,required int periodMovement})=>(periodMovement+(openingBalance<0?openingBalance:0)).clamp(0,1<<62).toInt();
  static int beneficiaryPreviousDebt(int openingBalance)=>openingBalance>0?openingBalance:0;
  static int debtForMode({required int periodDebt,required int previousDebt,required bool includePreviousDebt})=>periodDebt+(includePreviousDebt?previousDebt:0);
@@ -151,7 +152,7 @@ class GlobalFinancialReportService {
  var periodDebt=0,previousDebt=0;
  for(final row in ben){
   final closing=n(row['closing_balance']);
-  final periodMovement=from==null?closing:n(row['irrigation_total'])+n(row['manual_debt_period'])-n(row['manual_credit_period'])+n(row['diesel_advance_period'])-(dieselCredit?n(row['diesel_delivery_period']):0)-n(row['collections']);
+  final periodMovement=from==null?closing:beneficiaryPeriodMovement(irrigation:n(row['irrigation_total']),collections:n(row['collections']),manualDebt:n(row['manual_debt_period']),manualCredit:n(row['manual_credit_period']),dieselAdvance:n(row['diesel_advance_period']),dieselDelivery:n(row['diesel_delivery_period']),dieselCredit:dieselCredit);
   final opening=from==null?0:closing-periodMovement;
   row['opening_balance']=opening;
   row['period_movement']=periodMovement;
