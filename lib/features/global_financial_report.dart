@@ -169,8 +169,8 @@ class GlobalFinancialReportService {
    final openingAt=DateTime(from.year,from.month,from.day);
    final ledgerOpening=await _beneficiaryLedgerBalanceAt(n(row['id']),station,openingAt);
    final ledgerClosing=await _beneficiaryLedgerBalanceAt(n(row['id']),station,endExclusive);
-   // Use journal snapshots only when both cutoffs are represented. This
-   // captures later cancellations without mixing a partial GL with legacy rows.
+   // Prefer the event-dated ledger at the cutoff. If no opening journal exists,
+   // retain the subledger opening value for legacy/imported balances.
    if(ledgerClosing!=null){
     opening=ledgerOpening??opening;
     closing=ledgerClosing;
