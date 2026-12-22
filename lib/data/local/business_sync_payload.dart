@@ -24,10 +24,23 @@ class BusinessSyncPayload {
   }) async {
     final payload = Map<String, Object?>.from(original);
     if (table == 'smart_queue_dispatch_history') {
-      final partyType = '${payload['party_type'] ?? ''}'.trim();
-      final partyId = (payload['party_id'] as num?)?.toInt();
+      // The decorated outbox payload may omit a local FK when the
+      // generic identity decorator cannot infer this table's polymorphic
+      // party reference. The history row itself is authoritative.
+      final historyRows = await executor.query(
+        'smart_queue_dispatch_history',
+        where: 'id=?',
+        whereArgs: [recordId],
+        limit: 1,
+      );
+      final historyRow = historyRows.isEmpty ? original : historyRows.single;
+      final partyType = '${historyRow['party_type'] ?? payload['party_type'] ?? ''}'.trim();
+      final rawPartyId = historyRow['party_id'] ?? payload['party_id'];
+      final partyId = rawPartyId is num
+          ? rawPartyId.toInt()
+          : int.tryParse('${rawPartyId ?? ''}');
       if (partyId == null || partyId <= 0) {
-        throw StateError('معرف الطرف في سجل الدور الذكي غير صالح');
+        throw StateError('معرف الطرف في سجل الدور الذكي غير صالح (record=$recordId, value=$rawPartyId)');
       }
       // Older locally retained lifecycle rows may predate party_type being
       // populated. Resolve that legacy case only when exactly one party table
