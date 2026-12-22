@@ -269,10 +269,21 @@ void main() {
         );
     int previous(int opening) =>
         GlobalFinancialReportService.beneficiaryPreviousDebt(opening);
+    int movement({required int irrigation,required int collections,int manualDebt=0,int manualCredit=0,int dieselAdvance=0,int dieselDelivery=0,bool dieselCredit=false}) =>
+        GlobalFinancialReportService.beneficiaryPeriodMovement(
+          irrigation: irrigation, collections: collections,
+          manualDebt: manualDebt, manualCredit: manualCredit,
+          dieselAdvance: dieselAdvance, dieselDelivery: dieselDelivery,
+          dieselCredit: dieselCredit,
+        );
 
     // دين سابق 31,000 + صافي حركة الفترة 20,000 = 51,000.
     expect(previous(31000), 31000);
     expect(period(31000, 20000), 20000);
+    expect(movement(irrigation: 25000, collections: 5000), 20000);
+    expect(period(-10000, movement(irrigation: 25000, collections: 5000)), 10000);
+    expect(movement(irrigation: 25000, collections: 5000, manualDebt: 3000, manualCredit: 1000), 22000);
+    expect(movement(irrigation: 25000, collections: 5000, dieselAdvance: 2000, dieselDelivery: 4000, dieselCredit: true), 18000);
     expect(previous(31000) + period(31000, 20000), 51000);
 
     // رصيد دائن سابق 10,000 يخصم من حركة الفترة: 25,000 - قبض 5,000 - 10,000.
@@ -399,6 +410,8 @@ void main() {
       expect(party['irrigation_total'], 6000); // all three system types and inclusive end date
       expect(party['collections'], 3200); // multiple real receipts included; cancelled receipt excluded
       expect(party['closing_balance'], 8800); // opening + prior + all current irrigations - posted receipts
+      expect(party['opening_balance'], 6000); // opening + prior activity, before this period
+      expect(party['period_movement'], 2800); // current irrigations less posted receipts
       expect(report.previousDebtCollected, 3200); // capped by debt before period
       expect(report.revenue, 6000);
       expect(report.collections, 3200);
