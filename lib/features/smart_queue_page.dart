@@ -332,18 +332,24 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
     });
   }
   Future<void> share() async {
-    final p=await service.plan();if(!mounted)return;final msg=SmartQueueService.message(p);
-    final yes=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(
-      title:const Text('معاينة الدور قبل المشاركة'),
+    final p=await service.plan();if(!mounted)return;
+    final controller=TextEditingController(text:SmartQueueService.message(p));
+    final edited=await showDialog<String>(context:context,builder:(d)=>AlertDialog(
+      title:const Text('معاينة وتعديل رسالة الدور الذكي'),
       content:SingleChildScrollView(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
         Text('الأسماء الأساسية: ${(p['main'] as List).length} • الاحتياط: ${(p['backup'] as List).length}'),
         Text('الإجمالي: ${SmartQueueService.duration((p['minutes'] as num).toInt())}'),
-        const SizedBox(height:10),SelectableText(msg),
-        const SizedBox(height:8),const Text('سيفتح واتساب والنص جاهز؛ اختر المجموعة المخصصة واضغط إرسال.',style:TextStyle(fontSize:12)),
+        const SizedBox(height:10),
+        TextField(controller:controller,minLines:6,maxLines:14,decoration:const InputDecoration(labelText:'نص الرسالة',border:OutlineInputBorder())),
+        const SizedBox(height:8),const Text('يمكنك تعديل النص قبل فتح واتساب. لن يتم إرسال الرسالة تلقائيًا.',style:TextStyle(fontSize:12)),
       ])),
-      actions:[TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('إلغاء')),FilledButton.icon(onPressed:()=>Navigator.pop(d,true),icon:const Icon(Icons.chat),label:const Text('فتح واتساب'))],
+      actions:[
+        TextButton(onPressed:()=>Navigator.pop(d),child:const Text('إلغاء')),
+        FilledButton.icon(onPressed:()=>Navigator.pop(d,controller.text),icon:const Icon(Icons.chat),label:const Text('فتح واتساب')),
+      ],
     ));
-    if(yes!=true||!mounted)return;
+    if(edited==null||!mounted)return;
+    final msg=edited;
     var opened=false;
     try{opened=await launchUrl(Uri(scheme:'whatsapp',host:'send',queryParameters:{'text':msg}),mode:LaunchMode.externalApplication);}catch(_){}
     if(!opened)opened=await launchUrl(Uri.https('wa.me','/',{'text':msg}),mode:LaunchMode.externalApplication);
