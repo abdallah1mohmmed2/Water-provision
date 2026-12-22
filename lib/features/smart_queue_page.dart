@@ -106,6 +106,11 @@ class SmartQueueService {
           where: 'smart_queue_entry_id=?',
           whereArgs: [found.first['id']],
         );
+        await tx.delete(
+          'smart_queue_booking_dispatches',
+          where: 'smart_queue_entry_id=?',
+          whereArgs: [found.first['id']],
+        );
       }
       await tx.insert('smart_queue_history',{'station_id':station,'party_type':type,'party_id':partyId,'party_name_snapshot':party.first['name'],'action':value?'manually_enabled':'manually_disabled','happened_at':now,'position_snapshot':position});
     });
