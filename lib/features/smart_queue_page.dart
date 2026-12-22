@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
 import '../data/repositories/repositories.dart';
 import '../core/app_clock.dart';
+import '../services/official_report_template.dart';
 
 class SmartQueueService {
   SmartQueueService(this.repository);
@@ -116,6 +118,51 @@ class SmartQueueService {
     });
   }
 
+  Future<void> _appendDispatchHistory(
+    Transaction tx, {
+    required int station,
+    required String dispatchKey,
+    required String partyType,
+    required int partyId,
+    required String partyName,
+    required String mode,
+    required String action,
+    required String status,
+    required int originalPosition,
+    int? queueEntryId,
+    int? bookingId,
+    required String occurredAt,
+    String? details,
+  }) async {
+    await tx.insert('smart_queue_dispatch_history', {
+      'station_id': station,
+      'event_key': const Uuid().v4(),
+      'dispatch_key': dispatchKey,
+      'party_type': partyType,
+      'party_id': partyId,
+      'party_name_snapshot': partyName,
+      'dispatch_mode': mode,
+      'action': action,
+      'status': status,
+      'original_position': originalPosition,
+      'queue_entry_id': queueEntryId,
+      'booking_id': bookingId,
+      'occurred_at': occurredAt,
+      'details': details,
+    });
+  }
+
+  Future<List<Map<String,Object?>>> dispatchHistory({int limit=1000}) async {
+    final station = await _station();
+    return repository.db.query(
+      'smart_queue_dispatch_history',
+      where: 'station_id=?',
+      whereArgs: [station],
+      orderBy: 'occurred_at DESC,id DESC',
+      limit: limit,
+    );
+  }
+
   Future<List<Map<String,Object?>>> history({int limit=100}) async {
     final station=await _station();
     return repository.db.query('smart_queue_history',where:'station_id=?',whereArgs:[station],orderBy:'happened_at DESC,id DESC',limit:limit);
@@ -179,13 +226,18 @@ class SmartQueueService {
             'status': 'new',
             'notes': 'طلب محوّل من الدور الذكي',
           });
+          final dispatchKey = const Uuid().v4();
+          final partyNameRows = await tx.query('beneficiaries', columns: ['name'], where: 'id=? AND station_id=?', whereArgs: [partyId, station], limit: 1);
+          if (partyNameRows.isEmpty) throw StateError('المستفيد غير تابع للمحطة الحالية');
           await tx.insert('smart_queue_booking_dispatches', {
             'station_id': station,
             'smart_queue_entry_id': smart.first['id'],
             'booking_id': bookingId,
             'original_position': smart.first['position'],
             'created_at': now,
+            'dispatch_key': dispatchKey,
           });
+          await _appendDispatchHistory(tx, station: station, dispatchKey: dispatchKey, partyType: 'beneficiary', partyId: partyId, partyName: '${partyNameRows.first['name']}', mode: 'booking', action: 'dispatched', status: 'active', originalPosition: (smart.first['position'] as num).toInt(), bookingId: bookingId, occurredAt: now);
           await tx.update(
             'smart_queue_entries',
             {'enabled': 0, 'updated_at': now},
@@ -217,13 +269,18 @@ class SmartQueueService {
           'created_at': now,
           'updated_at': now,
         });
+        final dispatchKey = const Uuid().v4();
+        final partyNameRows = await tx.query('beneficiaries', columns: ['name'], where: 'id=? AND station_id=?', whereArgs: [partyId, station], limit: 1);
+        if (partyNameRows.isEmpty) throw StateError('المستفيد غير تابع للمحطة الحالية');
         await tx.insert('smart_queue_dispatches', {
           'station_id': station,
           'smart_queue_entry_id': smart.first['id'],
           'queue_entry_id': queueId,
           'original_position': smart.first['position'],
           'created_at': now,
+          'dispatch_key': dispatchKey,
         });
+        await _appendDispatchHistory(tx, station: station, dispatchKey: dispatchKey, partyType: 'beneficiary', partyId: partyId, partyName: '${partyNameRows.first['name']}', mode: 'queue', action: 'dispatched', status: 'active', originalPosition: (smart.first['position'] as num).toInt(), queueEntryId: queueId, occurredAt: now);
         await tx.update(
           'smart_queue_entries',
           {'enabled': 0, 'updated_at': now},
@@ -355,6 +412,52 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
     finally{if(mounted)setState(()=>busy=false);}
   }
   String typeName(String t)=>switch(t){'beneficiary'=>'مستفيد','worker'=>'عامل','partner'=>'شريك',_=>t};
+  Future<void> exportDispatchHistoryPdf() async {
+    final items = await service.dispatchHistory(limit: 5000);
+    final latestByDispatch = <String, Map<String,Object?>>{};
+    for (final item in items.reversed) {
+      latestByDispatch['${item['dispatch_key']}'] = item;
+    }
+    final latest = latestByDispatch.values.toList();
+    int count(String status) => latest.where((x) => x['status'] == status).length;
+    final rows = items.reversed.map((x) => <String>[
+      '${x['party_name_snapshot']}',
+      typeName('${x['party_type']}'),
+      x['dispatch_mode'] == 'booking' ? 'حجز' : 'طابور',
+      switch ('${x['action']}') {
+        'dispatched' => 'نقل',
+        'served' => 'تمت السقاية',
+        'returned' => 'لم تتم السقاية - عودة',
+        'cancelled' => 'ملغي',
+        'reactivated' => 'إعادة تفعيل',
+        _ => '${x['action']}',
+      },
+      switch ('${x['status']}') {
+        'active' => 'نشط',
+        'served' => 'تمت السقاية',
+        'not_served' => 'لم تتم السقاية',
+        'cancelled' => 'ملغي',
+        'reactivated' => 'أعيد تفعيله',
+        _ => '${x['status']}',
+      },
+      '${x['original_position']}',
+      '${x['occurred_at']}',
+    ]).toList();
+    await OfficialReportTemplate.preview(
+      reportTitle: 'كشف تاريخي للدور الذكي والطوابير والحجوزات',
+      summaryBoxes: [
+        StatBoxData(number: '1', title: 'تمت السقاية', value: '${count('served')}'),
+        StatBoxData(number: '2', title: 'لم تتم السقاية', value: '${count('not_served')}'),
+        StatBoxData(number: '3', title: 'الملغون', value: '${count('cancelled')}'),
+        StatBoxData(number: '4', title: 'قيد التنفيذ', value: '${count('active')}'),
+      ],
+      columns: const ['المستفيد', 'النوع', 'المسار', 'العملية', 'الحالة', 'الترتيب الأصلي', 'التاريخ'],
+      rows: rows,
+      printAfterGenerate: true,
+      fileName: 'smart_queue_dispatch_history',
+    );
+  }
+
   Future<void> showHistory() async {
     final items=await service.history();
     if(!mounted)return;
@@ -442,7 +545,7 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
   }
   @override Widget build(BuildContext context){
     final active=rows.where((x)=>x['enabled']==1).toList(), disabled=rows.where((x)=>x['enabled']!=1).toList();
-    return Scaffold(appBar:AppBar(title:const Text('الدور الذكي للمسقّيين'),actions:[IconButton(tooltip:'سجل اختيارات الدور',onPressed:busy?null:showHistory,icon:const Icon(Icons.history)),IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),
+    return Scaffold(appBar:AppBar(title:const Text('الدور الذكي للمسقّيين'),actions:[IconButton(tooltip:'كشف PDF تاريخي للنقل والحجوزات',onPressed:busy?null:exportDispatchHistoryPdf,icon:const Icon(Icons.picture_as_pdf)),IconButton(tooltip:'سجل اختيارات الدور',onPressed:busy?null:showHistory,icon:const Icon(Icons.history)),IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),
       body:loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(12),children:[
         Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           const Text('يُرتّب الدور حسب أقدم سقاية. لا يخرج الاسم من الدور إلا بعد تسجيل سقاية فعلية له. السقاية لشخص من خارج الدور لا تغيّر ترتيب الأسماء.'),
