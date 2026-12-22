@@ -7,6 +7,7 @@ import '../../api/api_client.dart';
 import '../../core/app_clock.dart';
 import '../../core/app_prefs.dart';
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 import '../local/database.dart';
 import '../local/queue_rotation.dart';
 import '../../domain/accounting/accounting_service.dart';
@@ -966,6 +967,30 @@ class StationRepository {
     );
     if (rows.isEmpty) return;
     final dispatch = rows.single;
+    final smart = await tx.query('smart_queue_entries', columns: ['party_type','party_id'], where: 'id=? AND station_id=?', whereArgs: [dispatch['smart_queue_entry_id'], dispatch['station_id']], limit: 1);
+    if (smart.isNotEmpty) {
+      final partyType = '${smart.first['party_type']}';
+      final partyTable = switch (partyType) {'beneficiary' => 'beneficiaries', 'worker' => 'workers', _ => 'partners'};
+      final party = await tx.query(partyTable, columns: ['name'], where: 'id=? AND station_id=?', whereArgs: [smart.first['party_id'], dispatch['station_id']], limit: 1);
+      if (party.isNotEmpty) {
+        final eventNow = AppClock.now().toIso8601String();
+        await tx.insert('smart_queue_dispatch_history', {
+          'station_id': dispatch['station_id'],
+          'event_key': const Uuid().v4(),
+          'dispatch_key': dispatch['dispatch_key'] ?? const Uuid().v4(),
+          'party_type': partyType,
+          'party_id': smart.first['party_id'],
+          'party_name_snapshot': party.first['name'],
+          'dispatch_mode': 'queue',
+          'action': served ? 'served' : 'returned',
+          'status': served ? 'served' : 'not_served',
+          'original_position': dispatch['original_position'],
+          'queue_entry_id': queueEntryId,
+          'occurred_at': eventNow,
+          'details': served ? 'إنهاء من شاشة الطابور' : 'تأجيل أو عدم تقديم الخدمة',
+        });
+      }
+    }
     var position = (dispatch['original_position'] as num).toInt();
     if (served) {
       final next = await tx.rawQuery(
@@ -1052,6 +1077,30 @@ class StationRepository {
       );
       if (rows.isEmpty) return;
       final dispatch = rows.single;
+      final smart = await tx.query('smart_queue_entries', columns: ['party_type','party_id'], where: 'id=? AND station_id=?', whereArgs: [dispatch['smart_queue_entry_id'], dispatch['station_id']], limit: 1);
+      if (smart.isNotEmpty) {
+        final partyType = '${smart.first['party_type']}';
+        final partyTable = switch (partyType) {'beneficiary' => 'beneficiaries', 'worker' => 'workers', _ => 'partners'};
+        final party = await tx.query(partyTable, columns: ['name'], where: 'id=? AND station_id=?', whereArgs: [smart.first['party_id'], dispatch['station_id']], limit: 1);
+        if (party.isNotEmpty) {
+          final eventNow = AppClock.now().toIso8601String();
+          await tx.insert('smart_queue_dispatch_history', {
+            'station_id': dispatch['station_id'],
+            'event_key': const Uuid().v4(),
+            'dispatch_key': dispatch['dispatch_key'] ?? const Uuid().v4(),
+            'party_type': partyType,
+            'party_id': smart.first['party_id'],
+            'party_name_snapshot': party.first['name'],
+            'dispatch_mode': 'booking',
+            'action': served ? 'served' : 'cancelled',
+            'status': served ? 'served' : 'cancelled',
+            'original_position': dispatch['original_position'],
+            'booking_id': bookingId,
+            'occurred_at': eventNow,
+            'details': served ? 'إنهاء الحجز' : 'إلغاء الحجز وإعادة المستفيد للدور',
+          });
+        }
+      }
       var position = (dispatch['original_position'] as num).toInt();
       if (served) {
         final next = await tx.rawQuery(
