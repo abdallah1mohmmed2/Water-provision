@@ -633,7 +633,10 @@ class ReportService {
                         ? rawBalance
                         : num.tryParse('${rawBalance ?? ''}');
                     if (balance == null) return _shapeArabic('—');
-                    return _shapeArabic(_beneficiaryBalanceLabel(balance, money));
+                    return _shapeArabic(_beneficiaryBalanceLabel(
+                      balance,
+                      (value) => NumberFormat('#,##0.##').format(value),
+                    ));
                   }
                   if (header == 'balance' &&
                       (key == 'worker_transactions' || key == 'partner_accounts') &&
