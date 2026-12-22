@@ -253,6 +253,29 @@ class AppDatabase {
       )
     ''');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_booking_dispatch_entry ON smart_queue_booking_dispatches(station_id,smart_queue_entry_id)');
+    // Append-only lifecycle journal. Unlike dispatch mappings, these rows are
+    // never deleted when a queue/booking cycle finishes and can be synced.
+    await d.execute('''
+      CREATE TABLE IF NOT EXISTS smart_queue_dispatch_history (
+        id INTEGER PRIMARY KEY,
+        station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
+        event_key TEXT NOT NULL UNIQUE,
+        dispatch_key TEXT NOT NULL,
+        party_type TEXT NOT NULL CHECK(party_type IN ('beneficiary','worker','partner')),
+        party_id INTEGER NOT NULL,
+        party_name_snapshot TEXT NOT NULL,
+        dispatch_mode TEXT NOT NULL CHECK(dispatch_mode IN ('queue','booking')),
+        action TEXT NOT NULL CHECK(action IN ('dispatched','served','returned','cancelled','reactivated')),
+        status TEXT NOT NULL CHECK(status IN ('active','served','not_served','cancelled','reactivated')),
+        original_position INTEGER NOT NULL DEFAULT 0,
+        queue_entry_id INTEGER,
+        booking_id INTEGER,
+        occurred_at TEXT NOT NULL,
+        details TEXT
+      )
+    ''');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_dispatch_history_station_time ON smart_queue_dispatch_history(station_id,occurred_at DESC,id DESC)');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_dispatch_history_dispatch ON smart_queue_dispatch_history(station_id,dispatch_key,occurred_at,id)');
 
 
   }
