@@ -116,20 +116,32 @@ class SmartQueueService {
         );
       }
       await tx.insert('smart_queue_history',{'station_id':station,'party_type':type,'party_id':partyId,'party_name_snapshot':party.first['name'],'action':value?'manually_enabled':'manually_disabled','happened_at':now,'position_snapshot':position});
-      if (value && found.isNotEmpty) {
+      if (found.isNotEmpty) {
+        final previousCancellation = value
+            ? await tx.query(
+                'smart_queue_dispatch_history',
+                columns: ['dispatch_key'],
+                where: "station_id=? AND party_type=? AND party_id=? AND status='cancelled'",
+                whereArgs: [station, type, partyId],
+                orderBy: 'id DESC',
+                limit: 1,
+              )
+            : <Map<String,Object?>>[];
         await _appendDispatchHistory(
           tx,
           station: station,
-          dispatchKey: const Uuid().v4(),
+          dispatchKey: previousCancellation.isNotEmpty
+              ? '${previousCancellation.first['dispatch_key']}'
+              : const Uuid().v4(),
           partyType: type,
           partyId: partyId,
           partyName: '${party.first['name']}',
           mode: 'queue',
-          action: 'reactivated',
-          status: 'reactivated',
+          action: value ? 'reactivated' : 'cancelled',
+          status: value ? 'reactivated' : 'cancelled',
           originalPosition: position,
           occurredAt: now,
-          details: 'إعادة تفعيل يدوية بعد إيقاف سابق',
+          details: value ? 'إعادة تفعيل يدوية بعد إيقاف سابق' : 'إلغاء يدوي من الدور الذكي',
         );
       }
     });
