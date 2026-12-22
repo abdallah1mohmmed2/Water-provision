@@ -49,6 +49,8 @@ class GlobalFinancialReportService {
   return total;
  }
  static int periodDebtTotal({required Iterable<int> irrigationDebts,required Iterable<int> manualDebts})=>irrigationDebts.fold<int>(0,(sum,v)=>sum+v)+manualDebts.fold<int>(0,(sum,v)=>sum+v);
+ static int beneficiaryPeriodDebt({required int openingBalance,required int periodMovement})=>(periodMovement+(openingBalance<0?openingBalance:0)).clamp(0,1<<62).toInt();
+ static int beneficiaryPreviousDebt(int openingBalance)=>openingBalance>0?openingBalance:0;
  static int debtForMode({required int periodDebt,required int previousDebt,required bool includePreviousDebt})=>periodDebt+(includePreviousDebt?previousDebt:0);
  static int workerDebtAccruedInPeriod(Iterable<Map<String,Object?>> rows,{DateTime? from,DateTime? to,}){
   final start=from==null?null:DateTime(from.year,from.month,from.day);
@@ -144,15 +146,17 @@ class GlobalFinancialReportService {
  final irrigationArgs=<Object?>[];final irrigationPeriod=range('COALESCE(i.date,i.start_datetime)',from,to,irrigationArgs);
  final collectionPeriodArgs=<Object?>[];final collectionPeriod=range('p.date',from,to,collectionPeriodArgs);
  final manualPeriodArgs=<Object?>[];final manualPeriod=range('md.date',from,to,manualPeriodArgs);
- final ben=await repo.db.rawQuery("SELECT b.id,b.name,COALESCE((SELECT SUM(i.total_amount) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status!='cancelled'$irrigationPeriod),0) irrigation_total,COALESCE((SELECT SUM(i.minutes) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status!='cancelled'$irrigationPeriod),0) irrigation_minutes,COALESCE((SELECT SUM(MAX(i.total_amount-COALESCE(i.paid_amount,0),0)) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status!='cancelled'$irrigationPeriod),0) irrigation_debt_period,COALESCE((SELECT SUM(p.amount) FROM payments p WHERE (p.station_id=b.station_id OR p.station_id IS NULL) AND p.beneficiary_id=b.id AND p.status='posted'$collectionPeriod),0) collections,COALESCE((SELECT SUM(md.amount) FROM beneficiary_manual_debts md WHERE md.beneficiary_id=b.id AND md.status='posted' AND COALESCE(md.party_owes_station,1)=1$manualPeriod),0) manual_debt_period,($balance) closing_balance FROM beneficiaries b WHERE b.station_id=? ORDER BY b.name",[...irrigationArgs,...irrigationArgs,...irrigationArgs,...collectionPeriodArgs,...manualPeriodArgs,...q]);
- final periodDebt=periodDebtTotal(irrigationDebts:ben.map((row)=>n(row['irrigation_debt_period'])),manualDebts:ben.map((row)=>n(row['manual_debt_period'])));
- int previousDebt=0;
- if(from!=null){
-  final cutoff=DateTime(from.year,from.month,from.day).toIso8601String();
-  final dieselPrevious=dieselCredit?"-COALESCE((SELECT SUM(dc.amount) FROM diesel_movements dc WHERE dc.station_id=b.station_id AND dc.beneficiary_id=b.id AND dc.kind='delivery' AND dc.date<?),0)":"";
-  final previousSql="SELECT COALESCE(SUM(CASE WHEN balance>0 THEN balance ELSE 0 END),0) v FROM (SELECT b.id,b.opening_balance+b.carried_balance+COALESCE((SELECT SUM(CASE WHEN COALESCE(md.party_owes_station,1)=1 THEN md.amount ELSE -md.amount END) FROM beneficiary_manual_debts md WHERE md.beneficiary_id=b.id AND md.status='posted' AND date(md.date)<date(?)),0)+COALESCE((SELECT SUM(i.total_amount) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status!='cancelled' AND COALESCE(i.date,i.start_datetime)<?),0)+COALESCE((SELECT SUM(d.amount) FROM diesel_movements d WHERE d.station_id=b.station_id AND d.beneficiary_id=b.id AND d.kind='advance' AND d.irrigation_id IS NULL AND d.date<?),0)-COALESCE((SELECT SUM(p.amount) FROM payments p WHERE (p.station_id=b.station_id OR p.station_id IS NULL) AND p.beneficiary_id=b.id AND p.status='posted' AND p.date<?),0)"+dieselPrevious+" balance FROM beneficiaries b WHERE b.station_id=?)";
-  final previousParams=<Object?>[cutoff,cutoff,cutoff,cutoff];if(dieselCredit)previousParams.add(cutoff);previousParams.add(station);
-  previousDebt=n((await repo.db.rawQuery(previousSql,previousParams)).first['v']);
+ final dieselPeriodArgs=<Object?>[];final dieselPeriod=range('d.date',from,to,dieselPeriodArgs);
+ final ben=await repo.db.rawQuery("SELECT b.id,b.name,COALESCE((SELECT SUM(i.total_amount) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status!='cancelled'$irrigationPeriod),0) irrigation_total,COALESCE((SELECT SUM(i.minutes) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status!='cancelled'$irrigationPeriod),0) irrigation_minutes,COALESCE((SELECT SUM(p.amount) FROM payments p WHERE (p.station_id=b.station_id OR p.station_id IS NULL) AND p.beneficiary_id=b.id AND p.status='posted'$collectionPeriod),0) collections,COALESCE((SELECT SUM(md.amount) FROM beneficiary_manual_debts md WHERE md.beneficiary_id=b.id AND md.status='posted' AND COALESCE(md.party_owes_station,1)=1$manualPeriod),0) manual_debt_period,COALESCE((SELECT SUM(md.amount) FROM beneficiary_manual_debts md WHERE md.beneficiary_id=b.id AND md.status='posted' AND COALESCE(md.party_owes_station,1)=0$manualPeriod),0) manual_credit_period,COALESCE((SELECT SUM(d.amount) FROM diesel_movements d WHERE d.station_id=b.station_id AND d.beneficiary_id=b.id AND d.kind='advance' AND d.irrigation_id IS NULL$dieselPeriod),0) diesel_advance_period,COALESCE((SELECT SUM(d.amount) FROM diesel_movements d WHERE d.station_id=b.station_id AND d.beneficiary_id=b.id AND d.kind='delivery'$dieselPeriod),0) diesel_delivery_period,($balance) closing_balance FROM beneficiaries b WHERE b.station_id=? ORDER BY b.name",[...irrigationArgs,...irrigationArgs,...collectionPeriodArgs,...manualPeriodArgs,...manualPeriodArgs,...dieselPeriodArgs,...dieselPeriodArgs,...q]);
+ var periodDebt=0,previousDebt=0;
+ for(final row in ben){
+  final closing=n(row['closing_balance']);
+  final periodMovement=from==null?closing:n(row['irrigation_total'])+n(row['manual_debt_period'])-n(row['manual_credit_period'])+n(row['diesel_advance_period'])-(dieselCredit?n(row['diesel_delivery_period']):0)-n(row['collections']);
+  final opening=from==null?0:closing-periodMovement;
+  row['opening_balance']=opening;
+  row['period_movement']=periodMovement;
+  periodDebt+=beneficiaryPeriodDebt(openingBalance:opening,periodMovement:periodMovement);
+  previousDebt+=beneficiaryPreviousDebt(opening);
  }
  final ps=await repo.db.rawQuery("SELECT id,name,ownership_mode,ownership_percentage,shares_count,active FROM partners WHERE station_id=? ORDER BY name",[station]);
  final workers=await repo.workers(includeInactive:true);
