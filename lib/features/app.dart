@@ -9196,6 +9196,77 @@ class _QueueState extends State<QueueBookingPage> {
     }
   }
 
+  Future<void> exportQueueBookingHistoryPdf() async {
+    final stationId = await widget.r.accounting.currentStationId();
+    final history = await widget.r.db.query(
+      'smart_queue_dispatch_history',
+      where: 'station_id=?',
+      whereArgs: [stationId],
+      orderBy: 'occurred_at DESC,id DESC',
+    );
+    final latestByDispatch = <String, Map<String,Object?>>{};
+    for (final event in history.reversed) {
+      latestByDispatch['${event['dispatch_key']}'] = event;
+    }
+    final latest = latestByDispatch.values.toList();
+    int total(String status) => latest.where((x) => x['status'] == status).length;
+    final currentRows = <List<String>>[
+      for (var i = 0; i < (isBookingMode ? b : q).length; i++)
+        [
+          '${(isBookingMode ? b : q)[i]['beneficiary_name'] ?? ''}',
+          isBookingMode ? 'حجز' : 'طابور',
+          '${i + 1}',
+          switch ('${(isBookingMode ? b : q)[i]['status'] ?? ''}') {
+            'new' => 'جديد',
+            'under_review' => 'قيد المراجعة',
+            'scheduled' => 'محدد الموعد',
+            'accepted' => 'مقبول',
+            'notified' => 'تم الإشعار',
+            'waiting' => 'منتظر',
+            'postponed' => 'مؤجل',
+            'completed' || 'served' => 'تمت السقاية',
+            'cancelled' => 'ملغي',
+            _ => '${(isBookingMode ? b : q)[i]['status'] ?? '-'}',
+          },
+          '${(isBookingMode ? b : q)[i]['created_at'] ?? '-'}',
+        ],
+    ];
+    final historyRows = history.reversed.map((event) => <String>[
+      '${event['party_name_snapshot']}',
+      event['dispatch_mode'] == 'booking' ? 'حجز' : 'طابور',
+      '${event['original_position']}',
+      switch ('${event['action']}') {
+        'dispatched' => 'نقل',
+        'served' => 'تمت السقاية',
+        'returned' => 'لم تتم السقاية - عودة',
+        'cancelled' => 'ملغي',
+        'reactivated' => 'إعادة تفعيل',
+        _ => '${event['action']}',
+      },
+      '${event['occurred_at']}',
+    ]).toList();
+    await OfficialReportTemplate.preview(
+      reportTitle: 'كشف تاريخي للطوابير والحجوزات',
+      summaryBoxes: [
+        StatBoxData(number: '1', title: 'تمت السقاية', value: '${total('served')}'),
+        StatBoxData(number: '2', title: 'لم تتم السقاية', value: '${total('not_served')}'),
+        StatBoxData(number: '3', title: 'الملغون', value: '${total('cancelled')}'),
+        StatBoxData(number: '4', title: 'الطلبات الحالية', value: '${currentRows.length}'),
+      ],
+      columns: const ['المستفيد', 'المسار', 'الترتيب', 'الحالة / العملية', 'التاريخ'],
+      rows: currentRows,
+      additionalSections: [
+        OfficialReportTableSection(
+          title: 'السجل التاريخي لعمليات النقل والعودة',
+          columns: const ['المستفيد', 'المسار', 'الترتيب الأصلي', 'العملية', 'التاريخ'],
+          rows: historyRows,
+        ),
+      ],
+      printAfterGenerate: true,
+      fileName: 'queue_booking_historical_report',
+    );
+  }
+
   @override
   Widget build(BuildContext c) {
     // في وضع الاختصار نعرض خلفية ثابتة فقط أثناء ظهور نموذج الحجز،
@@ -9212,6 +9283,11 @@ class _QueueState extends State<QueueBookingPage> {
       title: 'إدارة الدور',
       subtitle: 'مسار واحد للدور، يتغير أسلوبه حسب إعداد المحطة: $modeTitle',
       actions: [
+        OutlinedButton.icon(
+          onPressed: exportQueueBookingHistoryPdf,
+          icon: const Icon(Icons.picture_as_pdf_rounded),
+          label: const Text('كشف PDF تاريخي'),
+        ),
         OutlinedButton.icon(
           onPressed: load,
           icon: const Icon(Icons.refresh_rounded),
