@@ -1020,8 +1020,8 @@ void main() {
         await database.update(
           'smart_queue_entries',
           {'enabled': 1, 'updated_at': stamp},
-          where: 'id=?',
-          whereArgs: [existingSmartEntry.first['id']],
+          'id=?',
+          [existingSmartEntry.first['id']],
         );
       }
       final smartQueue = SmartQueueService(repository);
