@@ -213,6 +213,21 @@ class AppDatabase {
       await d.execute('ALTER TABLE smart_queue_entries ADD COLUMN auto_managed INTEGER NOT NULL DEFAULT 0 CHECK(auto_managed IN (0,1))');
     }
     await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_station_order ON smart_queue_entries(station_id,enabled,position,id)');
+    // Keep an append-only local audit of smart-queue membership decisions.
+    // Irrigation history remains authoritative in the irrigations table.
+    await d.execute('''
+      CREATE TABLE IF NOT EXISTS smart_queue_history (
+        id INTEGER PRIMARY KEY,
+        station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
+        party_type TEXT NOT NULL CHECK(party_type IN ('beneficiary','worker','partner')),
+        party_id INTEGER NOT NULL,
+        party_name_snapshot TEXT NOT NULL,
+        action TEXT NOT NULL CHECK(action IN ('auto_added','manually_enabled','manually_disabled')),
+        happened_at TEXT NOT NULL,
+        position_snapshot INTEGER
+      )
+    ''');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_history_station_time ON smart_queue_history(station_id,happened_at DESC,id DESC)');
   }
 
   Future<void> _ensurePaymentMethodTransferSchema(Database d) async {
