@@ -914,6 +914,15 @@ void main() {
     );
     expect(queueEvents.map((x) => x['action']).toList(), ['dispatched', 'returned']);
     expect(queueEvents.last['status'], 'not_served');
+    final restored = (await database.query(
+      'smart_queue_entries',
+      columns: ['enabled','position'],
+      where: "station_id=1 AND party_type='beneficiary' AND party_id=?",
+      whereArgs: [queueParty],
+      limit: 1,
+    )).single;
+    expect(restored['enabled'], 1);
+    expect(restored['position'], 1);
     await service.enable('beneficiary', queueParty, false);
     await service.enable('beneficiary', queueParty, true);
     final reactivated = await database.query(
@@ -922,6 +931,12 @@ void main() {
       whereArgs: [queueParty],
     );
     expect(reactivated, hasLength(1));
+    final cancelled = await database.query(
+      'smart_queue_dispatch_history',
+      where: "party_id=? AND action='cancelled'",
+      whereArgs: [queueParty],
+    );
+    expect(cancelled, hasLength(1));
 
     final bookingParty = await makeParty('SYNC-TEST-smart-booking-cancel', 2);
     await repository.setSetting('queue_type', 'booking');
