@@ -267,7 +267,8 @@ class SmartQueuePage extends StatefulWidget {
 }
 class _SmartQueuePageState extends State<SmartQueuePage>{
   late final service=SmartQueueService(widget.repository);
-  List<Map<String,Object?>> rows=[]; bool loading=true,busy=false;\n  final Set<int> selectedBeneficiaries = <int>{};
+  List<Map<String,Object?>> rows=[]; bool loading=true,busy=false;
+  final Set<int> selectedBeneficiaries = <int>{};
   @override void initState(){super.initState();load();}
   Future<void> load() async {
     try{final x=await service.entries(disabled:true);if(mounted)setState(() { rows=x; loading=false; });}
