@@ -84,18 +84,26 @@ class SmartQueueService {
   Future<void> enable(String type,int partyId,bool value) async {
     final station=await _station(), now=AppClock.now().toIso8601String();
     await repository.db.transaction((tx) async {
-      final found=await tx.query('smart_queue_entries',columns:['id'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,partyId],limit:1);
+      final table=switch(type){'beneficiary'=>'beneficiaries','worker'=>'workers',_=>'partners'};
+      final party=await tx.query(table,columns:['name'],where:'id=? AND station_id=?',whereArgs:[partyId,station],limit:1);
+      if(party.isEmpty) throw StateError('الاسم غير موجود في المحطة الحالية');
+      final found=await tx.query('smart_queue_entries',columns:['id','enabled'],where:'station_id=? AND party_type=? AND party_id=?',whereArgs:[station,type,partyId],limit:1);
+      final n=await tx.rawQuery('SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=?',[station]);
+      final position=(n.first['n'] as num).toInt();
       if(found.isEmpty) {
-        final n=await tx.rawQuery('SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=?',[station]);
-        await tx.insert('smart_queue_entries',{'station_id':station,'party_type':type,'party_id':partyId,'position':(n.first['n'] as num).toInt(),'enabled':value?1:0,'auto_managed':0,'manual_order':1,'created_at':now,'updated_at':now});
+        await tx.insert('smart_queue_entries',{'station_id':station,'party_type':type,'party_id':partyId,'position':position,'enabled':value?1:0,'auto_managed':0,'manual_order':1,'created_at':now,'updated_at':now});
       } else {
-        await tx.update('smart_queue_entries',{'enabled':value?1:0,'auto_managed':0,'updated_at':now},where:'id=?',whereArgs:[found.first['id']]);
-        if(value) {
-          final n=await tx.rawQuery('SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=?',[station]);
-          await tx.update('smart_queue_entries',{'position':(n.first['n'] as num).toInt(),'manual_order':1},where:'id=?',whereArgs:[found.first['id']]);
-        }
+        final wasEnabled=(found.first['enabled'] as num).toInt()==1;
+        if(wasEnabled==value) return;
+        await tx.update('smart_queue_entries',{'enabled':value?1:0,'auto_managed':0,'updated_at':now,if(value)'position':position,if(value)'manual_order':1},where:'id=?',whereArgs:[found.first['id']]);
       }
+      await tx.insert('smart_queue_history',{'station_id':station,'party_type':type,'party_id':partyId,'party_name_snapshot':party.first['name'],'action':value?'manually_enabled':'manually_disabled','happened_at':now,'position_snapshot':position});
     });
+  }
+
+  Future<List<Map<String,Object?>>> history({int limit=100}) async {
+    final station=await _station();
+    return repository.db.query('smart_queue_history',where:'station_id=?',whereArgs:[station],orderBy:'happened_at DESC,id DESC',limit:limit);
   }
 
   Future<void> setAutoMode(String partyType, bool enabled) async {
