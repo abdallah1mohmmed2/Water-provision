@@ -88,14 +88,14 @@ Widget _partyActivityAge(BuildContext context, String label, Object? rawDate) {
   final isReceipt = label.contains('قبض');
   final value = days == null ? 'لا يوجد' : '$days يوم';
   final foreground = isReceipt
-      ? const Color(0xFF087443)
-      : const Color(0xFF15558B);
+      ? const Color(0xFF075B3C)
+      : const Color(0xFF124B7A);
   final background = isReceipt
-      ? const Color(0xFFEAF7F0)
-      : const Color(0xFFEDF6FF);
+      ? const Color(0xFFF0FBF5)
+      : const Color(0xFFF1F8FF);
   final border = isReceipt
-      ? const Color(0xFFA9DCC0)
-      : const Color(0xFFB8D9F4);
+      ? const Color(0xFF8CCFA9)
+      : const Color(0xFF9BCBF0);
   return Container(
     height: 28,
     padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
