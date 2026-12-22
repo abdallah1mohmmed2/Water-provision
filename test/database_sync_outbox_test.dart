@@ -964,4 +964,74 @@ void main() {
     }
   });
 
+  test('actual irrigation closes a smart queue dispatch as served in the same transaction', () async {
+    final repository = StationRepository(database);
+    final accounting = repository.accounting;
+    final stationId = await accounting.currentStationId();
+    final settings = await accounting.settings();
+    final previousSystem = settings['system_type'] ?? 'diesel';
+    final now = DateTime.now();
+    final stamp = now.toIso8601String();
+    final partyId = await database.insert('beneficiaries', {
+      'station_id': stationId,
+      'name': 'SYNC-TEST-smart-queue-served',
+      'status': 'active',
+      'created_at': stamp,
+      'updated_at': stamp,
+    });
+    try {
+      await repository.setSetting('system_type', 'diesel');
+      await repository.setSetting('queue_type', 'circular');
+      await database.insert('smart_queue_entries', {
+        'station_id': stationId,
+        'party_type': 'beneficiary',
+        'party_id': partyId,
+        'position': 1,
+        'enabled': 1,
+        'auto_managed': 0,
+        'manual_order': 0,
+        'created_at': stamp,
+        'updated_at': stamp,
+      });
+      final smartQueue = SmartQueueService(repository);
+      expect(await smartQueue.dispatchBeneficiariesToQueue([partyId]), 1);
+      final queue = (await database.query(
+        'queue_entries',
+        columns: ['id'],
+        where: 'beneficiary_id=? AND status=?',
+        whereArgs: [partyId, 'waiting'],
+        limit: 1,
+      )).single;
+      final pumpId = int.parse((await accounting.settings())['selected_pump_id']!);
+      await accounting.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: partyId,
+        start: now.subtract(const Duration(hours: 1)),
+        end: now,
+        actualRuntimeMinutes: 60,
+        systemType: 'diesel',
+        waterRate: 600,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 0,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+        queueId: (queue['id'] as num).toInt(),
+      );
+      final history = await database.query(
+        'smart_queue_dispatch_history',
+        where: 'party_id=?',
+        whereArgs: [partyId],
+        orderBy: 'id',
+      );
+      expect(history.map((x) => x['action']).toList(), ['dispatched', 'served']);
+      expect(history.last['status'], 'served');
+      expect(history.last['queue_entry_id'], queue['id']);
+    } finally {
+      await repository.setSetting('system_type', previousSystem);
+    }
+  });
+
 }
