@@ -974,13 +974,24 @@ class StationRepository {
       );
       position = (next.first['n'] as num).toInt();
     }
+    final now = AppClock.now().toIso8601String();
+    if (!served) {
+      // The no-service visit is closed, not left as an active queue row;
+      // otherwise a later dispatch would be blocked as a duplicate.
+      await tx.update(
+        'queue_entries',
+        {'status': 'cancelled', 'updated_at': now},
+        where: 'id=?',
+        whereArgs: [queueEntryId],
+      );
+    }
     await tx.update(
       'smart_queue_entries',
       {
         'enabled': 1,
         'position': position,
         'manual_order': served ? 0 : 1,
-        'updated_at': AppClock.now().toIso8601String(),
+        'updated_at': now,
       },
       where: 'id=? AND station_id=?',
       whereArgs: [dispatch['smart_queue_entry_id'], dispatch['station_id']],
