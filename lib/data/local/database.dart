@@ -253,6 +253,12 @@ class AppDatabase {
       )
     ''');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_booking_dispatch_entry ON smart_queue_booking_dispatches(station_id,smart_queue_entry_id)');
+    for (final table in const ['smart_queue_dispatches', 'smart_queue_booking_dispatches']) {
+      final columns = await d.rawQuery('PRAGMA table_info($table)');
+      if (!columns.any((row) => row['name'] == 'dispatch_key')) {
+        await d.execute('ALTER TABLE $table ADD COLUMN dispatch_key TEXT');
+      }
+    }
     // Append-only lifecycle journal. Unlike dispatch mappings, these rows are
     // never deleted when a queue/booking cycle finishes and can be synced.
     await d.execute('''
