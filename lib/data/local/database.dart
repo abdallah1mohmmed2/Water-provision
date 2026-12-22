@@ -228,6 +228,21 @@ class AppDatabase {
       )
     ''');
     await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_history_station_time ON smart_queue_history(station_id,happened_at DESC,id DESC)');
+    // Connect a smart-queue entry to the temporary queue/booking item it was
+    // dispatched into. Keeping the original position makes a no-service return
+    // deterministic and prevents automatic discovery from duplicating it.
+    await d.execute('''
+      CREATE TABLE IF NOT EXISTS smart_queue_dispatches (
+        id INTEGER PRIMARY KEY,
+        station_id INTEGER NOT NULL REFERENCES stations(id) ON DELETE CASCADE,
+        smart_queue_entry_id INTEGER NOT NULL REFERENCES smart_queue_entries(id) ON DELETE CASCADE,
+        queue_entry_id INTEGER NOT NULL UNIQUE REFERENCES queue_entries(id) ON DELETE CASCADE,
+        original_position INTEGER NOT NULL,
+        created_at TEXT NOT NULL
+      )
+    ''');
+    await d.execute('CREATE INDEX IF NOT EXISTS idx_smart_queue_dispatch_entry ON smart_queue_dispatches(station_id,smart_queue_entry_id)');
+
   }
 
   Future<void> _ensurePaymentMethodTransferSchema(Database d) async {
