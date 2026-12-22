@@ -116,6 +116,15 @@ class GlobalFinancialReportService {
  }
  int n(Object? x)=>(x is num?x:num.tryParse('$x')??0).round();
  String range(String col,DateTime? f,DateTime? t,List<Object?> a){final w=<String>[];if(f!=null){w.add('date($col)>=date(?)');a.add(DateTime(f.year,f.month,f.day).toIso8601String());}if(t!=null){w.add('date($col)<=date(?)');a.add(DateTime(t.year,t.month,t.day).toIso8601String());}return w.isEmpty?'':' AND ${w.join(' AND ')}';}
+ Future<bool> _beneficiaryLedgerMatchesCurrentSubledger(int beneficiaryId,int station,bool dieselCredit) async {
+  final ledger=await repo.db.rawQuery("SELECT COUNT(jl.id) entry_count,COALESCE(SUM(jl.debit-jl.credit),0) balance FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.status='posted' AND (je.station_id=? OR je.station_id IS NULL) AND a.code='1200' AND jl.beneficiary_id=?",[station,beneficiaryId]);
+  if(n(ledger.first['entry_count'])==0)return false;
+  var subledgerSql="SELECT COALESCE(b.opening_balance,0)+COALESCE(b.carried_balance,0)+COALESCE((SELECT SUM(CASE WHEN COALESCE(md.party_owes_station,1)=1 THEN md.amount ELSE -md.amount END) FROM beneficiary_manual_debts md WHERE md.beneficiary_id=b.id AND md.status='posted'),0)+COALESCE((SELECT SUM(i.total_amount) FROM irrigations i WHERE i.station_id=b.station_id AND i.beneficiary_id=b.id AND i.status='posted'),0)+COALESCE((SELECT SUM(d.amount) FROM diesel_movements d WHERE d.station_id=b.station_id AND d.beneficiary_id=b.id AND d.kind='advance' AND d.irrigation_id IS NULL),0)-COALESCE((SELECT SUM(p.amount) FROM payments p WHERE (p.station_id=b.station_id OR p.station_id IS NULL) AND p.beneficiary_id=b.id AND p.status='posted'),0)";
+  if(dieselCredit)subledgerSql+="-COALESCE((SELECT SUM(d.amount) FROM diesel_movements d WHERE d.station_id=b.station_id AND d.beneficiary_id=b.id AND d.kind='delivery'),0)";
+  final subledger=await repo.db.rawQuery(subledgerSql+" balance FROM beneficiaries b WHERE b.id=? AND b.station_id=?",[beneficiaryId,station]);
+  if(subledger.isEmpty)return false;
+  return n(ledger.first['balance'])==n(subledger.first['balance']);
+ }
  Future<int?> _beneficiaryLedgerBalanceAt(int beneficiaryId,int station,DateTime endExclusive) async {
   // The journal is event-dated: an original posting remains in an old
   // reporting period, while its reversal affects only periods after reversal.
@@ -171,7 +180,8 @@ class GlobalFinancialReportService {
    final ledgerClosing=await _beneficiaryLedgerBalanceAt(n(row['id']),station,endExclusive);
    // Prefer the event-dated ledger at the cutoff. If no opening journal exists,
    // retain the subledger opening value for legacy/imported balances.
-   if(ledgerClosing!=null){
+   final ledgerReconciled=await _beneficiaryLedgerMatchesCurrentSubledger(n(row['id']),station,dieselCredit);
+   if(ledgerReconciled&&ledgerClosing!=null){
     opening=ledgerOpening??opening;
     closing=ledgerClosing;
     periodMovement=closing-opening;
