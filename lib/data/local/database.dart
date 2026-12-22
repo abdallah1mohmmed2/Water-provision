@@ -1586,7 +1586,8 @@ class AppDatabase {
         if (((operation == 'create' && (table == 'irrigations' || table == 'payments')) ||
              ((table == 'irrigations' || table == 'payments') && captureSyncTables?.contains(table) == true)) ||
             (captureSyncTables?.contains(table) == true &&
-             BusinessSyncPayload.additionalCommands.contains(table))) {
+             BusinessSyncPayload.additionalCommands.contains(table)) ||
+            table == 'smart_queue_dispatch_history') {
           payload = await BusinessSyncPayload(tx).prepare(table, recordId, payload,
             changes: allChanges);
         }
