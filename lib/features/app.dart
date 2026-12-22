@@ -3277,7 +3277,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
             whereArgs: [widget.id],
             limit: 1,
           )).first;
-          final receipts = await widget.r.db.rawQuery(
+          final receipts = (await widget.r.db.rawQuery(
             '''SELECT p.id,p.date,p.amount,p.reference_number,p.notes,
                       COALESCE(b.name,w.name,pt.name,'غير محدد') party_name,
                       CASE
@@ -3292,8 +3292,8 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                WHERE p.payment_method_id=? AND p.status='posted'
                ORDER BY p.date DESC,p.id DESC''',
             [widget.id],
-          );
-          final disbursements = await widget.r.db.rawQuery(
+          )).toList();
+          final disbursements = (await widget.r.db.rawQuery(
             '''SELECT e.id,e.date,e.amount,e.title description,e.notes,
                       COALESCE(NULLIF(TRIM(b.name),''),NULLIF(TRIM(w.name),''),
                                NULLIF(TRIM(pt.name),''),NULLIF(TRIM(e.title),''),'مصروف') party_name,
@@ -3305,7 +3305,7 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
                WHERE e.payment_method_id=? AND e.status='posted'
                ORDER BY e.date DESC,e.id DESC''',
             [widget.id],
-          );
+          )).toList();
           final methodTransfersOut = await widget.r.db.rawQuery(
             '''SELECT t.id,t.date,t.amount,t.notes,
                       fm.name || ' ← ' || tm.name party_name,
