@@ -241,6 +241,13 @@ class SyncInboxApplier {
       for (final fk in foreignKeys) fk['from'].toString(): fk['table'].toString(),
       if (table == 'diesel_movements') 'cashbox_id': 'cashboxes',
       if (table == 'payment_methods') 'cashbox_id': 'cashboxes',
+      if (table == 'smart_queue_dispatch_history')
+        'party_id': switch ('${payload['party_type'] ?? ''}') {
+          'beneficiary' => 'beneficiaries',
+          'worker' => 'workers',
+          'partner' => 'partners',
+          _ => throw StateError('نوع الطرف في سجل الدور الذكي غير صالح'),
+        },
     };
     final rawRefs = payload['_global_refs'];
     if (rawRefs != null && rawRefs is! Map) {
