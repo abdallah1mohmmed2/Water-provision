@@ -4520,6 +4520,16 @@ void _applyPartyDieselReceipt({
       _applySyncDowntimeRecord(station:station,entityKey:entityKey,operation:operation,payload:payload,now:now);
       return;
     }
+    if (entityType == 'smart_queue_dispatch_history') {
+      _applySyncSmartQueueDispatchHistory(
+        station: station,
+        entityKey: entityKey,
+        operation: operation,
+        payload: payload,
+        now: now,
+      );
+      return;
+    }
     if (entityType == 'irrigations') {
       if (operation == 'update') {
         _ensureP1Schema();
