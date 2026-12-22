@@ -174,6 +174,10 @@ class SmartQueueService {
     return moved;
   }
 
+  Future<void> setZeroDurationLast(bool value) async {
+    await repository.setSetting('smart_queue_zero_duration_last', value ? 'true' : 'false');
+  }
+
   Future<void> setAutoMode(String partyType, bool enabled) async {
     final station=await _station();
     if (enabled) {
@@ -215,6 +219,15 @@ class SmartQueueService {
   Future<Map<String,Object?>> plan() async {
     final settings=await repository.settings(), cap=(settings['smart_queue_nine_hour_limit']??'true')=='true';
     final rows=await entries();
+    final settings=await repository.settings();
+    if ((settings['smart_queue_zero_duration_last'] ?? 'false') == 'true') {
+      rows.sort((a,b) {
+        final am=(a['last_minutes'] as num?)?.toInt() ?? 0;
+        final bm=(b['last_minutes'] as num?)?.toInt() ?? 0;
+        if ((am == 0) != (bm == 0)) return am == 0 ? 1 : -1;
+        return (a['position'] as num).compareTo(b['position'] as num);
+      });
+    }
     // نحتفظ بآخر اسمين كاحتياط دائمًا متى توفّر عدد كافٍ من الأسماء.
     final candidates=rows.length>2?rows.take(rows.length-2).toList():<Map<String,Object?>>[];
     final reserveTail=rows.skip(candidates.length).take(2).toList();
@@ -342,6 +355,16 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
       body:loading?const Center(child:CircularProgressIndicator()):ListView(padding:const EdgeInsets.all(12),children:[
         Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
           const Text('يُرتّب الدور حسب أقدم سقاية. لا يخرج الاسم من الدور إلا بعد تسجيل سقاية فعلية له. السقاية لشخص من خارج الدور لا تغيّر ترتيب الأسماء.'),
+          FutureBuilder<Map<String,String>>(
+            future: widget.repository.settings(),
+            builder: (context, snapshot) => SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('ترحيل أصحاب مدة السقاية صفر إلى آخر الدور'),
+              subtitle: const Text('عند الإيقاف يبقون ضمن ترتيبهم الحالي.'),
+              value: snapshot.data?['smart_queue_zero_duration_last'] == 'true',
+              onChanged: widget.manager && !busy ? (v) => run(() => service.setZeroDurationLast(v)) : null,
+            ),
+          ),
           const SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[
             if(widget.manager)OutlinedButton.icon(onPressed:busy?null:add,icon:const Icon(Icons.person_add),label:const Text('إضافة يدويًا')),
             if(widget.manager)FilledButton.tonalIcon(
