@@ -5,6 +5,7 @@ import 'package:sqflite/sqflite.dart';
 import '../data/repositories/repositories.dart';
 import '../core/app_clock.dart';
 import '../services/official_report_template.dart';
+import '../services/message_template_service.dart';
 
 class SmartQueueService {
   SmartQueueService(this.repository);
@@ -203,8 +204,8 @@ class SmartQueueService {
 
   Future<String> messageForPlan(Map<String,Object?> plan) async {
     final settings = await repository.settings();
-    final template = settings['smart_queue_message_template'] ??
-        'المسقّيون القادمون\\n\\n{names}\\n\\nإجمالي الجدول: {total}\\n\\nالاحتياط:\\n{backup}';
+    final template = settings[MessageTemplateService.smartQueueKey] ??
+        MessageTemplateService.defaultFor(MessageTemplateService.smartQueueKey);
     final main = (plan['main'] as List<Map<String,Object?>>).asMap().entries.map((entry) {
       final row = entry.value;
       final minutes = (row['last_minutes'] as num?)?.toInt() ?? 0;
@@ -523,30 +524,6 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
       }
     });
   }
-  Future<void> editMessageTemplate() async {
-    final settings=await widget.repository.settings();
-    final controller=TextEditingController(
-      text:settings['smart_queue_message_template'] ??
-          'المسقّيون القادمون\\n\\n{names}\\n\\nإجمالي الجدول: {total}\\n\\nالاحتياط:\\n{backup}',
-    );
-    if(!mounted)return;
-    final ok=await showDialog<bool>(context:context,builder:(d)=>AlertDialog(
-      title:const Text('قالب رسالة الدور الذكي'),
-      content:SizedBox(width:480,child:TextField(
-        controller:controller,minLines:6,maxLines:14,
-        decoration:const InputDecoration(
-          helperText:'المتغيرات المتاحة: {names} و {total} و {backup}',
-          border:OutlineInputBorder(),
-        ),
-      )),
-      actions:[
-        TextButton(onPressed:()=>Navigator.pop(d,false),child:const Text('إلغاء')),
-        FilledButton(onPressed:()=>Navigator.pop(d,true),child:const Text('حفظ القالب')),
-      ],
-    ));
-    if(ok==true)await run(()=>service.saveMessageTemplate(controller.text));
-  }
-
   Future<void> share() async {
     final p=await service.plan();if(!mounted)return;
     final controller=TextEditingController(text:await service.messageForPlan(p));
@@ -589,7 +566,6 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
           ),
           const SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[
             if(widget.manager)OutlinedButton.icon(onPressed:busy?null:add,icon:const Icon(Icons.person_add),label:const Text('إضافة يدويًا')),
-            if(widget.manager)OutlinedButton.icon(onPressed:busy?null:editMessageTemplate,icon:const Icon(Icons.edit_note),label:const Text('قالب الرسالة')),
             if(widget.manager)FilledButton.tonalIcon(
               onPressed:busy||selectedBeneficiaries.isEmpty?null:transferSelected,
               icon:const Icon(Icons.move_to_inbox),

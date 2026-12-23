@@ -6,6 +6,7 @@ class MessageTemplateService {
   static const quickIrrigationKey = 'message_template_quick_irrigation';
   static const receiptKey = 'message_template_receipt';
   static const paymentKey = 'message_template_payment';
+  static const smartQueueKey = 'smart_queue_message_template';
 
   static const Map<String, String> defaults = {
     quickIrrigationKey:
@@ -16,6 +17,8 @@ class MessageTemplateService {
         'سند قبض\nالاسم: {اسم العميل}\nالتاريخ: {التاريخ}\nرقم السند: {رقم السند}\nالمبلغ: {المبلغ}\nطريقة الدفع: {طريقة الدفع}\nالبيان: {البيان}\nرصيد الحساب قبل القبض: {الرصيد السابق}\nرصيد الحساب بعد القبض: {الرصيد الحالي}',
     paymentKey:
         'سند دفع\nالاسم: {اسم العميل}\nالتاريخ: {التاريخ}\nرقم السند: {رقم السند}\nالمبلغ: {المبلغ}\nطريقة الدفع: {طريقة الدفع}\nالبيان: {البيان}\nرصيد الحساب قبل الدفع: {الرصيد السابق}\nرصيد الحساب بعد الدفع: {الرصيد الحالي}',
+    smartQueueKey:
+        'المسقّيون القادمون\n\n{names}\n\nإجمالي الجدول: {total}\n\nالاحتياط:\n{backup}',
   };
 
   static const Map<String, List<String>> fields = {
@@ -58,6 +61,7 @@ class MessageTemplateService {
       'الرصيد السابق',
       'الرصيد الحالي',
     ],
+    smartQueueKey: ['names', 'total', 'backup'],
   };
 
   static const dieselFields = [
@@ -235,6 +239,9 @@ class MessageTemplateService {
       'الرصيد السابق': 'عليه 2000 ريال',
       'الرصيد الحالي': 'عليه 1300 ريال',
       'رقم العملية': '125',
+      'names': '1. أحمد محمد\n2. سالم علي',
+      'total': '3 ساعات و30 دقيقة',
+      'backup': '1. خالد حسن',
     };
     if (key != null) {
       return render(template, key, samples, systemType: systemType, dieselSourceSelected: _dieselCapable(systemType));

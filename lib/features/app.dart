@@ -18061,8 +18061,9 @@ class _SettingsState extends State<SettingsPage> {
       MessageTemplateService.quickIrrigationKey,
       MessageTemplateService.receiptKey,
       MessageTemplateService.paymentKey,
+      MessageTemplateService.smartQueueKey,
     ];
-    const labels = ['رسالة السقاية', 'رسالة السقاية السريعة', 'رسالة القبض', 'رسالة الدفع'];
+    const labels = ['رسالة السقاية', 'رسالة السقاية السريعة', 'رسالة القبض', 'رسالة الدفع', 'رسالة الدور الذكي'];
     var selected = keys.first;
     final controllers = <String, TextEditingController>{
       for (final key in keys)
@@ -19043,8 +19044,8 @@ class _SettingsState extends State<SettingsPage> {
             children: [
               ListTile(
                 leading: Icon(Icons.message_outlined, color: _reportOliveDark),
-                title: const Text('تعديل رسائل السقاية والقبض والدفع'),
-                subtitle: const Text('تعديل النص، إدراج معلومات جاهزة، معاينة الرسالة واستعادة النص الافتراضي'),
+                title: const Text('تعديل رسائل السقاية والقبض والدفع والدور الذكي'),
+                subtitle: const Text('تعديل النص، إدراج المتغيرات، معاينة الرسالة واستعادة النص الافتراضي لكل قالب'),
                 trailing: const Icon(Icons.chevron_right),
                 onTap: editMessageTemplates,
               ),

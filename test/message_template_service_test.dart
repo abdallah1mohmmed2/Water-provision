@@ -4,6 +4,20 @@ import 'package:saqia_station/services/message_template_service.dart';
 
 void main() {
   group('MessageTemplateService live templates', () {
+    test('smart queue template is available in settings and supports preview', () {
+      const key = MessageTemplateService.smartQueueKey;
+      final template = MessageTemplateService.defaultFor(key);
+      expect(MessageTemplateService.defaults, contains(key));
+      expect(MessageTemplateService.availableFields(key), ['names', 'total', 'backup']);
+      expect(template, contains('{names}'));
+      expect(template, contains('{total}'));
+      expect(template, contains('{backup}'));
+      final preview = MessageTemplateService.preview(template, key: key);
+      expect(preview, contains('أحمد محمد'));
+      expect(preview, contains('3 ساعات و30 دقيقة'));
+      expect(preview, isNot(contains('{')));
+    });
+
     test('message clocks use 12 hours with Arabic periods for every system', () {
       for (final system in ['diesel', 'solar', 'equivalent_hybrid']) {
         final values = <String,Object?>{
