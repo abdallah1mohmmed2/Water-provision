@@ -82,6 +82,30 @@ void main() {
     expect(destinationBalance.totalAlayh, 75000);
   });
 
+  test('statement merging copies read-only query results before adding and sorting transfers', () {
+    final queriedRows = List<Map<String, Object?>>.unmodifiable([
+      {'id': 2, 'date': '2026-12-24', 'amount': 100, 'movement_group': 'مقبوضات'},
+      {'id': 1, 'date': '2026-12-22', 'amount': 50, 'movement_group': 'مسلّمات'},
+    ]);
+    final transferRows = List<Map<String, Object?>>.unmodifiable([
+      {'id': 3, 'date': '2026-12-23', 'amount': 25, 'movement_group': 'تحويل صادر'},
+    ]);
+
+    final movements = mergeAndSortPaymentMethodMovements(
+      queriedRows,
+      transferRows,
+    );
+
+    expect(movements, hasLength(3));
+    expect(movements.map((row) => row['id']), [1, 3, 2]);
+    expect(movements.map((row) => row['date']), [
+      '2026-12-22',
+      '2026-12-23',
+      '2026-12-24',
+    ]);
+    expect(() => movements.add({'id': 4}), returnsNormally);
+  });
+
   test('opening transfers remain excluded from ordinary payment method statements', () async {
     await db.insert('cashbox_transfers', {
       'id': 51,
