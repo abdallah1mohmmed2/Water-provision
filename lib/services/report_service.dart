@@ -1206,7 +1206,7 @@ class ReportService {
     if (methods.length != 1) throw StateError('طريقة الدفع غير موجودة');
     final method = methods.single;
     final stationId = (method['station_id'] as num?)?.toInt();
-    final movements = await repo.db.rawQuery(
+    final queriedMovements = await repo.db.rawQuery(
       '''SELECT * FROM (
            SELECT p.id,p.date,p.amount,
                   COALESCE(NULLIF(TRIM(b.name),''),NULLIF(TRIM(w.name),''),
@@ -1239,19 +1239,12 @@ class ReportService {
       [paymentMethodId, stationId, stationId,
        paymentMethodId, stationId, stationId],
     );
-    // Transfer rows are anchored by the exact payment-method foreign key.
-    // Avoid the redundant transfer.station_id filter: older transfers can
-    // retain a stale station snapshot although the linked methods are valid.
-    movements.addAll(
+    // Query results may be read-only. Merge into a fresh growable list before
+    // adding transfer rows and sorting the statement chronologically.
+    final movements = mergeAndSortPaymentMethodMovements(
+      queriedMovements,
       await paymentMethodTransferMovements(await repo.db.db, paymentMethodId),
     );
-    movements.sort((a, b) {
-      final byDate = '${a['date'] ?? ''}'.compareTo('${b['date'] ?? ''}');
-      return byDate != 0
-          ? byDate
-          : ((a['id'] as num?)?.toInt() ?? 0)
-              .compareTo((b['id'] as num?)?.toInt() ?? 0);
-    });
     final balance = PaymentMethodBalance.fromMovements(movements);
     final settings = await repo.settings();
     final now = AppClock.now();
