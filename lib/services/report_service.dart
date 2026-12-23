@@ -1243,7 +1243,7 @@ class ReportService {
     // Avoid the redundant transfer.station_id filter: older transfers can
     // retain a stale station snapshot although the linked methods are valid.
     movements.addAll(
-      await paymentMethodTransferMovements(repo.db, paymentMethodId),
+      await paymentMethodTransferMovements(await repo.db.db, paymentMethodId),
     );
     movements.sort((a, b) {
       final byDate = '${a['date'] ?? ''}'.compareTo('${b['date'] ?? ''}');
