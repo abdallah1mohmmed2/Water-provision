@@ -35,3 +35,24 @@ Future<List<Map<String, Object?>>> paymentMethodTransferMovements(
     [paymentMethodId, paymentMethodId, paymentMethodId, paymentMethodId],
   );
 }
+
+/// Combines statement query rows and transfer rows in a fresh, growable list.
+/// Some database adapters return read-only query results; callers must not
+/// mutate those lists directly when adding transfers or sorting the statement.
+List<Map<String, Object?>> mergeAndSortPaymentMethodMovements(
+  List<Map<String, Object?>> queriedRows,
+  List<Map<String, Object?>> transferRows,
+) {
+  final movements = <Map<String, Object?>>[
+    ...queriedRows,
+    ...transferRows,
+  ];
+  movements.sort((a, b) {
+    final byDate = '${a['date'] ?? ''}'.compareTo('${b['date'] ?? ''}');
+    return byDate != 0
+        ? byDate
+        : ((a['id'] as num?)?.toInt() ?? 0)
+            .compareTo((b['id'] as num?)?.toInt() ?? 0);
+  });
+  return movements;
+}
