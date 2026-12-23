@@ -1570,9 +1570,19 @@ class ReportService {
         data.fold<int>(0, (sum, row) => sum + n(row['total_amount']));
     final remaining = totalOriginalAmount - totalPaid;
     final dateFormat = DateFormat('yyyy/MM/dd');
-    final period = from == null && to == null
-        ? 'كل الفترات'
-        : '${from == null ? 'البداية' : dateFormat.format(from)} — ${to == null ? 'حتى الآن' : dateFormat.format(to)}';
+    final isTodayPeriod = from != null && to != null &&
+        from.year == now.year && from.month == now.month && from.day == now.day &&
+        to.year == now.year && to.month == now.month && to.day == now.day;
+    const arabicWeekdays = [
+      '', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد',
+    ];
+    final todayLabel = isTodayPeriod
+        ? '${arabicWeekdays[now.weekday]} ${dateFormat.format(now)}'
+        : null;
+    final period = todayLabel ??
+        (from == null && to == null
+            ? 'كل الفترات'
+            : '${from == null ? 'البداية' : dateFormat.format(from)} — ${to == null ? 'حتى الآن' : dateFormat.format(to)}');
 
     final tableRows = <List<String>>[
       for (var i = 0; i < data.length; i++)

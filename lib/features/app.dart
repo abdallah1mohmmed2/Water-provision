@@ -15374,6 +15374,21 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
 
   int _n(Object? value) => value is num ? value.round() : int.tryParse('$value') ?? 0;
   String _dateLabel(DateTime? d) => d == null ? 'اختر تاريخًا' : DateFormat('yyyy/MM/dd').format(d);
+
+  String _arabicWeekday(DateTime date) => const [
+    '', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد',
+  ][date.weekday];
+
+  String? get _todayCaption {
+    final now = AppClock.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (from == null || to == null) return null;
+    final isToday = from!.year == today.year && from!.month == today.month &&
+        from!.day == today.day && to!.year == today.year &&
+        to!.month == today.month && to!.day == today.day;
+    if (!isToday) return null;
+    return '${_arabicWeekday(today)} ${DateFormat('yyyy/MM/dd').format(today)}';
+  }
   String _time(Object? value) {
     final d = DateTime.tryParse('$value');
     if (d == null) return '—';
@@ -15877,6 +15892,10 @@ class _InvoicesReportPageState extends State<InvoicesReportPage> {
                             const Text('تقرير الفواتير', style: TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w900)),
                             const SizedBox(height: 7),
                             Text('عرض الساعات والمبالغ المسلّمة لكل سقاية', style: TextStyle(color: Colors.white.withValues(alpha: .84), fontSize: 11)),
+                            if (_todayCaption != null) ...[
+                              const SizedBox(height: 7),
+                              Text(_todayCaption!, style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w900)),
+                            ],
                           ])),
                           const Icon(Icons.receipt_long_rounded, color: Colors.white, size: 44),
                         ]),
