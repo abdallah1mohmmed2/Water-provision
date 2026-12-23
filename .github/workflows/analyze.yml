@@ -92,6 +92,11 @@ jobs:
         working-directory: ./server
         run: dart test test/sync_protocol_test.dart --plain-name 'smart queue lifecycle history'
 
+      - name: Test incoming and outgoing payment method PDF transfers
+        id: payment_method_transfers
+        continue-on-error: true
+        run: flutter test test/payment_method_transfer_rows_test.dart --reporter expanded
+
       - name: Run accounting integration tests (اختبارات المحاسبة والتراجع)
         id: accounting_integration
         continue-on-error: true
@@ -148,6 +153,7 @@ jobs:
           SMART_QUEUE_INBOX: ${{ steps.smart_queue_inbox.outcome }}
           SMART_QUEUE_SERVER: ${{ steps.smart_queue_server.outcome }}
           ACCOUNTING_INTEGRATION: ${{ steps.accounting_integration.outcome }}
+          PAYMENT_METHOD_TRANSFERS: ${{ steps.payment_method_transfers.outcome }}
           PARTY_ACTIONS: ${{ steps.party_actions.outcome }}
           SOLAR_WINDOW: ${{ steps.solar_window.outcome }}
           ACCOUNTING_UNITS: ${{ steps.accounting_units.outcome }}
@@ -172,6 +178,7 @@ jobs:
             "smart_queue_inbox:$SMART_QUEUE_INBOX" \
             "smart_queue_server:$SMART_QUEUE_SERVER" \
             "accounting_integration:$ACCOUNTING_INTEGRATION" \
+            "payment_method_transfers:$PAYMENT_METHOD_TRANSFERS" \
             "party_actions:$PARTY_ACTIONS" \
             "solar_window:$SOLAR_WINDOW" \
             "accounting_units:$ACCOUNTING_UNITS" \
