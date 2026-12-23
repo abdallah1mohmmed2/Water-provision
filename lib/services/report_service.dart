@@ -12,6 +12,7 @@ import '../domain/accounting/calculations.dart';
 import '../domain/accounting/debt_report_totals.dart';
 import 'official_report_template.dart';
 import 'payment_method_balance.dart';
+import 'payment_method_transfer_rows.dart';
 import 'party_statement_balance_display.dart';
 import 'report_file_name_service.dart';
 import 'report_pdf_preview_service.dart';
@@ -1234,33 +1235,23 @@ class ReportService {
            LEFT JOIN partners pt ON pt.id=e.partner_id
            WHERE e.payment_method_id=? AND e.status='posted'
              AND (? IS NULL OR e.station_id=? OR e.station_id IS NULL)
-           UNION ALL
-           SELECT t.id,t.date,t.amount,
-                  COALESCE(fm.name,'طريقة غير محددة') || ' ← ' ||
-                    COALESCE(tm.name,'طريقة غير محددة') party_name,
-                  'تحويل إلى ' || COALESCE(tm.name,'طريقة غير محددة') description,
-                  'تحويل صادر' movement_group,t.notes
-           FROM cashbox_transfers t
-           LEFT JOIN payment_methods fm ON fm.id=t.from_payment_method_id
-           LEFT JOIN payment_methods tm ON tm.id=t.to_payment_method_id
-           WHERE t.from_payment_method_id=? AND t.is_opening_transfer=0
-             AND (? IS NULL OR t.station_id=? OR t.station_id IS NULL)
-           UNION ALL
-           SELECT t.id,t.date,t.amount,
-                  COALESCE(fm.name,'طريقة غير محددة') || ' ← ' ||
-                    COALESCE(tm.name,'طريقة غير محددة') party_name,
-                  'تحويل من ' || COALESCE(fm.name,'طريقة غير محددة') description,
-                  'تحويل وارد' movement_group,t.notes
-           FROM cashbox_transfers t
-           LEFT JOIN payment_methods fm ON fm.id=t.from_payment_method_id
-           LEFT JOIN payment_methods tm ON tm.id=t.to_payment_method_id
-           WHERE t.to_payment_method_id=? AND t.is_opening_transfer=0
-             AND (? IS NULL OR t.station_id=? OR t.station_id IS NULL)
          ) ORDER BY date ASC,id ASC''',
       [paymentMethodId, stationId, stationId,
-       paymentMethodId, stationId, stationId,
        paymentMethodId, stationId, stationId],
     );
+    // Transfer rows are anchored by the exact payment-method foreign key.
+    // Avoid the redundant transfer.station_id filter: older transfers can
+    // retain a stale station snapshot although the linked methods are valid.
+    movements.addAll(
+      await paymentMethodTransferMovements(repo.db, paymentMethodId),
+    );
+    movements.sort((a, b) {
+      final byDate = '${a['date'] ?? ''}'.compareTo('${b['date'] ?? ''}');
+      return byDate != 0
+          ? byDate
+          : ((a['id'] as num?)?.toInt() ?? 0)
+              .compareTo((b['id'] as num?)?.toInt() ?? 0);
+    });
     final balance = PaymentMethodBalance.fromMovements(movements);
     final settings = await repo.settings();
     final now = AppClock.now();
