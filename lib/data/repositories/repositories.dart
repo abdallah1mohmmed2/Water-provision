@@ -1427,16 +1427,17 @@ class StationRepository {
     );
   }
 
-  Future<Map<String, Object?>> dieselWarning() async {
+  Future<Map<String, Object?>> dieselWarning({double? stock}) async {
     final set = await settings();
     final warning =
         double.tryParse(set['diesel_warning_percent'] ?? '20') ?? 20;
-    final stock = await accounting.dieselStock();
+    // Reuse a stock value already loaded by the caller when available.
+    final currentStock = stock ?? await accounting.dieselStock();
     final capacity =
         double.tryParse(set['diesel_tank_capacity_liters'] ?? '0') ?? 0;
-    final percent = capacity > 0 ? stock / capacity * 100 : 100;
+    final percent = capacity > 0 ? currentStock / capacity * 100 : 100;
     return {
-      'stock': stock,
+      'stock': currentStock,
       'capacity': capacity,
       'percent': percent,
       'warning': capacity > 0 && percent <= warning,
