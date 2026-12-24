@@ -196,20 +196,41 @@ class StationRepository {
         if (_matchesBeneficiary(result, term)) results.add(result);
       }
     });
-    for (final row in results) {
-      final id = (row['id'] as num).toInt();
-      final activity = await db.rawQuery('''
-        SELECT
+    // Fetch activity dates in bounded batches instead of issuing one SQL
+    // round-trip per beneficiary. This is read-only and preserves the exact
+    // station/status filters used by the former per-row query.
+    const activityBatchSize = 500;
+    for (var offset = 0; offset < results.length; offset += activityBatchSize) {
+      final batch = results.skip(offset).take(activityBatchSize).toList();
+      final ids = batch.map((row) => (row['id'] as num).toInt()).toList();
+      final placeholders = List.filled(ids.length, '?').join(',');
+      final activities = await db.rawQuery('''
+        SELECT b.id,
           (SELECT MAX(date(COALESCE(NULLIF(i.date,''),i.start_datetime)))
-           FROM irrigations i WHERE i.beneficiary_id=?
-             AND i.station_id=(SELECT station_id FROM beneficiaries WHERE id=?)
+           FROM irrigations i
+           WHERE i.beneficiary_id=b.id AND i.station_id=b.station_id
              AND i.status!='cancelled') last_irrigation_date,
           (SELECT MAX(date(p.date)) FROM payments p
-           WHERE p.beneficiary_id=?
-             AND (p.station_id=(SELECT station_id FROM beneficiaries WHERE id=?) OR p.station_id IS NULL)
+           WHERE p.beneficiary_id=b.id
+             AND (p.station_id=b.station_id OR p.station_id IS NULL)
              AND p.status='posted' AND p.amount>0) last_cash_receipt_date
-      ''', [id, id, id, id]);
-      if (activity.isNotEmpty) row.addAll(activity.first);
+        FROM beneficiaries b
+        WHERE b.id IN ($placeholders)
+      ''', ids);
+      final activityById = <int, Map<String, Object?>>{
+        for (final activity in activities)
+          (activity['id'] as num).toInt(): activity,
+      };
+      for (final row in batch) {
+        final id = (row['id'] as num).toInt();
+        final activity = activityById[id];
+        if (activity != null) {
+          row.addAll({
+            'last_irrigation_date': activity['last_irrigation_date'],
+            'last_cash_receipt_date': activity['last_cash_receipt_date'],
+          });
+        }
+      }
     }
     results.sort((a, b) => '${a['name']}'.compareTo('${b['name']}'));
     return results;
