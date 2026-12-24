@@ -210,10 +210,10 @@ class SmartQueueService {
       final row = entry.value;
       final minutes = (row['last_minutes'] as num?)?.toInt() ?? 0;
       return '${entry.key + 1}. ${row['party_name']}${minutes > 0 ? ' — ${duration(minutes)}' : ''}';
-    }).join('\\n');
+    }).join('\n');
     final backup = (plan['backup'] as List<Map<String,Object?>>).asMap().entries.map(
       (entry) => '${entry.key + 1}. ${entry.value['party_name']}',
-    ).join('\\n');
+    ).join('\n');
     return template
         .replaceAll('{names}', main)
         .replaceAll('{total}', duration((plan['minutes'] as num).toInt()))
