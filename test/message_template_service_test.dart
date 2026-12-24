@@ -8,13 +8,13 @@ void main() {
       const key = MessageTemplateService.smartQueueKey;
       final template = MessageTemplateService.defaultFor(key);
       expect(MessageTemplateService.defaults, contains(key));
-      expect(MessageTemplateService.availableFields(key), ['names', 'total', 'backup']);
+      expect(MessageTemplateService.availableFields(key), ['names', 'backup']);
       expect(template, contains('{names}'));
-      expect(template, contains('{total}'));
+      expect(template, isNot(contains('{total}')));
       expect(template, contains('{backup}'));
       final preview = MessageTemplateService.preview(template, key: key);
       expect(preview, contains('أحمد محمد'));
-      expect(preview, contains('3 ساعات و30 دقيقة'));
+      expect(preview, isNot(contains('ساعات')));
       expect(preview, isNot(contains('{')));
     });
 
