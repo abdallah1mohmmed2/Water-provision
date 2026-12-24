@@ -37,7 +37,7 @@ class _HybridDieselRepository extends StationRepository {
   Future<double> dieselStock() async => 0;
 
   @override
-  Future<Map<String, Object?>> dieselWarning() async => {'warning': false};
+  Future<Map<String, Object?>> dieselWarning({double? stock}) async => {'warning': false};
 }
 
 void main() {
