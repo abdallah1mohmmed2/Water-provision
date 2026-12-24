@@ -202,6 +202,13 @@ class SmartQueueService {
     await repository.setSetting('smart_queue_message_template', value);
   }
 
+  static String _arabicWeekday(DateTime date) => const [
+    'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد',
+  ][date.weekday - 1];
+
+  static String _arabicDate(DateTime date) =>
+      '${date.day.toString().padLeft(2, '0')}/${date.month.toString().padLeft(2, '0')}/${date.year}';
+
   Future<String> messageForPlan(Map<String,Object?> plan) async {
     final settings = await repository.settings();
     final template = settings[MessageTemplateService.smartQueueKey] ??
@@ -214,6 +221,8 @@ class SmartQueueService {
       (entry) => '${entry.key + 1}. ${entry.value['party_name']}',
     ).join('\n');
     return template
+        .replaceAll('{day}', _arabicWeekday(AppClock.now()))
+        .replaceAll('{date}', _arabicDate(AppClock.now()))
         .replaceAll('{names}', main)
         .replaceAll('{total}', '')
         .replaceAll('{backup}', backup)
