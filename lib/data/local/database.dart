@@ -117,6 +117,7 @@ class AppDatabase {
         await _ensurePaymentMethodTransferSchema(d);
         await _ensurePartyEntitlementStartDateSchema(d);
         await _ensurePartnerHourlyRateSchema(d);
+        await _ensurePartyPerformanceIndexes(d);
         await _ensureExpenseCategorySchema(d);
         await _ensureSmartQueueSchema(d);
         await _ensureSyncSchema(d);
@@ -307,6 +308,23 @@ class AppDatabase {
     await d.execute(
       'CREATE INDEX IF NOT EXISTS idx_method_transfers_to ON cashbox_transfers(to_payment_method_id,date,id)',
     );
+  }
+
+  /// Index the party lookups used by worker/beneficiary/partner lists.
+  /// These queries run whenever a party list is opened and must remain bounded
+  /// as irrigation, diesel and journal history grows.
+  Future<void> _ensurePartyPerformanceIndexes(Database d) async {
+    await d.execute(
+      'CREATE INDEX IF NOT EXISTS idx_journal_lines_worker_entry ON journal_lines(worker_id,journal_entry_id)',
+    );
+    await d.execute(
+      'CREATE INDEX IF NOT EXISTS idx_irrigations_worker_station_date ON irrigations(worker_id,station_id,date)',
+    );
+    for (final column in const ['beneficiary_id', 'worker_id', 'partner_id']) {
+      await d.execute(
+        'CREATE INDEX IF NOT EXISTS idx_diesel_station_${column}_irrigation ON diesel_movements(station_id,${column},irrigation_id)',
+      );
+    }
   }
 
   Future<void> _ensurePartnerHourlyRateSchema(Database d) async {
