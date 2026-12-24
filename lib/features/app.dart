@@ -2401,7 +2401,7 @@ class _DashboardState extends State<DashboardPage> {
           settings = await widget.r.settings();
       final b = cfg.isDiesel ? await widget.r.dieselStock() : 0.0;
       final w = cfg.isDiesel
-          ? await widget.r.dieselWarning()
+          ? await widget.r.dieselWarning(stock: b)
           : <String, Object?>{};
       if (mounted) {
         setState(() {
