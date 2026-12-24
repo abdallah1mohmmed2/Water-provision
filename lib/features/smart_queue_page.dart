@@ -208,7 +208,6 @@ class SmartQueueService {
         MessageTemplateService.defaultFor(MessageTemplateService.smartQueueKey);
     final main = (plan['main'] as List<Map<String,Object?>>).asMap().entries.map((entry) {
       final row = entry.value;
-      final minutes = (row['last_minutes'] as num?)?.toInt() ?? 0;
       return '${entry.key + 1}. ${row['party_name']}';
     }).join('\n');
     final backup = (plan['backup'] as List<Map<String,Object?>>).asMap().entries.map(
