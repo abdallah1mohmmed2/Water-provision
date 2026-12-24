@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import '../core/theme.dart';
 import '../core/diesel_quantity.dart';
 import '../data/repositories/repositories.dart';
-import '../domain/maintenance/diesel_delivery_service.dart';
 
 /// Read the established signed liters ledger; never post a balance or a journal.
 class PartyDieselBalance extends StatelessWidget {
