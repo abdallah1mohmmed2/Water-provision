@@ -257,9 +257,8 @@ class SmartQueueService {
             whereArgs: [partyId],
             limit: 1,
           );
-          if (existingBooking.isNotEmpty) {
-            throw StateError('للمستفيد رقم $partyId طلب حجز نشط مسبقًا');
-          }
+          // لا ننشئ حجزًا مكررًا؛ اترك الاسم في مكانه الحالي.
+          if (existingBooking.isNotEmpty) continue;
           final bookingId = await tx.insert('booking_requests', {
             'beneficiary_id': partyId,
             'created_at': now,
@@ -294,9 +293,8 @@ class SmartQueueService {
           whereArgs: [partyId],
           limit: 1,
         );
-        if (alreadyQueued.isNotEmpty) {
-          throw StateError('المستفيد رقم $partyId موجود مسبقًا في الطابور');
-        }
+        // الاسم الموجود مسبقًا في الطابور لا يُضاف مرة أخرى.
+        if (alreadyQueued.isNotEmpty) continue;
         final next = await tx.rawQuery(
           "SELECT COALESCE(MAX(position),0)+1 n FROM queue_entries WHERE status IN ('waiting','postponed')",
         );
@@ -537,6 +535,11 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
   }
   Future<void> share() async {
     final p=await service.plan();if(!mounted)return;
+    final backupBeneficiaryIds = (p['backup'] as List<Map<String,Object?>>)
+        .where((row) => row['party_type'] == 'beneficiary' && row['party_id'] is num)
+        .map((row) => (row['party_id'] as num).toInt())
+        .toSet()
+        .toList();
     final controller=TextEditingController(text:await service.messageForPlan(p));
     final edited=await showDialog<String>(context:context,builder:(d)=>AlertDialog(
       title:const Text('معاينة وتعديل رسالة الدور الذكي'),
@@ -557,7 +560,33 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
     var opened=false;
     try{opened=await launchUrl(Uri(scheme:'whatsapp',host:'send',queryParameters:{'text':msg}),mode:LaunchMode.externalApplication);}catch(_){}
     if(!opened)opened=await launchUrl(Uri.https('wa.me','/',{'text':msg}),mode:LaunchMode.externalApplication);
-    if(!opened&&mounted)ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content:Text('تعذر فتح واتساب. انسخ نص الرسالة وحاول مجددًا.')));
+    if (!opened) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('تعذر فتح واتساب؛ لم يتم ترحيل أسماء الاحتياط.')),
+        );
+      }
+      return;
+    }
+    // لا نرحّل الاحتياط إلا بعد أن يؤكد النظام نجاح فتح واتساب.
+    // النقل يتم وفق وضع المحطة (طابور أو حجوزات)، ويتجاوز الأسماء الموجودة مسبقًا.
+    try {
+      final moved = await service.dispatchBeneficiariesToQueue(backupBeneficiaryIds);
+      if (mounted && moved > 0) {
+        final queueType = (await widget.repository.settings())['queue_type'] ?? 'circular';
+        final destination = queueType == 'booking' ? 'الحجوزات' : 'الطابور';
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('تم فتح واتساب وترحيل $moved من أسماء الاحتياط إلى $destination.')),
+        );
+        await load();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('فُتح واتساب، لكن تعذّر ترحيل أسماء الاحتياط: $e')),
+        );
+      }
+    }
   }
   @override Widget build(BuildContext context){
     final active=rows.where((x)=>x['enabled']==1).toList(), disabled=rows.where((x)=>x['enabled']!=1).toList();
