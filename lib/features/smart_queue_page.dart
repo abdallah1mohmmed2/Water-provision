@@ -54,7 +54,7 @@ class SmartQueueService {
     });
   }
 
-  Future<List<Map<String,Object?>>> entries({bool disabled=false, bool includeServedToday=false}) async {
+  Future<List<Map<String,Object?>>> entries({bool disabled=false, bool includeServedToday=true}) async {
     await syncAutomatic();
     final station=await _station(), out=<Map<String,Object?>>[];
     for(final type in ['beneficiary','worker','partner']) {
