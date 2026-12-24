@@ -187,6 +187,32 @@ void main() {
       'diesel_movements', where: 'irrigation_id=?', whereArgs: [solarId],
     ), isEmpty);
   });
+  test('party diesel list balances are loaded in one grouped result', () async {
+    final secondWorker = await repo.createWorker(
+      name: 'عامل إضافي',
+      payType: 'fixed',
+    );
+    await receive('worker', 17);
+    await service.receive(
+      station: 1,
+      user: 1,
+      type: 'worker',
+      person: secondWorker,
+      liters: 8,
+      date: DateTime(2026, 2, 10),
+      requestId: 'bulk-worker-balance',
+    );
+
+    final workers = await repo.workers();
+    final loaded = await PartyDieselBalance.loadRows(repo, 'worker', workers);
+    final byId = {
+      for (final worker in loaded)
+        (worker['id'] as num).toInt(): worker['party_diesel_balance'],
+    };
+    expect(byId[ids['worker']], 17.0);
+    expect(byId[secondWorker], 8.0);
+  });
+
   for (final type in ['beneficiary', 'worker', 'partner']) {
     test(
       '$type: receipt settles debt, excess becomes credit, cancellation restores debt',
