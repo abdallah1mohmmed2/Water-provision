@@ -5250,21 +5250,17 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
               ? const EmptyView('لا توجد بيانات مطابقة')
               : LayoutBuilder(
                   builder: (_, box) {
-                    final cols = box.maxWidth >= 1100
-                        ? 3
-                        : box.maxWidth >= 720
-                        ? 2
-                        : 1;
-                    const gap = 12.0;
-                    final w = (box.maxWidth - gap * (cols - 1)) / cols;
-                    return SingleChildScrollView(
-                      child: Wrap(
-                        spacing: gap,
-                        runSpacing: gap,
-                        children: rows.map((x) {
+                    // Build cards lazily. The previous Wrap eagerly created
+                    // every beneficiary card, even when it was far below the
+                    // visible viewport.
+                    return ListView.builder(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      itemCount: rows.length,
+                      itemBuilder: (context, index) {
+                        final x = rows[index];
                           final b = (x['balance'] as num?)?.round() ?? 0;
                           return SizedBox(
-                            width: w,
+                            width: box.maxWidth,
                             child: InkWell(
                               borderRadius: BorderRadius.circular(24),
                               onTap: () => details(x),
@@ -5428,8 +5424,7 @@ class _BeneficiariesState extends State<BeneficiariesPage> {
                               ),
                             ),
                           );
-                        }).toList(),
-                      ),
+                      },
                     );
                   },
                 ),
