@@ -18,7 +18,7 @@ class MessageTemplateService {
     paymentKey:
         'سند دفع\nالاسم: {اسم العميل}\nالتاريخ: {التاريخ}\nرقم السند: {رقم السند}\nالمبلغ: {المبلغ}\nطريقة الدفع: {طريقة الدفع}\nالبيان: {البيان}\nرصيد الحساب قبل الدفع: {الرصيد السابق}\nرصيد الحساب بعد الدفع: {الرصيد الحالي}',
     smartQueueKey:
-        'المسقّيون القادمون\n\n{names}\n\nالاحتياط:\n{backup}',
+        'كشف ترتيب الدور ليوم {day} الموافق {date}\n\nالمسقّيون القادمون\n\n{names}\n\nالاحتياط:\n{backup}',
   };
 
   static const Map<String, List<String>> fields = {
@@ -61,7 +61,7 @@ class MessageTemplateService {
       'الرصيد السابق',
       'الرصيد الحالي',
     ],
-    smartQueueKey: ['names', 'backup'],
+    smartQueueKey: ['day', 'date', 'names', 'backup'],
   };
 
   static const dieselFields = [
@@ -239,6 +239,8 @@ class MessageTemplateService {
       'الرصيد السابق': 'عليه 2000 ريال',
       'الرصيد الحالي': 'عليه 1300 ريال',
       'رقم العملية': '125',
+      'day': 'الثلاثاء',
+      'date': '22/12/2026',
       'names': '1. أحمد محمد\n2. سالم علي',
       'total': '3 ساعات و30 دقيقة',
       'backup': '1. خالد حسن',
