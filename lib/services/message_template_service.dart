@@ -18,7 +18,7 @@ class MessageTemplateService {
     paymentKey:
         'سند دفع\nالاسم: {اسم العميل}\nالتاريخ: {التاريخ}\nرقم السند: {رقم السند}\nالمبلغ: {المبلغ}\nطريقة الدفع: {طريقة الدفع}\nالبيان: {البيان}\nرصيد الحساب قبل الدفع: {الرصيد السابق}\nرصيد الحساب بعد الدفع: {الرصيد الحالي}',
     smartQueueKey:
-        'المسقّيون القادمون\n\n{names}\n\nإجمالي الجدول: {total}\n\nالاحتياط:\n{backup}',
+        'المسقّيون القادمون\n\n{names}\n\nالاحتياط:\n{backup}',
   };
 
   static const Map<String, List<String>> fields = {
@@ -61,7 +61,7 @@ class MessageTemplateService {
       'الرصيد السابق',
       'الرصيد الحالي',
     ],
-    smartQueueKey: ['names', 'total', 'backup'],
+    smartQueueKey: ['names', 'backup'],
   };
 
   static const dieselFields = [
