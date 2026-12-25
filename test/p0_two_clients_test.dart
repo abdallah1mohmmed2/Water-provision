@@ -167,6 +167,7 @@ void main() {
         'name': 'P0 partner',
         'ownership_mode': 'shares',
         'shares_count': 1,
+        'active': 1,
         'entitlement_start_date': now.toIso8601String(),
       });
       final secondBox = await accounting.createCashbox(
