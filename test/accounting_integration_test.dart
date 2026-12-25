@@ -4975,4 +4975,96 @@ void main() {
   });
 
 
+
+  test('المصروف المشترك يحمّل على الشركاء بحسب الأسهم ويُعكس دون تكرار', () async {
+    final stationId = await svc.currentStationId();
+    final repo = StationRepository(db);
+    final previousPartners = await db.query(
+      'SELECT id,active FROM partners WHERE station_id=?',
+      args: [stationId],
+    );
+    for (final partner in previousPartners) {
+      await db.update(
+        'partners',
+        {'active': 0},
+        'id=?',
+        [(partner['id'] as num).toInt()],
+      );
+    }
+
+    final expenseDate = DateTime(2099, 1, 1);
+    int? firstPartnerId;
+    int? secondPartnerId;
+    int? expenseId;
+    final beforeCash = await cashboxBalance(1);
+    try {
+      firstPartnerId = await repo.createPartner(
+        name: 'اختبار شريك ثلاثة أسهم',
+        mode: 'shares',
+        shares: 3,
+        entitlementStartDate: expenseDate.subtract(const Duration(days: 1)),
+      );
+      secondPartnerId = await repo.createPartner(
+        name: 'اختبار شريك سهم واحد',
+        mode: 'shares',
+        shares: 1,
+        entitlementStartDate: expenseDate.subtract(const Duration(days: 1)),
+      );
+      final firstBefore = await accountNet('2200.P$firstPartnerId');
+      final secondBefore = await accountNet('2200.P$secondPartnerId');
+      final equityBefore = await accountNet('3200');
+      final expenseBefore = await accountNet('5030');
+
+      expenseId = await svc.addExpense(
+        category: 'maintenance',
+        title: 'اختبار تحميل المصروف المشترك',
+        amount: 4000,
+        date: expenseDate,
+        paymentMethodId: 1,
+        cashboxId: 1,
+        userId: 1,
+      );
+
+      expect(
+        (await accountNet('2200.P$firstPartnerId')) - firstBefore,
+        3000,
+      );
+      expect(
+        (await accountNet('2200.P$secondPartnerId')) - secondBefore,
+        1000,
+      );
+      expect((await accountNet('3200')) - equityBefore, -4000);
+      expect((await accountNet('5030')) - expenseBefore, 4000);
+      expect(await svc.ensureSharedExpensePartnerAllocations(), 0);
+      expect(await cashboxBalance(1), beforeCash - 4000);
+
+      await svc.cancelExpense(expenseId, 1, 'تنظيف اختبار المصروف المشترك');
+      expenseId = null;
+      expect(await accountNet('2200.P$firstPartnerId'), firstBefore);
+      expect(await accountNet('2200.P$secondPartnerId'), secondBefore);
+      expect(await accountNet('3200'), equityBefore);
+      expect(await accountNet('5030'), expenseBefore);
+      expect(await cashboxBalance(1), beforeCash);
+    } finally {
+      if (expenseId != null) {
+        await svc.cancelExpense(expenseId, 1, 'تنظيف اختبار المصروف المشترك');
+      }
+      if (firstPartnerId != null) {
+        await db.update('partners', {'active': 0}, 'id=?', [firstPartnerId]);
+      }
+      if (secondPartnerId != null) {
+        await db.update('partners', {'active': 0}, 'id=?', [secondPartnerId]);
+      }
+      for (final partner in previousPartners) {
+        await db.update(
+          'partners',
+          {'active': partner['active']},
+          'id=?',
+          [(partner['id'] as num).toInt()],
+        );
+      }
+    }
+  });
+
+
 }
