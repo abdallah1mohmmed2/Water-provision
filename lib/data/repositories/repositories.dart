@@ -4495,10 +4495,13 @@ class StationRepository {
             // The statement summary uses net entitlement after personal expenses,
             // matching the partner details screen and distribution report.
             // The account balance remains the actual ledger balance.
-            final totalProfit = (partnerProfitRows
+            final partnerProfit = partnerProfitRows
                 .where((row) => row['id'] == id)
-                .map((row) => (row['net_amount'] as num?)?.round() ?? 0)
-                .firstOrNull) ?? 0;
+                .firstOrNull;
+            final grossProfit =
+                (partnerProfit?['gross_amount'] as num?)?.round() ?? 0;
+            final netProfit =
+                (partnerProfit?['net_amount'] as num?)?.round() ?? 0;
 
             rows.addAll(periodTransactions.where((row) =>
               row['partner_share_reversal'] != true &&
@@ -4576,10 +4579,15 @@ class StationRepository {
               'partner_name': name,
               'description': 'صافي أرباح الشريك بعد المصروفات',
               'type': 'partner_profit_total',
-              'lah': totalProfit > 0 ? totalProfit : 0,
-              'alayh': totalProfit < 0 ? -totalProfit : 0,
-              'amount': totalProfit.abs(),
-              'signed_amount': totalProfit,
+              // The statement keeps gross profit in signed_amount for
+              // compatibility with the detailed ledger row. Its summary
+              // columns and closing balance show the net entitlement.
+              'lah': netProfit > 0 ? netProfit : 0,
+              'alayh': netProfit < 0 ? -netProfit : 0,
+              'amount': netProfit.abs(),
+              'signed_amount': grossProfit,
+              'gross_amount': grossProfit,
+              'net_amount': netProfit,
               'balance': closingBalance,
               'statement_kind': 'partner',
             });
