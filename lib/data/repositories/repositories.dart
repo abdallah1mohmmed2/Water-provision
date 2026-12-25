@@ -4647,25 +4647,37 @@ class StationRepository {
             effectiveTo.month,
             effectiveTo.day + 1,
           ).toIso8601String();
-          // مصدر الخصومات هو قيود حساب الشريك نفسها: يشمل المصروف الشخصي
-          // ونصيبه من المصروف المشترك، دون تكرار احتساب صف المصروف الأصلي.
           final individualExpenses = await db.rawQuery(
+            "SELECT partner_id,COALESCE(SUM(amount),0) total FROM expenses WHERE status='posted' AND partner_id IS NOT NULL AND date>=? AND date<? AND partner_id IN (SELECT id FROM partners WHERE station_id=?) GROUP BY partner_id",
+            [start, endExclusive, stationId],
+          );
+          final personalExpensesByPartner = <int, int>{
+            for (final row in individualExpenses)
+              (row['partner_id'] as num).toInt(): (row['total'] as num).round(),
+          };
+          // هذه الأسطر تمثل تحميل المصروف العام على حساب الشريك، بما فيها
+          // العكوس اللاحقة؛ تاريخها هو تاريخ قيد التحميل/العكس في دفتر الأستاذ.
+          final sharedExpenseRows = await db.rawQuery(
             """SELECT jl.partner_id,COALESCE(SUM(jl.debit-jl.credit),0) total
               FROM journal_entries je
               JOIN journal_lines jl ON jl.journal_entry_id=je.id
               JOIN accounts a ON a.id=jl.account_id
-              JOIN expenses e ON e.id=je.reference_id
               JOIN partners p ON p.id=jl.partner_id
               WHERE je.station_id=? AND je.status='posted'
-                AND je.reference_type='expense' AND e.status='posted'
-                AND e.date>=? AND e.date<? AND p.station_id=?
+                AND jl.partner_id IS NOT NULL AND p.station_id=?
                 AND a.code=('2200.P'||jl.partner_id)
+                AND jl.memo LIKE '%نصيب الشريك من المصروف المشترك:%'
+                AND je.date>=? AND je.date<?
               GROUP BY jl.partner_id""",
-            [stationId, start, endExclusive, stationId],
+            [stationId, stationId, start, endExclusive],
           );
-          final expensesByPartner = <int, int>{
-            for (final row in individualExpenses)
+          final sharedExpensesByPartner = <int, int>{
+            for (final row in sharedExpenseRows)
               (row['partner_id'] as num).toInt(): (row['total'] as num).round(),
+          };
+          final expensesByPartner = <int, int>{
+            for (final id in {...personalExpensesByPartner.keys, ...sharedExpensesByPartner.keys})
+              id: (personalExpensesByPartner[id] ?? 0) + (sharedExpensesByPartner[id] ?? 0),
           };
 
           // الحصة المباشرة المسجلة عند السقاية تُقرأ كما هي بعد التسويات المرحّلة.
@@ -4778,7 +4790,8 @@ class StationRepository {
               'direct_amount': directByPartner[id] ?? 0,
               'share_amount': shareOfRemaining,
               'gross_amount': gross,
-              'partner_expenses': personalExpenses,
+              'partner_expenses': personalExpensesByPartner[id] ?? 0,
+              'shared_expenses': sharedExpensesByPartner[id] ?? 0,
               'share_adjustments': adjustmentsByPartner[id] ?? 0,
               'net_amount': gross - personalExpenses,
               'amount': gross - personalExpenses,
