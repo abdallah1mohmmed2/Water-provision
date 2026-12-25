@@ -4194,6 +4194,7 @@ class AccountingService {
   }
 
   Future<Map<String, int>> partnerBalance(int id) async {
+    await ensureSharedExpensePartnerAllocations();
     final r = await database.query(
       "SELECT COUNT(jl.id) entry_count,COALESCE(SUM(CASE WHEN jl.credit>0 THEN jl.credit ELSE -jl.debit END),0) balance "
       "FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id "
