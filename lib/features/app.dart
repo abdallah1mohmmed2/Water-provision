@@ -12464,6 +12464,686 @@ style: TextStyle(
       : _green,
 ),
                                           ),
+                                          _partyActivityAge(context, 'سقاية', x['last_irrigation_date']),
+                                          const SizedBox(height: 12),
+                                      if (x['party_diesel_balance'] is num)
+                                        PartyDieselBalance(x['party_diesel_balance'] as num),
+                                      PartyPaymentActions(
+                                        repository: widget.r,
+                                        userId: widget.userId,
+                                        partyType: 'worker',
+                                        partyId: x['id'] as int,
+                                        onChanged: load,
+                                      ),
+                                      const SizedBox(height: 8),
+                                          Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: OutlinedButton.icon(
+                                              onPressed: () => sendAccountSummary(x),
+                                              icon: const Icon(Icons.send_rounded),
+                                              label: const Text('إرسال الحساب المختصر'),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              );
+                        },
+                      );
+                    },
+                  ),
+          ),
+          PartyListSummaryCard(rows: rows, partyType: 'worker', title: 'ملخص العمال', showDiesel: dieselDeliveryEnabled),
+        ],
+      ),
+    );
+  }
+}
+
+class PartnersPage extends StatefulWidget {
+  final StationRepository r;
+  final int userId;
+  final bool manager;
+  const PartnersPage(
+    this.r, {
+    required this.userId,
+    required this.manager,
+    super.key,
+  });
+  @override
+  State<PartnersPage> createState() => _PartnersState();
+}
+
+class _PartnersState extends State<PartnersPage> {
+  List<Map<String, Object?>> rows = [];
+  String q = '';
+  Timer? _searchDebounce;
+  int _searchGeneration = 0;
+  bool dieselSystem = false;
+  bool dieselDeliveryEnabled = false;
+  bool hybridSystem = false;
+
+  Map<int, int> _netProfitByPartner = {};
+
+  Future<void> load() async {
+    final generation = ++_searchGeneration;
+    final partnerRows = await widget.r.partners(search: q);
+    final x = await PartyDieselBalance.loadRows(widget.r, 'partner', partnerRows);
+    // Profit is independent of the search term; cache it while filtering.
+    // Refresh it when the complete partner list is reloaded.
+    if (q.trim().isEmpty || _netProfitByPartner.isEmpty) {
+      final profitRows = await widget.r.report(
+        'partner_profit_distribution',
+        from: DateTime(2020, 1, 1),
+        to: AppClock.now(),
+      );
+      _netProfitByPartner = {
+        for (final row in profitRows)
+          if (row['id'] is num)
+            (row['id'] as num).toInt():
+                (row['net_amount'] as num?)?.round() ?? 0,
+      };
+    }
+    final displayRows = x.map((row) => <String, Object?>{
+      ...row,
+      'net_profit': _netProfitByPartner[(row['id'] as num).toInt()] ?? 0,
+    }).toList();
+    if (mounted && generation == _searchGeneration) {
+      setState(() => rows = displayRows);
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDieselSystem();
+    load();
+  }
+
+  Future<void> _loadDieselSystem() async {
+    final settings = await widget.r.settings();
+    if (!mounted) return;
+    setState(() {
+      dieselSystem = settings['system_type'] == 'diesel';
+      hybridSystem = settings['system_type'] == 'equivalent_hybrid';
+      dieselDeliveryEnabled = const ['diesel', 'equivalent_hybrid'].contains(settings['system_type']);
+    });
+  }
+
+  @override
+  void dispose() {
+    _searchDebounce?.cancel();
+    _searchGeneration++;
+    super.dispose();
+  }
+
+  Future<void> add() async {
+    final dieselEnabled = PartyDieselRate.enabledForSystemType((await widget.r.settings())['system_type']);
+    if (!mounted) {
+      return;
+    }
+    final fuelRate = TextEditingController(text: '');
+    final partnerHourlyRate = TextEditingController();
+    final n = TextEditingController(), phone = TextEditingController(), j = TextEditingController();
+    final open = TextEditingController(text: '0');
+    final sh = TextEditingController(), pc = TextEditingController();
+    String mode = 'percentage';
+    DateTime entitlementStartDate = DateTime.now();
+    String openingDirection = 'له';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (c, s) => AlertDialog(
+          scrollable: true,
+          title: const Text('إضافة شريك'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: n,
+                decoration: const InputDecoration(labelText: 'اسم الشريك'),
+              ),
+              ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
+              Row(children: [
+                const Expanded(child: Text('تاريخ بدء الاستحقاق')),
+                Text(DateFormat('yyyy/MM/dd').format(entitlementStartDate)),
+                IconButton(tooltip: 'اختيار تاريخ بدء الاستحقاق', icon: const Icon(Icons.calendar_month), onPressed: () async {
+                  final picked = await showDatePicker(context: c, initialDate: entitlementStartDate, firstDate: DateTime(2000), lastDate: DateTime(2100));
+                  if (picked != null) s(() => entitlementStartDate = picked);
+                }),
+              ]),
+              if (dieselEnabled) PartyDieselRateField(fuelRate),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يستبدل السعر العام في أساس احتساب الإيراد واستحقاقات العمال والشركاء لهذا الشخص، دون تغيير مبلغ السقاية عليه')),
+              TextField(
+                controller: open,
+                keyboardType: TextInputType.number,
+                decoration: const InputDecoration(labelText: 'مبلغ الرصيد الافتتاحي'),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: openingDirection,
+                decoration: const InputDecoration(labelText: 'طبيعة الرصيد الافتتاحي'),
+                items: const [
+                  DropdownMenuItem(value: 'له', child: Text('له')),
+                  DropdownMenuItem(value: 'عليه', child: Text('عليه')),
+                ],
+                onChanged: (v) => s(() => openingDirection = v ?? 'له'),
+              ),
+              DropdownButtonFormField<String>(
+                initialValue: mode,
+                items: const [
+                  DropdownMenuItem(
+                    value: 'percentage',
+                    child: Text('نسبة ملكية'),
+                  ),
+                  DropdownMenuItem(value: 'shares', child: Text('عدد حصص')),
+                ],
+                onChanged: (v) => s(() { mode = v!; if (mode == 'shares') {
+                  pc.clear();
+                } else {
+                  sh.clear();
+                } }),
+                decoration: const InputDecoration(labelText: 'طريقة التوزيع'),
+              ),
+              if (mode == 'percentage')
+                TextField(
+                  controller: pc,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(labelText: 'النسبة %'),
+                ),
+              if (mode == 'shares')
+                TextField(
+                  controller: sh,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'عدد الحصص (يمكن إدخال 1.5 أو 4.5)'),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final ownershipValue = mode == 'percentage'
+                    ? (double.tryParse(pc.text.trim()) ?? 0)
+                    : (double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0);
+                final ownershipValid = mode == 'percentage'
+                    ? ownershipValue > 0 && ownershipValue <= 100
+                    : ownershipValue > 0;
+                if (!ownershipValid) {
+                  unawaited(ErpAlertAudioService.partnerShareRequired(enabled: AppPrefs.current.sound && AppPrefs.current.partnerShareVoice));
+                  return;
+                }
+                Navigator.pop(
+                  c,
+                  n.text.trim().isNotEmpty &&
+                      (open.text.trim().isEmpty ||
+                          int.tryParse(open.text.trim()) != null),
+                );
+              },
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      if (!mounted) return;
+      if (!await runGuarded(
+        context,
+        () => widget.r.createPartner(
+          dieselLitersPerHour: dieselEnabled ? PartyDieselRate.parseOptional(fuelRate.text) : null,
+          partnerHourlyRate: int.tryParse(partnerHourlyRate.text.trim()),
+          name: n.text,
+          mode: mode,
+          shares: double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0,
+          percentage: double.tryParse(pc.text) ?? 0,
+          phone: phone.text,
+          jerba: j.text,
+          opening: signedOpeningBalanceForParty(
+            partyKind: 'partner',
+            amount: int.tryParse(open.text.trim()) ?? 0,
+            direction: openingDirection,
+          ),
+          entitlementStartDate: entitlementStartDate,
+          userId: widget.userId,
+        ),
+      )) {
+        return;
+      }
+      await load();
+    }
+  }
+
+  Future<void> share(Map<String, Object?> x) async {
+    final partnerRows = await widget.r.partners();
+    final amount = TextEditingController();
+    final note = TextEditingController();
+    final isPercentage = '${x['ownership_mode']}' == 'percentage';
+    final pct = TextEditingController(
+      text: '${x['ownership_percentage'] ?? 0}',
+    );
+    final partnerShares = (x['shares_count'] as num?)?.toDouble() ?? 0;
+    final totalShares = partnerRows.where((p) => '${p['ownership_mode']}' == 'shares').fold<double>(0, (sum, p) => sum + ((p['shares_count'] as num?)?.toDouble() ?? 0));
+    final sharePercent = totalShares > 0 ? partnerShares * 100 / totalShares : 0.0;
+    final ownershipSnapshot = isPercentage ? ((x['ownership_percentage'] as num?)?.toDouble() ?? 0) : partnerShares;
+    final basis = isPercentage
+        ? 'ملكية الشريك: ${x['ownership_percentage'] ?? 0}%'
+        : 'حصص الشريك: ${partnerShares.toStringAsFixed(partnerShares == partnerShares.roundToDouble() ? 0 : 2)} من ${totalShares.toStringAsFixed(totalShares == totalShares.roundToDouble() ? 0 : 2)} حصة (${sharePercent.toStringAsFixed(2)}%)';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => FormDialog(
+        title: 'توزيع أرباح الشريك',
+        children: [
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: _reportCream,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Row(
+              children: [
+                Icon(isPercentage ? Icons.percent_rounded : Icons.pie_chart_rounded, color: _reportOliveDark),
+                const SizedBox(width: 8),
+                Expanded(child: Text(basis, style: const TextStyle(fontWeight: FontWeight.w800))),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: amount,
+            keyboardType: TextInputType.number,
+            decoration: const InputDecoration(labelText: 'قيمة الاستحقاق'),
+          ),
+          InputDecorator(
+            decoration: const InputDecoration(labelText: 'أساس التوزيع', border: OutlineInputBorder()),
+            child: Text(basis),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: note,
+            maxLines: 2,
+            decoration: const InputDecoration(labelText: 'بيان الاستحقاق (مطلوب)', hintText: 'مثال: استحقاق بدل صرف بعد إلغاء العملية'),
+          ),
+        ],
+        onSave: () => Navigator.pop(
+          context,
+          int.tryParse(amount.text) != null && int.parse(amount.text) > 0 && note.text.trim().isNotEmpty,
+        ),
+      ),
+    );
+    if (ok == true) {
+      try {
+        await widget.r.accounting.createPartnerShare(
+          partnerId: x['id'] as int,
+          amount: int.parse(amount.text),
+          date: AppClock.now(),
+          percentage: double.tryParse(pct.text),
+          ownershipSnapshot: ownershipSnapshot,
+          notes: '${note.text.trim()} — أساس الملكية: $basis',
+          userId: widget.userId,
+        );
+        await load();
+        msg('تم تسجيل استحقاق الشريك والقيد المحاسبي');
+      } catch (e) {
+        msg(friendlyError(e));
+      }
+    }
+  }
+
+  Future<void> sendAccountSummary(Map<String, Object?> x) async {
+    try {
+      final id = x['id'] as int;
+      final balanceData = await widget.r.accounting.partnerBalance(id);
+      if (!mounted) return;
+      final recipientName = x['name']?.toString() ?? 'الشريك';
+      await ManualMessageService.offerChoices(
+        context,
+        title: 'إرسال كشف حساب مختصر',
+        recipientName: recipientName,
+        phone: x['phone']?.toString() ?? '',
+        message: ManualMessageService.accountSummaryMessage(
+          recipientName: recipientName,
+          partyLabel: 'الشريك',
+          balanceLabel: AccountingCalculations.partyDueLabel(
+            balanceData['balance'] ?? 0,
+          ),
+          asOf: AppClock.now(),
+        ),
+      );
+    } catch (e) {
+      msg(friendlyError(e));
+    }
+  }
+
+  Future<void> editPartner(Map<String, Object?> x) async {
+    final dieselEnabled = PartyDieselRate.enabledForSystemType((await widget.r.settings())['system_type']);
+    if (!mounted) {
+      return;
+    }
+    final fuelRate = TextEditingController(text: x['diesel_liters_per_hour'] == null ? '' : DieselQuantity.format(x['diesel_liters_per_hour'] as num));
+    final partnerHourlyRate = TextEditingController(text: x['partner_hourly_rate'] == null ? '' : '${x['partner_hourly_rate']}');
+    final n = TextEditingController(text: '${x['name'] ?? ''}'),
+        phone = TextEditingController(text: '${x['phone'] ?? ''}'),
+        j = TextEditingController(text: '${x['jerba_number'] ?? ''}'),
+        pct = TextEditingController(text: '${x['ownership_percentage'] ?? 0}'),
+        sh = TextEditingController(text: '${x['shares_count'] ?? 0}');
+    String mode = '${x['ownership_mode'] ?? 'percentage'}';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (c, s) => AlertDialog(
+          scrollable: true,
+          title: const Text('تعديل معلومات الشريك'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: n,
+                decoration: const InputDecoration(labelText: 'الاسم'),
+              ),
+              ContactPhoneField(controller: phone, labelText: 'الهاتف'),
+              JerbaListEditor(initialValue: j.text, onChanged: (value) => j.text = value),
+              if (dieselEnabled) PartyDieselRateField(fuelRate),
+              TextField(controller: partnerHourlyRate, keyboardType: TextInputType.number, decoration: const InputDecoration(labelText: 'سعر الساعة الخاص بالشركاء (ريال)', helperText: 'يستبدل السعر العام في أساس احتساب الإيراد واستحقاقات العمال والشركاء لهذا الشخص، دون تغيير مبلغ السقاية عليه')),
+              DropdownButtonFormField<String>(
+                initialValue: mode,
+                items: const [
+                  DropdownMenuItem(
+                    value: 'percentage',
+                    child: Text('نسبة ملكية'),
+                  ),
+                  DropdownMenuItem(value: 'shares', child: Text('عدد حصص')),
+                ],
+                onChanged: (v) => s(() { mode = v!; if (mode == 'shares') {
+                  pct.clear();
+                } else {
+                  sh.clear();
+                } }),
+                decoration: const InputDecoration(labelText: 'طريقة التوزيع'),
+              ),
+              if (mode == 'percentage')
+                TextField(
+                  controller: pct,
+                  keyboardType: TextInputType.number,
+                  decoration: const InputDecoration(
+                    labelText: 'نسبة الملكية %',
+                  ),
+                ),
+              if (mode == 'shares')
+                TextField(
+                  controller: sh,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(labelText: 'عدد الحصص (يمكن إدخال 1.5 أو 4.5)'),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(c),
+              child: const Text('إلغاء'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(c, n.text.trim().isNotEmpty),
+              child: const Text('حفظ'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      if (!mounted) return;
+      if (!await runGuarded(context, () => widget.r.updatePartner(x['id'] as int, {
+        if (dieselEnabled) 'diesel_liters_per_hour': PartyDieselRate.parseOptional(fuelRate.text),
+        'partner_hourly_rate': int.tryParse(partnerHourlyRate.text.trim()),
+        'name': n.text.trim(),
+        'phone': phone.text,
+        'jerba_number': j.text,
+        'ownership_mode': mode,
+        'ownership_percentage': mode == 'percentage' ? (double.tryParse(pct.text) ?? 0) : 0,
+        'shares_count': mode == 'shares' ? (double.tryParse(sh.text.trim().replaceAll(',', '.')) ?? 0) : 0,
+      }, widget.userId))) {
+        return;
+      }
+      await load();
+    }
+  }
+
+  Future<void> deletePartner(Map<String, Object?> x) async {
+    if (!widget.manager) {
+      msg('حذف السجلات متاح للمدير فقط');
+      return;
+    }
+    final r = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => FormDialog(
+        title: 'حذف الشريك',
+        children: [
+          const Text('سيتم إخفاؤه من القوائم دون حذف حركاته المحاسبية.'),
+          TextField(
+            controller: r,
+            decoration: const InputDecoration(labelText: 'سبب الحذف *'),
+          ),
+        ],
+        onSave: () => Navigator.pop(context, r.text.trim().isNotEmpty),
+      ),
+    );
+    if (ok == true) {
+      if (!mounted) return;
+      if (!await runGuarded(
+        context,
+        () => widget.r.deletePartner(x['id'] as int, widget.userId, r.text),
+      )) {
+        return;
+      }
+      await load();
+    }
+  }
+
+  void partnerActions(Map<String, Object?> x) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (c) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('تعديل معلومات الشريك'),
+              onTap: () {
+                Navigator.pop(c);
+                editPartner(x);
+              },
+            ),
+            if (widget.manager)
+              ListTile(
+              leading: Icon(Icons.delete_outline, color: SaqiaTheme.reportError),
+              title: const Text('حذف'),
+              onTap: () {
+                Navigator.pop(c);
+                deletePartner(x);
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void msg(String x) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(x)));
+    }
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final filtered = rows;
+    return PageFrame(
+      title: 'الشركاء',
+      subtitle: 'ملكية الشركاء وحصصهم واستحقاقاتهم ومدفوعاتهم',
+      actions: [
+        ReportPdfLongPress(
+  enabled: true,
+  onLongPress: () => ReportPdfPreviewService.shareOnLongPress(() =>
+  ReportService(widget.r).printPdf('partner_accounts')),
+  child: OutlinedButton.icon(
+          onPressed: () => ReportService(widget.r).printPdf('partner_accounts'),
+          icon: const Icon(Icons.picture_as_pdf_rounded),
+          label: const Text('تقرير الشركاء'),
+        ),
+),
+        FilledButton.icon(
+          onPressed: add,
+          icon: const Icon(Icons.group_add),
+          label: const Text('شريك جديد'),
+        ),
+      ],
+      child: Column(
+        children: [
+          DebouncedSearchField(
+            onChanged: (v) {
+              _searchGeneration++;
+              setState(() => q = v);
+              _searchDebounce?.cancel();
+              _searchDebounce = Timer(const Duration(milliseconds: 300), load);
+            },
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              labelText: 'بحث باسم الشريك أو الهاتف',
+            ),
+          ),
+          const SizedBox(height: 10),
+          Expanded(
+            child: filtered.isEmpty
+                ? const EmptyView('لا يوجد شركاء مطابقون')
+                : LayoutBuilder(
+                    builder: (_, box) {
+                      final w = box.maxWidth;
+                      return ListView.separated(
+                        padding: EdgeInsets.zero,
+                        separatorBuilder: (_, index) => const SizedBox(height: 12),
+                        itemCount: filtered.length,
+                        itemBuilder: (context, index) {
+                          final x = filtered[index];
+                          return SizedBox(
+                                width: w,
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(24),
+                                  onTap: () => Navigator.push(
+                                    c,
+                                    MaterialPageRoute(
+                                      builder: (_) => RecordDetailsPage(
+                                        widget.r,
+                                        kind: 'partner',
+                                        id: x['id'] as int,
+                                        userId: widget.userId,
+                                        title: 'تفاصيل الشريك',
+                                      ),
+                                    ),
+                                  ),
+                                  onLongPress: () => partnerActions(x),
+                                  child: Card(
+                                    margin: EdgeInsets.zero,
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(18),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          PartyQuickActions(
+                                            repository: widget.r,
+                                            partyType: 'partner',
+                                            partyId: x['id'] as int,
+                                            name: '${x['name']}',
+                                             dieselEnabled: dieselDeliveryEnabled,
+                                             hybridSystem: hybridSystem,
+                                        onPayments: () async {
+                                          await Navigator.of(context).push(MaterialPageRoute<void>(
+                                            builder: (_) => PaymentsPage(widget.r, userId: widget.userId, initialTarget: 'partner', initialPartyId: x['id'] as int, partyOnly: true),
+                                          ));
+                                          if (mounted) await load();
+                                        },
+                                             onDieselDelivery: () async {
+                                               await Navigator.of(context).push(
+                                                 MaterialPageRoute<void>(
+                                                   builder: (_) => DieselDeliveryPage(
+                                                     widget.r,
+                                                     userId: widget.userId,
+                                                     initialPartyType: 'partner',
+                                                     initialPartyId: x['id'] as int,
+                                                   ),
+                                                 ),
+                                               );
+                                               if (mounted) await load();
+                                             },
+                                            onNewIrrigation: () async {
+                                              await Navigator.push(context, MaterialPageRoute<void>(
+                                                builder: (_) => NewIrrigationPage(widget.r,
+                                                  manager: widget.manager,
+                                                  initialPartyType: 'partner',
+                                                  initialPartyId: x['id'] as int,
+                                                  compactOnly: true,
+                                                ),
+                                              ));
+                                              if (mounted) await load();
+                                            },
+                                          ),
+                                          Row(
+                                            children: [
+                                              const CircleAvatar(
+                                                child: Icon(
+                                                  Icons.handshake_rounded,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 12),
+                                              Expanded(
+                                                child: Text(
+                                                  '${x['name']}',
+                                                  style: const TextStyle(
+                                                    fontSize: 17,
+                                                    fontWeight: FontWeight.w900,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 12),
+                                          Text(
+                                            x['ownership_mode'] == 'percentage'
+                                                ? 'نسبة ملكية ${x['ownership_percentage'] ?? 0}%'
+                                                : 'عدد حصص ${x['shares_count'] ?? 0}',
+                                            style: TextStyle(
+                                              color: Theme.of(
+                                                c,
+                                              ).colorScheme.onSurfaceVariant,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                                                                      'رصيد الحساب: ${AccountingCalculations.partyDueLabel((x['balance'] as num?)?.round() ?? 0)}',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w900,
+                                              color: ((x['balance'] as num?)?.round() ?? 0) < 0
+                                                  ? SaqiaTheme.reportError
+                                                  : _green,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 5),
+                                          Text(
+                                            'صافي الأرباح بعد المصروفات: ${money(x['net_profit'])}',
+                                            style: TextStyle(
+                                              fontWeight: FontWeight.w800,
+                                              color: Theme.of(c).colorScheme.primary,
+                                            ),
+                                          ),
                                           _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
                                           const SizedBox(height: 12),
                                       if (x['party_diesel_balance'] is num)
