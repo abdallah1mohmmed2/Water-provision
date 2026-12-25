@@ -1295,7 +1295,8 @@ class SaqiaServer {
             AND (je.reference_type!='expense' OR EXISTS(
               SELECT 1 FROM expenses e WHERE e.id=je.reference_id
                 AND e.status IN ('posted','cancelled')
-                AND e.partner_id IS NULL AND e.worker_id IS NULL AND e.beneficiary_id IS NULL))
+                AND COALESCE(e.partner_id,0)<=0 AND COALESCE(e.worker_id,0)<=0
+                AND COALESCE(e.beneficiary_id,0)<=0))
             AND NOT EXISTS(
               SELECT 1 FROM journal_entries allocated
               JOIN journal_lines allocated_line
