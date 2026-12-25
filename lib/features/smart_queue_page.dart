@@ -538,7 +538,7 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
         row['enabled'] == 1 &&
         row['party_type'] == 'beneficiary' &&
         selectedBeneficiaries.contains((row['party_id'] as num).toInt())
-      ).toList();
+      ).take(12).toList();
       if (selectedRows.isEmpty) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('لم يتم العثور على أسماء محددة نشطة في الدور.')),
