@@ -678,10 +678,12 @@ class ReportService {
     num partnerLah = 0, partnerAlayh = 0;
     num? partnerClosing;
     if (key == 'partner_accounts' && partnerId != null) {
-      final transactions = await repo.partnerTransactions(partnerId);
-      for (final row in transactions) {
-        if (const {'opening_balance', 'carried_balance', 'current_balance'}
-            .contains(row['type'])) {
+      // Totals must be calculated from the movements actually shown in the statement,
+      // including the net profit summary, not hidden internal share-reversal ledger rows.
+      for (final row in rows) {
+        if (row['partner_id'] != partnerId ||
+            const {'opening_balance', 'carried_balance', 'current_balance', 'partner_irrigation_info'}
+                .contains(row['type'])) {
           continue;
         }
         final date = DateTime.tryParse('${row['date'] ?? ''}');
