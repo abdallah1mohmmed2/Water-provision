@@ -2519,7 +2519,8 @@ class AccountingService {
               ('year_close','year_close_reversal','reversal')
             AND a.type='expense' AND a.code NOT IN ('5000','5040','5050')
             AND (je.reference_type!='expense' OR EXISTS(
-              SELECT 1 FROM expenses e WHERE e.id=je.reference_id AND e.status='posted'))
+              SELECT 1 FROM expenses e WHERE e.id=je.reference_id AND e.status='posted'
+                AND e.partner_id IS NULL AND e.worker_id IS NULL AND e.beneficiary_id IS NULL))
             AND NOT EXISTS(
               SELECT 1 FROM journal_entries reversed
               WHERE reversed.reference_type='reversal'
