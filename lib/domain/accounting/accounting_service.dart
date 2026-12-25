@@ -2506,8 +2506,9 @@ class AccountingService {
   Future<int> ensureSharedExpensePartnerAllocations() async {
     final stationId = await currentStationId();
     return database.transaction((tx) async {
-      // التقط كل مصروف تشغيلي عام من دفتر الأستاذ، وليس شاشة المصروفات فقط
-      // (مثل استهلاك الديزل)، مع استبعاد أجور العمال وعكوس القيود.
+      // التقط المصروفات العامة القديمة، بما فيها المصروف الملغى الذي له قيد عكسي.
+      // نضيف سطور التحميل المتوازنة إلى القيد الأصلي نفسه حتى تبقى هوية القيد
+      // وعدد القيود ثابتين ومتوافقين مع إسقاطات المزامنة بين الأجهزة.
       final sources = await tx.rawQuery(
         """SELECT je.id,je.reference_type,je.reference_id,je.date,je.description,
             COALESCE(SUM(jl.debit-jl.credit),0) amount
@@ -2519,12 +2520,9 @@ class AccountingService {
               ('year_close','year_close_reversal','reversal')
             AND a.type='expense' AND a.code NOT IN ('5000','5040','5050')
             AND (je.reference_type!='expense' OR EXISTS(
-              SELECT 1 FROM expenses e WHERE e.id=je.reference_id AND e.status='posted'
+              SELECT 1 FROM expenses e WHERE e.id=je.reference_id
+                AND e.status IN ('posted','cancelled')
                 AND e.partner_id IS NULL AND e.worker_id IS NULL AND e.beneficiary_id IS NULL))
-            AND NOT EXISTS(
-              SELECT 1 FROM journal_entries reversed
-              WHERE reversed.reference_type='reversal'
-                AND reversed.reference_id=je.id AND reversed.status='posted')
             AND NOT EXISTS(
               SELECT 1 FROM journal_entries allocated
               JOIN journal_lines allocated_line
@@ -2543,8 +2541,9 @@ class AccountingService {
           ORDER BY je.date ASC,je.id ASC""",
         [stationId],
       );
-      var posted = 0;
+      var updated = 0;
       for (final source in sources) {
+        final sourceEntryId = (source['id'] as num).toInt();
         final referenceType = '${source['reference_type'] ?? ''}';
         final referenceId = (source['reference_id'] as num?)?.toInt();
         if (referenceType.isEmpty || referenceId == null) continue;
@@ -2565,6 +2564,12 @@ class AccountingService {
           [stationId, referenceType, referenceId],
         );
         if (existing.isNotEmpty) continue;
+        try {
+          await _assertPeriodOpen(tx, expenseDate, stationId: stationId);
+        } on StateError {
+          // لا نغيّر قيود فترة مقفلة؛ يلزم اعتماد تسوية في فترة مفتوحة.
+          continue;
+        }
         final amount = (source['amount'] as num).round();
         final lines = await _sharedExpenseAllocationLinesTx(
           tx,
@@ -2575,31 +2580,35 @@ class AccountingService {
         );
         if (lines.isEmpty) continue;
 
-        var postingDate = expenseDate;
-        try {
-          await _assertPeriodOpen(tx, postingDate, stationId: stationId);
-        } on StateError {
-          // لا نعيد فتح فترة مقفلة؛ نثبت التسوية في التاريخ الحالي المفتوح.
-          postingDate = AppClock.now();
-          try {
-            await _assertPeriodOpen(tx, postingDate, stationId: stationId);
-          } on StateError {
-            // إذا كانت الفترة الحالية مقفلة أيضًا، نؤجل هذا التحميل ولا نعطل عرض الحساب.
-            continue;
+        for (final line in lines) {
+          await tx.insert('journal_lines', {
+            ...line,
+            'journal_entry_id': sourceEntryId,
+          });
+        }
+        // إذا كان المصروف ملغى مسبقًا، نضيف سطور العكس المقابلة إلى
+        // قيده العكسي أيضًا حتى لا يظهر خصم صافٍ على حساب الشريك.
+        final reversals = await tx.query(
+          'journal_entries',
+          where: "reference_type='reversal' AND reference_id=? AND status='posted'",
+          whereArgs: [sourceEntryId],
+        );
+        for (final reversal in reversals) {
+          final reversalId = (reversal['id'] as num).toInt();
+          for (final line in lines) {
+            await tx.insert('journal_lines', {
+              'journal_entry_id': reversalId,
+              'account_id': line['account_id'],
+              'partner_id': line['partner_id'],
+              'debit': line['credit'],
+              'credit': line['debit'],
+              'memo': 'عكس: ${line['memo'] ?? ''}',
+            });
           }
         }
-        await _entry(
-          tx,
-          description: 'تحميل حصص الشركاء من المصروف المشترك: ${source['description'] ?? referenceType}',
-          referenceType: referenceType,
-          referenceId: referenceId,
-          lines: lines,
-          date: postingDate,
-          stationId: stationId,
-        );
-        posted++;
+        updated++;
       }
-      return posted;
+      return updated;
     }, captureSync: false);
   }
 
