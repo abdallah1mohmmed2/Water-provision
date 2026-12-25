@@ -5067,8 +5067,10 @@ void main() {
         'created_by': 1,
         'expense_system_type': 'shared',
       });
-      await db.rawUpdate(
-        'UPDATE cashboxes SET current_balance=current_balance-800 WHERE id=?',
+      await db.update(
+        'cashboxes',
+        {'current_balance': beforeCash - 800},
+        'id=?',
         [1],
       );
       final cashCode = (await db.query(
