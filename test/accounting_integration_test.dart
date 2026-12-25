@@ -1348,7 +1348,7 @@ void main() {
     );
     await db.update('partners', {'active': 0}, 'id=?', [partner]);
 
-    final start = DateTime(2044, 3, 4, 8);
+    final start = DateTime(2099, 3, 4, 8);
     final irrigationId = await irrigationFor(partnerId: partner, start: start);
     await svc.updateIrrigationBasic(
       id: irrigationId,
@@ -1363,8 +1363,8 @@ void main() {
     final statement = await repo.report(
       'partner_accounts',
       partnerId: partner,
-      from: DateTime(2044, 3, 4),
-      to: DateTime(2044, 3, 4),
+      from: DateTime(2099, 3, 4),
+      to: DateTime(2099, 3, 4),
     );
     expect(statement.any((row) => row['partner_share_reversal'] == true), isFalse);
     expect(statement.any((row) =>
