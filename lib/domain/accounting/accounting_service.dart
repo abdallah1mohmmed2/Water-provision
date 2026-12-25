@@ -2596,13 +2596,22 @@ class AccountingService {
         for (final reversal in reversals) {
           final reversalId = (reversal['id'] as num).toInt();
           for (final line in lines) {
+            final reversalMemo = 'عكس: ${line['memo'] ?? ''}';
+            final alreadyReversed = await tx.rawQuery(
+              """SELECT 1 FROM journal_lines
+                WHERE journal_entry_id=? AND account_id=? AND partner_id=?
+                  AND debit=? AND credit=? AND memo=? LIMIT 1""",
+              [reversalId,line['account_id'],line['partner_id'],
+                line['credit'],line['debit'],reversalMemo],
+            );
+            if (alreadyReversed.isNotEmpty) continue;
             await tx.insert('journal_lines', {
               'journal_entry_id': reversalId,
               'account_id': line['account_id'],
               'partner_id': line['partner_id'],
               'debit': line['credit'],
               'credit': line['debit'],
-              'memo': 'عكس: ${line['memo'] ?? ''}',
+              'memo': reversalMemo,
             });
           }
         }
