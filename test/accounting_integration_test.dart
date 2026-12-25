@@ -1335,6 +1335,49 @@ void main() {
     }
   });
 
+
+  test('كشف الشريك يخفي عكس حصص السقايات من السطور مع إبقاء صافي الرصيد صحيحًا', () async {
+    await useSolar6000();
+    await db.update('workers', {'active': 0}, 'id>?', [0]);
+    await db.update('partners', {'active': 0}, 'id>?', [0]);
+    final repo = StationRepository(db);
+    final partner = await repo.createPartner(
+      name: 'شريك اختبار إخفاء عكس الحصة',
+      mode: 'shares',
+      shares: 1,
+    );
+    await db.update('partners', {'active': 0}, 'id=?', [partner]);
+
+    final start = DateTime(2044, 3, 4, 8);
+    final irrigationId = await irrigationFor(partnerId: partner, start: start);
+    await svc.updateIrrigationBasic(
+      id: irrigationId,
+      start: start,
+      end: start.add(const Duration(hours: 2)),
+      userId: 1,
+    );
+
+    final ledgerRows = await repo.partnerTransactions(partner);
+    expect(ledgerRows.any((row) => row['partner_share_reversal'] == true), isTrue);
+
+    final statement = await repo.report(
+      'partner_accounts',
+      partnerId: partner,
+      from: DateTime(2044, 3, 4),
+      to: DateTime(2044, 3, 4),
+    );
+    expect(statement.any((row) => row['partner_share_reversal'] == true), isFalse);
+    expect(statement.any((row) =>
+      '${row['description']}'.contains('عكس نصيب الشريك') ||
+      '${row['description']}'.contains('عكس حصة الشريك السابقة')), isFalse);
+
+    final profitTotal = statement.singleWhere(
+      (row) => row['type'] == 'partner_profit_total',
+    );
+    expect((profitTotal['balance'] as num).round(),
+        (await svc.partnerBalance(partner))['balance']);
+  });
+
   test('كشف الشريك يستعيد الحركات القديمة إذا كان الأستاذ فارغًا', () async {
     final repo = StationRepository(db);
     final partner = await db.insert('partners', {
