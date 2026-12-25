@@ -17,6 +17,7 @@ import 'party_statement_balance_display.dart';
 import 'report_file_name_service.dart';
 import 'report_pdf_preview_service.dart';
 import 'party_statement_date_format.dart';
+import 'partner_statement_pdf_layout.dart';
 
 class ReportService {
   final StationRepository repo;
@@ -871,26 +872,13 @@ class ReportService {
       attachments: filterText.isEmpty ? 'عدد السجلات: ${pdfRows.length}' : filterText,
       reportTitle: reportTitle,
       summaryBoxes: summaryBoxes,
+      compactSummaryCards: key == 'partner_accounts',
       columns: headers,
       rows: tableRows,
-      // Give the financial amount columns more room in the partner statement.
-      // Widths follow sourceHeaders order; the official template handles RTL.
+      // Preserve the description width, trim the date slightly, and keep
+      // financial columns readable without letting them dominate the table.
       columnWidthWeights: key == 'partner_accounts'
-          ? sourceHeaders.map((field) {
-              switch (field) {
-                case 'date':
-                  return 0.85;
-                case 'description':
-                  return 0.85;
-                case 'lah':
-                case 'alayh':
-                  return 1.35;
-                case 'balance':
-                  return 1.8;
-                default:
-                  return 1.0;
-              }
-            }).toList(growable: false)
+          ? partnerStatementPdfColumnWidths(sourceHeaders)
           : null,
       footerTotalRow: partnerClosing == null ? null : [
         for (final field in sourceHeaders)
