@@ -482,8 +482,20 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     );
     // Keep financial values (including a leading له/عليه balance label)
     // on one line. Scale only when the actual cell width requires it.
-    final numericCell = RegExp(
-      r'^(?:(?:له|عليه)\\s*)?[0-9,]+(?:\\.[0-9]+)?(?:\\s*ريال)?
+    final numericText = cell
+        .replaceAll('له', '')
+        .replaceAll('عليه', '')
+        .replaceAll('ريال', '')
+        .replaceAll(',', '')
+        .trim();
+    final numericCell = numericText.isNotEmpty &&
+        double.tryParse(numericText) != null;
+    final content = isDateTimeCell(cell)
+        ? pw.Directionality(textDirection: pw.TextDirection.ltr, child: text)
+        : text;
+    return numericCell
+        ? pw.FittedBox(fit: pw.BoxFit.scaleDown, child: content)
+        : content;
   }
 
   static pw.Widget _buildOfficialTable({
