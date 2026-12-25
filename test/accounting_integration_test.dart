@@ -2803,6 +2803,19 @@ void main() {
     expect(privateRow['partner_expenses'], partnerExpenseAmount);
     expect(privateRow['net_amount'], (privateRow['gross_amount'] as num) - partnerExpenseAmount);
 
+    // The partner statement's separate profit summary must match the same
+    // net entitlement shown in details and the distribution report.
+    final statementRows = await repo.report(
+      'partner_accounts',
+      partnerId: partnerId,
+      from: start,
+      to: end,
+    );
+    final statementProfit = statementRows.singleWhere(
+      (row) => row['type'] == 'partner_profit_total',
+    );
+    expect(statementProfit['signed_amount'], privateRow['net_amount']);
+
     await svc.cancelExpense(partnerExpenseId, 1, 'إلغاء ضمن اختبار دورة المصروفات');
     expect(await cashboxBalance(cashboxId), cashBeforePrivate);
     expect((await svc.partnerBalance(partnerId))['balance'], partnerBalanceBeforePrivate);
