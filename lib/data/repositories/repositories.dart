@@ -4798,7 +4798,8 @@ class StationRepository {
               'period_revenue': summary['revenue'],
               'period_expenses': summary['expenses'],
               'period_workers': summary['workers'],
-              'distributable_profit': profit,
+              'distributable_profit': summary['distributable'],
+              'gross_distributable_profit': profit,
             };
           }).toList();
         }
