@@ -1347,7 +1347,26 @@ void main() {
       shares: 1,
     );
     final start = DateTime(2099, 3, 4, 8);
-    final irrigationId = await irrigationFor(start: start);
+    final beneficiary = await db.insert('beneficiaries', {
+      'name': 'مستفيد اختبار عكس حصة الشريك',
+      'created_at': start.toIso8601String(),
+      'updated_at': start.toIso8601String(),
+    });
+    final irrigationId = await svc.recordIrrigation(
+      stationId: 1,
+      pumpId: 1,
+      beneficiaryId: beneficiary,
+      start: start,
+      end: start.add(const Duration(hours: 1)),
+      systemType: 'solar',
+      waterRate: 0,
+      litersPerHour: 0,
+      dieselPrice: 0,
+      solarRate: 0,
+      thirdRate: 0,
+      cloudMinutes: 0,
+      paidAmount: 0,
+    );
     await svc.updateIrrigationBasic(
       id: irrigationId,
       start: start,
