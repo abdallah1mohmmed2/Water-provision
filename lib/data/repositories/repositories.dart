@@ -4389,6 +4389,7 @@ class StationRepository {
         }
       case 'partner_accounts':
         {
+          await accounting.ensureSharedExpensePartnerAllocations();
           final rows = <Map<String, Object?>>[];
           final profitSummaryRows = <Map<String, Object?>>[];
           final selectedPartners = <Map<String, Object?>>[];
