@@ -877,14 +877,14 @@ class ReportService {
           ? sourceHeaders.map((field) {
               switch (field) {
                 case 'date':
-                  return 0.72;
+                  return 0.85;
                 case 'description':
-                  return 0.95;
+                  return 0.85;
                 case 'lah':
                 case 'alayh':
-                  return 1.25;
+                  return 1.35;
                 case 'balance':
-                  return 1.55;
+                  return 1.8;
                 default:
                   return 1.0;
               }
@@ -903,8 +903,8 @@ class ReportService {
       thirdSignatureLabel: 'اعتماد وتوقيع مدير المحطة: ....................',
       fileName: _pdfFileName(reportTitle),
       minTableRows: 7,
-      pageFormat: hybridBeneficiaryStats || sourceHeaders.length >= 5 ||
-              const {
+      pageFormat: key == 'partner_accounts' || hybridBeneficiaryStats ||
+              sourceHeaders.length >= 5 || const {
                 'irrigations',
                 'payment_methods',
                 'cashboxes',
@@ -940,7 +940,12 @@ class ReportService {
   // render notes without Helvetica Unicode warnings.
   String _shapeArabic(String value) {
     if (value.trim().isEmpty) return '-';
-    return value.replaceAll('•', '-');
+    // The bundled Arabic PDF fonts do not cover every Unicode dash/bullet
+    // variant. Normalize these presentation separators to a supported hyphen
+    // so they never appear as missing-glyph boxes in the exported statement.
+    return value
+        .replaceAll(RegExp(r'[•‧·]'), '-')
+        .replaceAll(RegExp(r'[—–−‑‒―]'), '-');
   }
 
   List<Map<String, Object?>> _normalizeRows(
