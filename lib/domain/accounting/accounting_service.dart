@@ -1836,6 +1836,70 @@ class AccountingService {
           );
         }
       }
+      // بعض السقايات تُسجّل من شاشة الإدارة دون queueId أو bookingId.
+      // في هذه الحالة نعتمد ربط النقل المحفوظ في جداول dispatch، وننهيه
+      // بعد السقاية الفعلية حتى يعود الاسم إلى آخر الدور بدل بقائه مخفياً.
+      if (queueId == null && bookingId == null && partyType == 'beneficiary' && beneficiaryId != null) {
+        final pendingQueueDispatches = await tx.rawQuery(
+          'SELECT d.* FROM smart_queue_dispatches d '
+          'JOIN smart_queue_entries q ON q.id=d.smart_queue_entry_id '
+          'WHERE d.station_id=? AND q.party_type=? AND q.party_id=?',
+          [stationId, partyType, beneficiaryId],
+        );
+        final pendingBookingDispatches = await tx.rawQuery(
+          'SELECT d.* FROM smart_queue_booking_dispatches d '
+          'JOIN smart_queue_entries q ON q.id=d.smart_queue_entry_id '
+          'WHERE d.station_id=? AND q.party_type=? AND q.party_id=?',
+          [stationId, partyType, beneficiaryId],
+        );
+        for (final dispatch in [...pendingQueueDispatches, ...pendingBookingDispatches]) {
+          final nameRows = await tx.query(
+            'beneficiaries', columns: ['name'],
+            where: 'id=? AND station_id=?',
+            whereArgs: [beneficiaryId, stationId], limit: 1,
+          );
+          if (nameRows.isNotEmpty) {
+            await tx.insert('smart_queue_dispatch_history', {
+              'station_id': stationId,
+              'event_key': const Uuid().v4(),
+              'dispatch_key': dispatch['dispatch_key'] ?? const Uuid().v4(),
+              'party_type': partyType,
+              'party_id': beneficiaryId,
+              'party_name_snapshot': nameRows.first['name'],
+              'dispatch_mode': pendingQueueDispatches.contains(dispatch) ? 'queue' : 'booking',
+              'action': 'served',
+              'status': 'served',
+              'original_position': dispatch['original_position'],
+              'queue_entry_id': dispatch['queue_entry_id'],
+              'booking_id': dispatch['booking_id'],
+              'occurred_at': now,
+              'details': 'تم تسجيل السقاية الفعلية من شاشة الإدارة',
+            });
+          }
+          final nextPosition = await tx.rawQuery(
+            'SELECT COALESCE(MAX(position),0)+1 n FROM smart_queue_entries WHERE station_id=? AND enabled=1',
+            [stationId],
+          );
+          await tx.update(
+            'smart_queue_entries',
+            {
+              'enabled': 1,
+              'position': (nextPosition.first['n'] as num).toInt(),
+              'manual_order': 0,
+              'last_served_at': now,
+              'updated_at': now,
+            },
+            where: 'id=? AND station_id=?',
+            whereArgs: [dispatch['smart_queue_entry_id'], stationId],
+          );
+        }
+        if (pendingQueueDispatches.isNotEmpty) {
+          await tx.delete('smart_queue_dispatches', where: 'station_id=? AND id IN (${List.filled(pendingQueueDispatches.length, '?').join(',')})', whereArgs: [stationId, ...pendingQueueDispatches.map((x) => x['id'])]);
+        }
+        if (pendingBookingDispatches.isNotEmpty) {
+          await tx.delete('smart_queue_booking_dispatches', where: 'station_id=? AND id IN (${List.filled(pendingBookingDispatches.length, '?').join(',')})', whereArgs: [stationId, ...pendingBookingDispatches.map((x) => x['id'])]);
+        }
+      }
       // الدور الذكي مستقل عن طابور الجلسات القديم: لا يغيّر إلا صاحب
       // السقاية الموجود فعلًا في قائمته، ولا يُدخل أصحاب السقايات الخارجية.
       final smartPartyId = partyType == 'beneficiary'
