@@ -3560,6 +3560,7 @@ void main() {
       'name': 'شريك عكس قديم',
       'ownership_mode': 'shares',
       'shares_count': 1,
+      'entitlement_start_date': DateTime(9999, 1, 1).toIso8601String(),
     });
     await db.insert('partner_transactions', {
       'partner_id': partner,
