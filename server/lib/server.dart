@@ -1367,12 +1367,21 @@ class SaqiaServer {
         for (final reversal in reversals) {
           final reversalId = (reversal['id'] as num).toInt();
           for (final line in lines) {
+            final reversalMemo = 'عكس: ${line['memo'] ?? ''}';
+            final alreadyReversed = db.select(
+              """SELECT 1 FROM journal_lines
+                WHERE journal_entry_id=? AND account_id=? AND partner_id=?
+                  AND debit=? AND credit=? AND memo=? LIMIT 1""",
+              [reversalId,line['account_id'],line['partner_id'],
+                line['credit'],line['debit'],reversalMemo],
+            );
+            if (alreadyReversed.isNotEmpty) continue;
             db.execute(
               """INSERT INTO journal_lines(
                 journal_entry_id,account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo
               ) VALUES(?,?,?,?,?,?,?,?)""",
               [reversalId,line['account_id'],null,null,line['partner_id'],
-                line['credit'],line['debit'],'عكس: ${line['memo'] ?? ''}'],
+                line['credit'],line['debit'],reversalMemo],
             );
           }
         }
