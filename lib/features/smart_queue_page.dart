@@ -217,34 +217,19 @@ class SmartQueueService {
       final row = entry.value;
       return '${entry.key + 1}. ${row['party_name']}';
     }).join('\n');
-    final backup = (plan['backup'] as List<Map<String,Object?>>).asMap().entries.map(
-      (entry) => '${entry.key + 1}. ${entry.value['party_name']}',
-    ).join('\n');
-    // Keep every planned name visible even when a customized template omits
-    // one of the list placeholders.
-    final hasMainPlaceholder = template.contains('{names}');
-    final hasBackupPlaceholder = template.contains('{backup}');
-    var rendered = template
+    // الاحتياط لم يعد جزءًا من رسالة الدور؛ نحذف الحقل وعنوانه حتى
+    // القوالب القديمة التي ما زالت تحتوي عليه لا تعرض أسماء أخرى.
+    return template
         .replaceAll('{day}', _arabicWeekday(AppClock.now()))
         .replaceAll('{date}', _arabicDate(AppClock.now()))
         .replaceAll('{names}', main)
         .replaceAll('{total}', '')
-        .replaceAll('{backup}', backup)
+        .replaceAll('{backup}', '')
+        .replaceAll(RegExp(r'(?m)^\\s*الاحتياط\\s*:?\\s*\\n?'), '')
         .split('\n')
         .where((line) => !line.contains('إجمالي الجدول:') && !line.contains('{total}'))
         .join('\n')
         .trim();
-    if (!hasMainPlaceholder && main.isNotEmpty) {
-      rendered = [rendered, if (rendered.isNotEmpty) '', 'المسقّيون القادمون:', main]
-          .where((line) => line.isNotEmpty)
-          .join('\n');
-    }
-    if (!hasBackupPlaceholder && backup.isNotEmpty) {
-      rendered = [rendered, if (rendered.isNotEmpty) '', 'بقية الأسماء:', backup]
-          .where((line) => line.isNotEmpty)
-          .join('\n');
-    }
-    return rendered;
   }
 
   /// Move selected beneficiaries into the live circular queue atomically.
@@ -390,7 +375,7 @@ class SmartQueueService {
   }
 
   Future<Map<String,Object?>> plan() async {
-    final settings=await repository.settings(), cap=(settings['smart_queue_nine_hour_limit']??'true')=='true';
+    final settings=await repository.settings();
     final rows=await entries();
     if ((settings['smart_queue_zero_duration_last'] ?? 'false') == 'true') {
       rows.sort((a,b) {
@@ -400,32 +385,25 @@ class SmartQueueService {
         return (a['position'] as num).compareTo(b['position'] as num);
       });
     }
-    // نحتفظ بآخر اسمين كاحتياط دائمًا متى توفّر عدد كافٍ من الأسماء.
-    final candidates=rows.length>2?rows.take(rows.length-2).toList():<Map<String,Object?>>[];
-    final reserveTail=rows.skip(candidates.length).take(2).toList();
-    final main=<Map<String,Object?>>[], backup=<Map<String,Object?>>[];
-    var minutes=0, index=0, pastoral=0;
-    if(!cap) {
-      main.addAll(candidates);
-      backup.addAll(reserveTail);
-      minutes=main.fold<int>(0,(v,x)=>v+((x['last_minutes'] as num?)?.toInt()??0));
-    } else {
-      for(;index<candidates.length;index++) {
-        final row=candidates[index], duration=((row['last_minutes'] as num?)?.toInt()??0).clamp(0,100000).toInt();
-        if(duration>0 && minutes+duration>540) break;
-        main.add(row); minutes+=duration;
-        if(minutes>=540){index++;break;}
-      }
-      if(minutes<540) {
-        pastoral=540-minutes;
-        main.add({'party_type':'pastoral','party_name':'الرعوي','last_minutes':pastoral,'position':main.length+1});
-        minutes=540;
-      }
-      // Every name not included in the primary plan must still be shown
-      // in WhatsApp, not silently dropped after the first two reserves.
-      backup.addAll(index<candidates.length?rows.skip(index):reserveTail);
+    // قائمة الرسالة هي أول 12 اسماً حسب ترتيب الدور، حتى يبلغ مجموع
+    // مدد آخر سقاياتهم 9 ساعات. لا توجد قائمة احتياط ولا أسماء إضافية.
+    final main=<Map<String,Object?>>[];
+    var minutes=0;
+    for (final row in rows) {
+      if (main.length >= 12) break;
+      final duration=((row['last_minutes'] as num?)?.toInt()??0)
+          .clamp(0,100000).toInt();
+      main.add(row);
+      minutes+=duration;
+      if (minutes>=540) break;
     }
-    return {'main':main,'backup':backup,'minutes':minutes,'pastoral':pastoral,'cap':cap};
+    return {
+      'main':main,
+      'backup':<Map<String,Object?>>[],
+      'minutes':minutes,
+      'pastoral':0,
+      'cap':true,
+    };
   }
 
   static String duration(int m) {
@@ -575,16 +553,11 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
       );
       p['pastoral'] = 0;
     }
-    final backupBeneficiaryIds = (p['backup'] as List<Map<String,Object?>>)
-        .where((row) => row['party_type'] == 'beneficiary' && row['party_id'] is num)
-        .map((row) => (row['party_id'] as num).toInt())
-        .toSet()
-        .toList();
     final controller=TextEditingController(text:await service.messageForPlan(p));
     final edited=await showDialog<String>(context:context,builder:(d)=>AlertDialog(
       title:const Text('معاينة وتعديل رسالة الدور الذكي'),
       content:SingleChildScrollView(child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
-        Text('الأسماء الأساسية: ${(p['main'] as List).length} • الاحتياط: ${(p['backup'] as List).length}'),
+        Text('عدد المسقّيين: ${(p['main'] as List).length} من 12 كحد أقصى'),
         Text('الإجمالي: ${SmartQueueService.duration((p['minutes'] as num).toInt())}'),
         const SizedBox(height:10),
         TextField(controller:controller,minLines:6,maxLines:14,decoration:const InputDecoration(labelText:'نص الرسالة',border:OutlineInputBorder())),
@@ -608,26 +581,8 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
       }
       return;
     }
-    // لا نرحّل الاحتياط إلا بعد أن يؤكد النظام نجاح فتح واتساب.
-    // النقل يتم وفق وضع المحطة (طابور أو حجوزات)، ويتجاوز الأسماء الموجودة مسبقًا.
-    try {
-      final moved = await service.dispatchBeneficiariesToQueue(backupBeneficiaryIds);
-      if (mounted && moved > 0) {
-        final queueType = (await widget.repository.settings())['queue_type'] ?? 'circular';
-        final destination = queueType == 'booking' ? 'الحجوزات' : 'الطابور';
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('تم فتح واتساب وترحيل $moved من أسماء الاحتياط إلى $destination.')),
-        );
-        await load();
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('فُتح واتساب، لكن تعذّر ترحيل أسماء الاحتياط: $e')),
-        );
-      }
-    }
   }
+
   @override Widget build(BuildContext context){
     final active=rows.where((x)=>x['enabled']==1).toList(), disabled=rows.where((x)=>x['enabled']!=1).toList();
     return Scaffold(appBar:AppBar(title:const Text('الدور الذكي للمسقّيين'),actions:[IconButton(tooltip:'كشف PDF تاريخي للنقل والحجوزات',onPressed:busy?null:exportDispatchHistoryPdf,icon:const Icon(Icons.picture_as_pdf)),IconButton(tooltip:'سجل اختيارات الدور',onPressed:busy?null:showHistory,icon:const Icon(Icons.history)),IconButton(onPressed:busy?null:load,icon:const Icon(Icons.refresh))]),
