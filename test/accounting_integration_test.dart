@@ -2801,7 +2801,9 @@ void main() {
     );
     final privateRow = privateReport.singleWhere((r) => r['name'] == partnerName);
     expect(privateRow['partner_expenses'], partnerExpenseAmount);
-    expect(privateRow['net_amount'], (privateRow['gross_amount'] as num) - partnerExpenseAmount);
+    expect(privateRow['shared_expenses'], generalExpenseAmount);
+    expect(privateRow['net_amount'],
+        (privateRow['gross_amount'] as num) - partnerExpenseAmount - generalExpenseAmount);
 
     // The partner statement's separate profit summary must match the same
     // net entitlement shown in details and the distribution report.
@@ -2840,9 +2842,11 @@ void main() {
     );
     final finalRow = finalReport.singleWhere((r) => r['name'] == privateRow['name']);
     expect(finalRow['partner_expenses'], 0);
-    expect(finalRow['net_amount'], finalRow['gross_amount']);
+    expect(finalRow['shared_expenses'], generalExpenseAmount);
+    expect(finalRow['net_amount'],
+        (finalRow['gross_amount'] as num) - generalExpenseAmount);
     expect(await cashboxBalance(cashboxId), cashBeforeSeed + seedRevenue - generalExpenseAmount);
-    expect((await svc.partnerBalance(partnerId))['balance'], partnerBalanceBefore);
+    expect((await svc.partnerBalance(partnerId))['balance'], partnerBalanceBefore - generalExpenseAmount);
   });
 
 
@@ -3047,7 +3051,7 @@ void main() {
       0,
       (sum, row) => sum + ((row['gross_amount'] as num?)?.round() ?? 0),
     );
-    expect(grossDistributed, lessThanOrEqualTo((summaryAfter['distributable'] as num).round()));
+    expect(grossDistributed, lessThanOrEqualTo((summaryAfter['gross_distributable'] as num).round()));
     expect(grossDistributed, greaterThan(0));
     expect(selectedRows.every((row) => (row['net_amount'] as num) >= 0), isTrue);
   });
@@ -3236,16 +3240,18 @@ void main() {
     final before1 = beforePosting.singleWhere((row) => row['name'] == 'اختبار صافي الربح شريك مباشر');
     final before2 = beforePosting.singleWhere((row) => row['name'] == 'اختبار صافي الربح شريك ثان');
     expect(before1['direct_amount'], 30000);
-    expect(before1['share_amount'], 27500);
-    expect(before1['gross_amount'], 57500);
+    expect(before1['share_amount'], 32500);
+    expect(before1['gross_amount'], 62500);
     expect(before1['partner_expenses'], 7000);
+    expect(before1['shared_expenses'], 5000);
     expect(before1['net_amount'], 50500);
     expect(before2['direct_amount'], 0);
-    expect(before2['share_amount'], 27500);
+    expect(before2['share_amount'], 32500);
+    expect(before2['shared_expenses'], 5000);
     expect(before2['net_amount'], 27500);
     expect(
       beforePosting.fold<int>(0, (sum, row) => sum + ((row['gross_amount'] as num).round())),
-      85000,
+      95000,
     );
 
     await svc.distributePartnerProfits(from: start, to: end, userId: 1);
@@ -3253,7 +3259,7 @@ void main() {
       "SELECT COALESCE(SUM(amount),0) total FROM partner_transactions WHERE reference_type='profit_distribution' AND reference_id=?",
       args: [start.millisecondsSinceEpoch],
     );
-    expect((postedShares.single['total'] as num).round(), 55000);
+    expect((postedShares.single['total'] as num).round(), 65000);
     final afterPosting = await repo.report('partner_profit_distribution', from: start, to: end);
     expect(afterPosting, beforePosting);
     expect(await glPayable('2200', 'partner_id', p1), 50500);
@@ -3323,7 +3329,7 @@ void main() {
       to: end,
     );
     final generalPartner = generalAfterAdjustment.singleWhere((row) => row['id'] == p1);
-    expect(generalPartner['gross_amount'], 52500);
+    expect(generalPartner['gross_amount'], 57500);
     expect(generalPartner['net_amount'], 45500);
 
     final detailedAfterAdjustment = await repo.report(
@@ -3335,7 +3341,7 @@ void main() {
     final detailedProfit = detailedAfterAdjustment.singleWhere(
       (row) => row['type'] == 'partner_profit_total',
     );
-    expect(detailedProfit['signed_amount'], 52500);
+    expect(detailedProfit['signed_amount'], 57500);
     expect(detailedProfit['balance'], 45500);
     expect((await svc.partnerBalance(p1))['balance'], 45500);
 
