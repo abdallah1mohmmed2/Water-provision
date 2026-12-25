@@ -1282,7 +1282,7 @@ class SaqiaServer {
     for (final stationRow in stations) {
       final station = (stationRow['id'] as num).toInt();
       final sources = db.select(
-        """SELECT je.reference_type,je.reference_id,je.date,je.description,
+        """SELECT je.id,je.reference_type,je.reference_id,je.date,je.description,
             COALESCE(SUM(jl.debit-jl.credit),0) amount
           FROM journal_entries je
           JOIN journal_lines jl ON jl.journal_entry_id=je.id
@@ -1292,12 +1292,9 @@ class SaqiaServer {
               ('year_close','year_close_reversal','reversal')
             AND a.type='expense' AND a.code NOT IN ('5000','5040','5050')
             AND (je.reference_type!='expense' OR EXISTS(
-              SELECT 1 FROM expenses e WHERE e.id=je.reference_id AND e.status='posted'
+              SELECT 1 FROM expenses e WHERE e.id=je.reference_id
+                AND e.status IN ('posted','cancelled')
                 AND e.partner_id IS NULL AND e.worker_id IS NULL AND e.beneficiary_id IS NULL))
-            AND NOT EXISTS(
-              SELECT 1 FROM journal_entries reversed
-              WHERE reversed.reference_type='reversal'
-                AND reversed.reference_id=je.id AND reversed.status='posted')
             AND NOT EXISTS(
               SELECT 1 FROM journal_entries allocated
               JOIN journal_lines allocated_line
@@ -1317,6 +1314,7 @@ class SaqiaServer {
         [station],
       );
       for (final source in sources) {
+        final sourceEntryId = (source['id'] as num).toInt();
         final referenceType = '${source['reference_type'] ?? ''}';
         final referenceId = (source['reference_id'] as num?)?.toInt();
         if (referenceType.isEmpty || referenceId == null) continue;
@@ -1324,32 +1322,59 @@ class SaqiaServer {
         if (_hasPostedProfitDistributionForExpense(
           station: station, expenseDate: expenseDate,
         )) continue;
+        final dateText = expenseDate.toIso8601String();
+        if (_hasTable('period_closures') && db.select(
+          """SELECT id FROM period_closures
+            WHERE station_id=? AND status!='reopened' AND period_start<=?
+              AND ((period_end_exclusive IS NOT NULL AND period_end_exclusive>?)
+                OR (period_end_exclusive IS NULL AND period_end>=?))
+            LIMIT 1""",
+          [station,dateText,dateText,dateText],
+        ).isNotEmpty) {
+          continue;
+        }
+        final existing = db.select(
+          """SELECT 1 FROM journal_entries je
+            JOIN journal_lines jl ON jl.journal_entry_id=je.id
+            JOIN accounts a ON a.id=jl.account_id
+            WHERE je.station_id=? AND je.reference_type=?
+              AND je.reference_id=? AND je.status='posted'
+              AND jl.partner_id IS NOT NULL AND a.code LIKE '2200.P%'
+              AND jl.debit>0 LIMIT 1""",
+          [station,referenceType,referenceId],
+        );
+        if (existing.isNotEmpty) continue;
         final amount = (source['amount'] as num).round();
         final lines = _sharedExpenseAllocationLines(
-          station: station,
-          amount: amount,
-          expenseDate: expenseDate,
-          title: '${source['description'] ?? 'مصروف عام'}',
+          station:station,amount:amount,expenseDate:expenseDate,
+          title:'${source['description'] ?? 'مصروف عام'}',
         );
         if (lines.isEmpty) continue;
-        final now = DateTime.now().toUtc().toIso8601String();
-        db.execute(
-          """INSERT INTO journal_entries(
-            station_id,date,reference_type,reference_id,description,status,created_by,created_at
-          ) VALUES(?,?,?,?,?,?,?,?)""",
-          [station, expenseDate.toIso8601String(), referenceType, referenceId,
-            'تحميل حصص الشركاء من المصروف المشترك رقم $referenceId',
-            'posted', null, now],
-        );
-        final entryId = db.lastInsertRowId;
         for (final line in lines) {
           db.execute(
             """INSERT INTO journal_lines(
               journal_entry_id,account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo
             ) VALUES(?,?,?,?,?,?,?,?)""",
-            [entryId,line['account_id'],null,null,line['partner_id'],
+            [sourceEntryId,line['account_id'],null,null,line['partner_id'],
               line['debit'],line['credit'],line['memo']],
           );
+        }
+        // Keep already-cancelled legacy expenses net-zero for partner ledgers.
+        final reversals = db.select(
+          "SELECT id FROM journal_entries WHERE reference_type='reversal' AND reference_id=? AND status='posted'",
+          [sourceEntryId],
+        );
+        for (final reversal in reversals) {
+          final reversalId = (reversal['id'] as num).toInt();
+          for (final line in lines) {
+            db.execute(
+              """INSERT INTO journal_lines(
+                journal_entry_id,account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo
+              ) VALUES(?,?,?,?,?,?,?,?)""",
+              [reversalId,line['account_id'],null,null,line['partner_id'],
+                line['credit'],line['debit'],'عكس: ${line['memo'] ?? ''}'],
+            );
+          }
         }
       }
     }
