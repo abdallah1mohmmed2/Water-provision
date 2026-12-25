@@ -2944,15 +2944,25 @@ class AccountingService {
       if (kind == 'consumption') {
         final fuelExpense = await _accountIdTx(tx, '5010');
         final inventory = await _accountIdTx(tx, '1300');
+        final lines = <Map<String, Object?>>[
+          {'account_id': fuelExpense, 'debit': amount, 'credit': 0},
+          {'account_id': inventory, 'debit': 0, 'credit': amount},
+        ];
+        if (irrigationId == null) {
+          lines.addAll(await _sharedExpenseAllocationLinesTx(
+            tx,
+            amount: amount,
+            expenseDate: date,
+            stationId: stationId,
+            title: 'استهلاك ديزل',
+          ));
+        }
         await _entry(
           tx,
           description: 'استهلاك ديزل',
           referenceType: 'diesel_consumption',
           referenceId: id,
-          lines: [
-            {'account_id': fuelExpense, 'debit': amount, 'credit': 0},
-            {'account_id': inventory, 'debit': 0, 'credit': amount},
-          ],
+          lines: lines,
           userId: userId,
           date: date,
         );
