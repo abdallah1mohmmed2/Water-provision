@@ -2791,6 +2791,8 @@ class AccountingService {
 
   Future<void> cancelExpense(int id, int userId, String reason, {Future<void> Function(Transaction tx)? beforeCancellation}) async {
     if (reason.trim().isEmpty) throw ArgumentError('سبب الإلغاء مطلوب');
+    // حمّل المصروفات القديمة قبل عكس القيد حتى يطابق العكس إسقاط المزامنة.
+    await ensureSharedExpensePartnerAllocations();
     await database.transaction((tx) async {
       if (beforeCancellation != null) await beforeCancellation(tx);
       final r = await tx.query(
