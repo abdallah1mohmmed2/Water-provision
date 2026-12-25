@@ -61,7 +61,7 @@ class MessageTemplateService {
       'الرصيد السابق',
       'الرصيد الحالي',
     ],
-    smartQueueKey: ['day', 'date', 'names', 'backup'],
+    smartQueueKey: ['day', 'date', 'names'],
   };
 
   static const dieselFields = [
