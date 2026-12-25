@@ -1864,6 +1864,7 @@ class StationRepository {
   }
 
   Future<List<Map<String, Object?>>> partnerTransactions(int id) async {
+    await accounting.ensureSharedExpensePartnerAllocations();
     final ledgerRows = await _ledgerPartyTransactions(
       accountCode: '2200.P$id',
       partyColumn: null,
@@ -2298,6 +2299,7 @@ class StationRepository {
   }
 
   Future<List<Map<String, Object?>>> partners({bool includeInactive = false, String search = ''}) async {
+    await accounting.ensureSharedExpensePartnerAllocations();
     final stationId = await accounting.currentStationId();
     final args = <Object?>[stationId];
     final clauses = <String>['p.station_id=?'];
@@ -3425,6 +3427,7 @@ class StationRepository {
       'worker_due': await currentLiability('2100'),
       'partner_due': await currentLiability('2200'),
       'distributable': AccountingCalculations.distributableProfit(totalRevenue: hourlyBaseRevenue, generalExpenses: expenses, workerEntitlements: workers),
+      'gross_distributable': AccountingCalculations.distributableProfit(totalRevenue: hourlyBaseRevenue, generalExpenses: 0, workerEntitlements: workers),
     };
   }
 
@@ -4620,6 +4623,7 @@ class StationRepository {
         }
       case 'partner_profit_distribution':
         {
+          await accounting.ensureSharedExpensePartnerAllocations();
           final effectiveFrom = from ?? DateTime(2020, 1, 1);
           final effectiveTo = to ?? AppClock.now();
           final summary = await partnerProfitSummary(from: effectiveFrom, to: effectiveTo);
@@ -4628,7 +4632,10 @@ class StationRepository {
             "SELECT * FROM partners WHERE station_id=? ORDER BY id",
             [stationId],
           );
-          final profit = (summary['distributable'] as num?)?.round() ?? 0;
+          // التوزيع يُبنى على الربح قبل المصروفات العامة؛ فهي تُحمّل
+          // مستقلة على حسابات الشركاء حتى لا تُخصم مرتين.
+          final profit = (summary['gross_distributable'] as num?)?.round()
+              ?? (summary['distributable'] as num?)?.round() ?? 0;
           final startDate = DateTime(
             effectiveFrom.year,
             effectiveFrom.month,
@@ -4640,9 +4647,21 @@ class StationRepository {
             effectiveTo.month,
             effectiveTo.day + 1,
           ).toIso8601String();
+          // مصدر الخصومات هو قيود حساب الشريك نفسها: يشمل المصروف الشخصي
+          // ونصيبه من المصروف المشترك، دون تكرار احتساب صف المصروف الأصلي.
           final individualExpenses = await db.rawQuery(
-            "SELECT partner_id,COALESCE(SUM(amount),0) total FROM expenses WHERE status='posted' AND partner_id IS NOT NULL AND date>=? AND date<? AND partner_id IN (SELECT id FROM partners WHERE station_id=?) GROUP BY partner_id",
-            [start, endExclusive, stationId],
+            """SELECT jl.partner_id,COALESCE(SUM(jl.debit-jl.credit),0) total
+              FROM journal_entries je
+              JOIN journal_lines jl ON jl.journal_entry_id=je.id
+              JOIN accounts a ON a.id=jl.account_id
+              JOIN expenses e ON e.id=je.reference_id
+              JOIN partners p ON p.id=jl.partner_id
+              WHERE je.station_id=? AND je.status='posted'
+                AND je.reference_type='expense' AND e.status='posted'
+                AND e.date>=? AND e.date<? AND p.station_id=?
+                AND a.code=('2200.P'||jl.partner_id)
+              GROUP BY jl.partner_id""",
+            [stationId, start, endExclusive, stationId],
           );
           final expensesByPartner = <int, int>{
             for (final row in individualExpenses)
