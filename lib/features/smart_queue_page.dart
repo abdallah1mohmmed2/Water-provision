@@ -553,6 +553,28 @@ class _SmartQueuePageState extends State<SmartQueuePage>{
   }
   Future<void> share() async {
     final p=await service.plan();if(!mounted)return;
+    // عند تحديد أسماء من شاشة الدور، تكون هي قائمة الرسالة بدل القائمة
+    // التلقائية المحسوبة؛ نحافظ على ترتيبها الحالي في الدور.
+    if (selectedBeneficiaries.isNotEmpty) {
+      final selectedRows = rows.where((row) =>
+        row['enabled'] == 1 &&
+        row['party_type'] == 'beneficiary' &&
+        selectedBeneficiaries.contains((row['party_id'] as num).toInt())
+      ).toList();
+      if (selectedRows.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('لم يتم العثور على أسماء محددة نشطة في الدور.')),
+        );
+        return;
+      }
+      p['main'] = selectedRows;
+      p['backup'] = <Map<String,Object?>>[];
+      p['minutes'] = selectedRows.fold<int>(
+        0,
+        (total, row) => total + ((row['last_minutes'] as num?)?.toInt() ?? 0),
+      );
+      p['pastoral'] = 0;
+    }
     final backupBeneficiaryIds = (p['backup'] as List<Map<String,Object?>>)
         .where((row) => row['party_type'] == 'beneficiary' && row['party_id'] is num)
         .map((row) => (row['party_id'] as num).toInt())
