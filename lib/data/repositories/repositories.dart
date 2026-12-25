@@ -4574,7 +4574,7 @@ class StationRepository {
               'date': to?.toIso8601String() ?? (periodStart?.toIso8601String()),
               'partner_id': id,
               'partner_name': name,
-              'description': 'إجمالي أرباح الشريك',
+              'description': 'صافي أرباح الشريك بعد المصروفات',
               'type': 'partner_profit_total',
               'lah': totalProfit > 0 ? totalProfit : 0,
               'alayh': totalProfit < 0 ? -totalProfit : 0,
