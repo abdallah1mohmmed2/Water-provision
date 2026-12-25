@@ -1447,7 +1447,8 @@ class SaqiaServer {
       );
       if (original.isEmpty) throw StateError('لا يوجد قيد أصلي مرحّل للمصروف');
       final cashAccountId = _accountId(_syncCashboxLedgerCode(station,cashboxId));
-      final partnerId = (expense['partner_id'] as num?)?.toInt();
+      final partnerIdValue = (expense['partner_id'] as num?)?.toInt() ?? 0;
+      final partnerId = partnerIdValue > 0 ? partnerIdValue : null;
       final category = (expense['category'] ?? 'other').toString();
       final expenseCode = switch(category) {
         'workers' => '5000',
@@ -1557,9 +1558,18 @@ class SaqiaServer {
     final methodCashbox = (method.first['cashbox_id'] as num?)?.toInt();
     if (methodCashbox != null && methodCashbox != cashboxId) throw StateError('الصندوق المختار لا يطابق الصندوق المرتبط بطريقة الدفع');
     int? beneficiaryId, workerId, partnerId;
-    if (payload['beneficiary_id'] != null) beneficiaryId = _resolveSyncReference(station:station,entityType:'beneficiaries',column:'beneficiary_id',references:refs);
-    if (payload['worker_id'] != null) workerId = _resolveSyncReference(station:station,entityType:'workers',column:'worker_id',references:refs);
-    if (payload['partner_id'] != null) partnerId = _resolveSyncReference(station:station,entityType:'partners',column:'partner_id',references:refs);
+    final beneficiaryRef = payload['beneficiary_id'];
+    final workerRef = payload['worker_id'];
+    final partnerRef = payload['partner_id'];
+    if (beneficiaryRef is num && beneficiaryRef.toInt() > 0) {
+      beneficiaryId = _resolveSyncReference(station:station,entityType:'beneficiaries',column:'beneficiary_id',references:refs);
+    }
+    if (workerRef is num && workerRef.toInt() > 0) {
+      workerId = _resolveSyncReference(station:station,entityType:'workers',column:'worker_id',references:refs);
+    }
+    if (partnerRef is num && partnerRef.toInt() > 0) {
+      partnerId = _resolveSyncReference(station:station,entityType:'partners',column:'partner_id',references:refs);
+    }
     int? categoryId;
     if (payload['category_id'] != null) {
       categoryId = _resolveSyncReference(station:station,entityType:'expense_categories',column:'category_id',references:refs);
