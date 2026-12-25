@@ -5002,6 +5002,7 @@ void main() {
     int? firstPartnerId;
     int? secondPartnerId;
     int? expenseId;
+    int? legacyExpenseId;
     final beforeCash = await cashboxBalance(1);
     try {
       firstPartnerId = await repo.createPartner(
@@ -5051,9 +5052,82 @@ void main() {
       expect(await accountNet('3200'), equityBefore);
       expect(await accountNet('5030'), expenseBefore);
       expect(await cashboxBalance(1), beforeCash);
+
+      // محاكاة مصروف قديم من قاعدة موجودة قبل إضافة تحميل المصروفات المشتركة.
+      final legacyDate = expenseDate.add(const Duration(days: 1));
+      legacyExpenseId = await db.insert('expenses', {
+        'station_id': stationId,
+        'category': 'maintenance',
+        'title': 'مصروف مشترك قديم للاختبار',
+        'amount': 800,
+        'date': legacyDate.toIso8601String(),
+        'payment_method_id': 1,
+        'cashbox_id': 1,
+        'status': 'posted',
+        'created_by': 1,
+        'expense_system_type': 'shared',
+      });
+      await db.rawUpdate(
+        'UPDATE cashboxes SET current_balance=current_balance-800 WHERE id=?',
+        [1],
+      );
+      final cashCode = (await db.query(
+        "SELECT COALESCE(NULLIF(ledger_account_code,''),'1000') code FROM cashboxes WHERE id=?",
+        args: [1],
+      )).single['code'];
+      final cashAccountId = (await db.query(
+        'SELECT id FROM accounts WHERE code=? LIMIT 1',
+        args: [cashCode],
+      )).single['id'];
+      final expenseAccountId = (await db.query(
+        "SELECT id FROM accounts WHERE code='5030' LIMIT 1",
+      )).single['id'];
+      final legacyEntryId = await db.insert('journal_entries', {
+        'station_id': stationId,
+        'date': legacyDate.toIso8601String(),
+        'reference_type': 'expense',
+        'reference_id': legacyExpenseId,
+        'description': 'مصروف مشترك قديم للاختبار',
+        'status': 'posted',
+        'created_by': 1,
+        'created_at': legacyDate.toIso8601String(),
+      });
+      await db.insert('journal_lines', {
+        'journal_entry_id': legacyEntryId,
+        'account_id': expenseAccountId,
+        'debit': 800,
+        'credit': 0,
+        'memo': 'مصروف قديم',
+      });
+      await db.insert('journal_lines', {
+        'journal_entry_id': legacyEntryId,
+        'account_id': cashAccountId,
+        'debit': 0,
+        'credit': 800,
+        'memo': 'مصروف قديم',
+      });
+
+      expect(await svc.ensureSharedExpensePartnerAllocations(), 1);
+      expect(
+        (await accountNet('2200.P$firstPartnerId')) - firstBefore,
+        600,
+      );
+      expect(
+        (await accountNet('2200.P$secondPartnerId')) - secondBefore,
+        200,
+      );
+      expect(await svc.ensureSharedExpensePartnerAllocations(), 0);
+      await svc.cancelExpense(legacyExpenseId, 1, 'تنظيف اختبار المصروف القديم');
+      legacyExpenseId = null;
+      expect(await accountNet('2200.P$firstPartnerId'), firstBefore);
+      expect(await accountNet('2200.P$secondPartnerId'), secondBefore);
+      expect(await cashboxBalance(1), beforeCash);
     } finally {
       if (expenseId != null) {
         await svc.cancelExpense(expenseId, 1, 'تنظيف اختبار المصروف المشترك');
+      }
+      if (legacyExpenseId != null) {
+        await svc.cancelExpense(legacyExpenseId, 1, 'تنظيف اختبار المصروف القديم');
       }
       if (firstPartnerId != null) {
         await db.update('partners', {'active': 0}, 'id=?', [firstPartnerId]);
