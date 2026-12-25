@@ -1969,9 +1969,27 @@ class StationRepository {
         : "a.code=? AND jl.$partyColumn=?";
     final args = partyColumn == null ? [accountCode, legacyAccountCode, id] : [accountCode, id];
     final rows = await db.rawQuery('''
-      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name,pt.reference_type partner_tx_reference_type,pt.type partner_tx_type,pt.ownership_snapshot partner_ownership_snapshot,pt.notes partner_transaction_notes,CASE WHEN EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reference_type='reversal' AND rev.reference_id=je.id AND rev.status='posted') THEN 1 ELSE 0 END is_reversed
+      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name,pt.reference_type partner_tx_reference_type,pt.type partner_tx_type,pt.ownership_snapshot partner_ownership_snapshot,pt.notes partner_transaction_notes,original_je.reference_id original_partner_tx_id,
+        (SELECT rev_pt.type FROM partner_transactions rev_pt
+         WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
+           AND rev_pt.type='irrigation_reversal'
+           AND ((rev_pt.reference_type='irrigation_edit' AND rev_pt.reference_id=original_je.reference_id)
+             OR (rev_pt.reference_type='irrigation_cancel' AND rev_pt.reference_id=(
+               SELECT original_pt.reference_id FROM partner_transactions original_pt
+               WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id)))
+         ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_tx_type,
+        (SELECT rev_pt.notes FROM partner_transactions rev_pt
+         WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
+           AND rev_pt.type='irrigation_reversal'
+           AND ((rev_pt.reference_type='irrigation_edit' AND rev_pt.reference_id=original_je.reference_id)
+             OR (rev_pt.reference_type='irrigation_cancel' AND rev_pt.reference_id=(
+               SELECT original_pt.reference_id FROM partner_transactions original_pt
+               WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id)))
+         ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_notes,
+        CASE WHEN EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reference_type='reversal' AND rev.reference_id=je.id AND rev.status='posted') THEN 1 ELSE 0 END is_reversed
       FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id
       LEFT JOIN partner_transactions pt ON je.reference_type='partner' AND pt.id=je.reference_id
+      LEFT JOIN journal_entries original_je ON je.reference_type='reversal' AND original_je.id=je.reference_id
       LEFT JOIN payments p ON p.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
       LEFT JOIN expenses exp ON exp.id=je.reference_id AND je.reference_type IN ('expense','petty_expense')
       LEFT JOIN payment_methods pm ON pm.id=COALESCE(p.payment_method_id,exp.payment_method_id)
@@ -1987,10 +2005,18 @@ class StationRepository {
       final standaloneShare = ref == 'partner' && row['partner_tx_reference_type'] == 'standalone_share';
       final memo = '${row['memo'] ?? ''}'.trim();
       final partnerNote = '${row['partner_transaction_notes'] ?? ''}'.trim();
-      final partnerShareReversal = ref == 'partner' &&
-          row['partner_tx_type'] == 'irrigation_reversal' &&
-          (partnerNote.startsWith('عكس نصيب الشريك') ||
-           partnerNote.startsWith('عكس حصة الشريك السابقة'));
+      final reversalNote = '${row['partner_reversal_notes'] ?? ''}'.trim();
+      final isLinkedPartnerShareReversal =
+          ref == 'reversal' &&
+          row['partner_reversal_tx_type'] == 'irrigation_reversal' &&
+          (reversalNote.startsWith('عكس نصيب الشريك') ||
+           reversalNote.startsWith('عكس حصة الشريك السابقة'));
+      final partnerShareReversal =
+          (ref == 'partner' &&
+              row['partner_tx_type'] == 'irrigation_reversal' &&
+              (partnerNote.startsWith('عكس نصيب الشريك') ||
+               partnerNote.startsWith('عكس حصة الشريك السابقة'))) ||
+          isLinkedPartnerShareReversal;
       final type = partnerShareReversal
           ? 'irrigation_reversal'
           : switch(ref){'payment'=>'payment','worker_payment'=>'payment','worker'=>'accrual','partner'=>'share_accrual','worker_opening'||'partner_opening'=> priorDebt ? 'previous_receivable' : 'opening_balance',_=>ref};
