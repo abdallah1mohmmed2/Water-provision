@@ -308,7 +308,9 @@ void main() {
         debtId: debtId, amount: 45, notes: 'corrected beneficiary debt', userId: 1,
       );
       expect((await accounting.workerBalance(workerId))['balance'], -75);
-      expect((await accounting.partnerBalance(partnerId))['balance'], 0);
+      // The partner's cancelled previous debt nets to zero; independent
+      // shared expenses remain charged (30 expense + 4 diesel consumption).
+      expect((await accounting.partnerBalance(partnerId))['balance'], -34);
       // Correcting an original debt must keep it in the ordinary statement
       // as an amount ON the worker, not turn it into opening credit.
       final correctedRows = await StationRepository(db).workerTransactions(workerId);
