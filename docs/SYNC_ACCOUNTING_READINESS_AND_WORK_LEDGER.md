@@ -1483,3 +1483,12 @@ Files repaired: `server/lib/server.dart` (child projection operation), `server/t
 - **حدود:** هذه نسخة يدوية/on-demand؛ لا queue offline durable، ولا scheduler/WorkManager، ولا النسخ المركزي/Apps Script، ولا new-device recovery. الاستعادة مقيدة بهوية UUID الحالية والنوع، ولا يجوز إزالة هذا القيد قبل server-trusted station binding. كلمة المرور لا يمكن استعادتها إذا نسيها المستخدم.
 - **CI/Flutter Analyze/Tests/Release:** بانتظار نتائج Actions على SHA النهائي؛ لا ادعاء نجاح قبل ظهورها. OAuth/Drive الحقيقي وتجربة restore على Android غير متحققين حتى موافقة المستخدم واختبار الهاتف.
 - **SHA التطبيق/الاختبارات عند توثيق الدفعة:** سيُحدّث بعد استقرار commit ونتائج Actions. الحالة الحالية: implementation present, acceptance not verified.
+
+
+## 2026-12-26 — تخطيط PDF كشف حساب الشريك الفردي
+
+- النطاق: تحسين عرض PDF لكشف حساب الشريك الفردي فقط (partner_accounts)؛ لا تغيير للمصدر المالي أو الحسابات أو SQLite أو المزامنة أو بقية تقارير الأطراف.
+- SHA تنفيذ الكود: a5fc599a90a7c43b965c5f63e8725ee1f5a155da على feature/daily-expense-accrual؛ لا فرع جديد ولا دمج.
+- الملفات: lib/services/report_service.dart وlib/services/official_report_template.dart وlib/services/partner_statement_pdf_layout.dart، واختبارات test/partner_statement_pdf_layout_test.dart وtest/official_report_template_typography_test.dart، و.github/workflows/analyze.yml لإدراج اختبارات التخطيط في CI.
+- التغيير: البيان يحتفظ بوزن عرضه السابق 0.85؛ التاريخ ينخفض إلى 0.75؛ «له» و«عليه» 0.85 لكل منهما والرصيد التراكمي 0.95. بطاقات كشف الشريك تستخدم ارتفاع 42/48 نقطة بدل 60/76، مع تقليل الحشوات والفواصل وحجم نص البطاقة وصندوق القيمة لمنع overflow؛ المسافات حول مجموعة البطاقات أقل. القالب العام يحتفظ بسلوكه الافتراضي لبقية التقارير.
+- الاختبارات الجديدة تغطي ثبات وزن البيان، تقليل التاريخ، أوزان الأعمدة، وأبعاد البطاقات. Workflow Analyze رقم 51857679945 على SHA التنفيذ أعلاه كان in_progress عند هذا التوثيق؛ التحليل واختبارات CI غير متحققة نهائيًا حتى ظهور conclusion نهائي. لا ادعاء باختبار طباعة Android أو مراجعة PDF على جهاز فعلي.
