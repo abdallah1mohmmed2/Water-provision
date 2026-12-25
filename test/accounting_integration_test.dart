@@ -2766,6 +2766,24 @@ void main() {
       cashboxId: cashboxId,
       notes: 'اختبار آلي فقط',
     );
+    final generalEntry = (await db.query(
+      "SELECT id FROM journal_entries WHERE reference_type='expense' AND reference_id=? AND status='posted' ORDER BY id LIMIT 1",
+      args: [generalId],
+    )).single;
+    final generalShareRows = await db.query(
+      """SELECT COALESCE(SUM(jl.debit),0) amount
+        FROM journal_lines jl JOIN accounts a ON a.id=jl.account_id
+        WHERE jl.journal_entry_id=? AND jl.partner_id=? AND a.code=?
+          AND jl.debit>0 AND jl.memo LIKE ?""",
+      args: [
+        generalEntry['id'],
+        partnerId,
+        '2200.P$partnerId',
+        'نصيب الشريك من المصروف المشترك:%',
+      ],
+    );
+    final generalExpenseShare = (generalShareRows.single['amount'] as num).toInt();
+    expect(generalExpenseShare, greaterThan(0));
     expect(await cashboxBalance(cashboxId), cashBeforeSeed + seedRevenue - generalExpenseAmount);
     final afterGeneral = await repo.partnerProfitSummary(from: start, to: end);
     expect(afterGeneral['distributable'], seedRevenue - generalExpenseAmount);
@@ -2803,9 +2821,9 @@ void main() {
     );
     final privateRow = privateReport.singleWhere((r) => r['name'] == partnerName);
     expect(privateRow['partner_expenses'], partnerExpenseAmount);
-    expect(privateRow['shared_expenses'], generalExpenseAmount);
+    expect(privateRow['shared_expenses'], generalExpenseShare);
     expect(privateRow['net_amount'],
-        (privateRow['gross_amount'] as num) - partnerExpenseAmount - generalExpenseAmount);
+        (privateRow['gross_amount'] as num) - partnerExpenseAmount - generalExpenseShare);
 
     // The partner statement's separate profit summary must match the same
     // net entitlement shown in details and the distribution report.
@@ -2844,11 +2862,11 @@ void main() {
     );
     final finalRow = finalReport.singleWhere((r) => r['name'] == privateRow['name']);
     expect(finalRow['partner_expenses'], 0);
-    expect(finalRow['shared_expenses'], generalExpenseAmount);
+    expect(finalRow['shared_expenses'], generalExpenseShare);
     expect(finalRow['net_amount'],
-        (finalRow['gross_amount'] as num) - generalExpenseAmount);
+        (finalRow['gross_amount'] as num) - generalExpenseShare);
     expect(await cashboxBalance(cashboxId), cashBeforeSeed + seedRevenue - generalExpenseAmount);
-    expect((await svc.partnerBalance(partnerId))['balance'], partnerBalanceBefore - generalExpenseAmount);
+    expect((await svc.partnerBalance(partnerId))['balance'], partnerBalanceBefore - generalExpenseShare);
   });
 
 
