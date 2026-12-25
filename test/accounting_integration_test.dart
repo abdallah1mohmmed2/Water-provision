@@ -2814,7 +2814,10 @@ void main() {
     final statementProfit = statementRows.singleWhere(
       (row) => row['type'] == 'partner_profit_total',
     );
-    expect(statementProfit['signed_amount'], privateRow['net_amount']);
+    expect(statementProfit['net_amount'], privateRow['net_amount']);
+    expect(statementProfit['lah'], privateRow['net_amount']);
+    expect(statementProfit['alayh'], 0);
+    expect(statementProfit['signed_amount'], privateRow['gross_amount']);
 
     await svc.cancelExpense(partnerExpenseId, 1, 'إلغاء ضمن اختبار دورة المصروفات');
     expect(await cashboxBalance(cashboxId), cashBeforePrivate);
