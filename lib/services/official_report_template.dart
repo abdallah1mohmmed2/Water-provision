@@ -48,6 +48,8 @@ class OfficialReportTemplate {
   static const double standardTableFontSize = 11.5;
   static const double standardTableVerticalPadding = 6.0;
   static const bool standardLargeText = true;
+  static const double compactSummaryCardHeight = 42.0;
+  static const double compactLargeSummaryCardHeight = 48.0;
 
   static Future<pw.Font> _loadFont(String assetPath) async {
     final data = await rootBundle.load(assetPath);
@@ -78,6 +80,7 @@ class OfficialReportTemplate {
     bool printAfterGenerate = true,
     bool cardsOnly = false,
     bool largeText = standardLargeText,
+    bool compactSummaryCards = false,
   }) async {
     if (columns.isEmpty && !cardsOnly) {
       throw ArgumentError.value(columns, 'columns', 'يجب توفير عمود واحد على الأقل.');
@@ -208,7 +211,7 @@ class OfficialReportTemplate {
             boldFont: arabicBold,
             largeText: largeText,
           ),
-          pw.SizedBox(height: 14),
+          pw.SizedBox(height: compactSummaryCards ? 7 : 14),
           pw.Center(
             child: pw.Text(
               localizeCurrency(reportTitle),
@@ -220,10 +223,16 @@ class OfficialReportTemplate {
               ),
             ),
           ),
-          pw.SizedBox(height: 14),
+          pw.SizedBox(height: compactSummaryCards ? 7 : 14),
           if (localizedBoxes.isNotEmpty) ...[
-            _buildStatsGrid(localizedBoxes, arabicFont, arabicBold, largeText: largeText),
-            pw.SizedBox(height: 18),
+            _buildStatsGrid(
+              localizedBoxes,
+              arabicFont,
+              arabicBold,
+              largeText: largeText,
+              compactCards: compactSummaryCards,
+            ),
+            pw.SizedBox(height: compactSummaryCards ? 6 : 18),
           ],          if (!cardsOnly) _buildOfficialTable(
               columns: localizedColumns,
               rows: localizedRows.map((row) => _fitRow(row, localizedColumns.length)).toList(),
@@ -349,21 +358,26 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     pw.Font font,
     pw.Font boldFont, {
     required bool largeText,
+    required bool compactCards,
   }) {
     final widgets = <pw.Widget>[];
     for (var i = 0; i < boxes.length; i += 3) {
       final chunk = boxes.skip(i).take(3).toList();
       widgets.add(
         pw.Padding(
-          padding: const pw.EdgeInsets.only(bottom: 10),
+          padding: pw.EdgeInsets.only(bottom: compactCards ? 4 : 10),
           child: pw.Row(
             crossAxisAlignment: pw.CrossAxisAlignment.center,
             children: [
               for (var j = 0; j < 3; j++) ...[
-                if (j > 0) pw.SizedBox(width: 12),
+                if (j > 0) pw.SizedBox(width: compactCards ? 6 : 12),
                 pw.Expanded(
                   child: j < chunk.length
-                      ? _buildSingleStatCard(chunk[j], font, boldFont, largeText: largeText)
+                      ? _buildSingleStatCard(
+                          chunk[j], font, boldFont,
+                          largeText: largeText,
+                          compactCards: compactCards,
+                        )
                       : pw.SizedBox(),
                 ),
               ],
@@ -380,18 +394,21 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
     pw.Font font,
     pw.Font boldFont, {
     required bool largeText,
+    required bool compactCards,
   }) {
     final bgColor = data.isBlueTint ? blueCardBg : greyCardBg;
     final borderColor = data.isBlueTint ? blueBorder : greyBorder;
-    final cardHeight = data.isLarge ? 76.0 : 60.0;
+    final cardHeight = compactCards
+        ? (data.isLarge ? compactLargeSummaryCardHeight : compactSummaryCardHeight)
+        : (data.isLarge ? 76.0 : 60.0);
 
     return pw.Stack(
       children: [
         pw.Container(
           height: cardHeight,
           width: double.infinity,
-          margin: const pw.EdgeInsets.only(top: 5),
-          padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+          margin: pw.EdgeInsets.only(top: compactCards ? 3 : 5),
+          padding: pw.EdgeInsets.symmetric(horizontal: 6, vertical: compactCards ? 4 : 6),
           decoration: pw.BoxDecoration(
             color: bgColor,
             borderRadius: const pw.BorderRadius.all(pw.Radius.circular(8)),
@@ -411,14 +428,16 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   maxLines: 2,
                   style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                     font: boldFont,
-                    fontSize: largeText ? (data.isLarge ? 11 : 11.5) : (data.isLarge ? 10 : 10.5),
+                    fontSize: compactCards
+                        ? (data.isLarge ? 9.5 : 10)
+                        : (largeText ? (data.isLarge ? 11 : 11.5) : (data.isLarge ? 10 : 10.5)),
                     height: 1.15,
                   ),
                 ),
               ),
               pw.Container(
-                width: 82,
-                height: 22,
+                width: compactCards ? 76 : 82,
+                height: compactCards ? 17 : 22,
                 alignment: pw.Alignment.center,
                 decoration: pw.BoxDecoration(
                   color: innerBoxBg,
@@ -440,8 +459,8 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
           top: 0,
           right: data.isLarge ? 50 : 6,
           child: pw.Container(
-            width: 17,
-            height: 17,
+            width: compactCards ? 14 : 17,
+            height: compactCards ? 14 : 17,
             alignment: pw.Alignment.center,
             decoration: pw.BoxDecoration(
               color: bgColor,
@@ -450,7 +469,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
             ),
             child: pw.Text(
               data.number,
-              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: largeText ? 11 : 10),
+              style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], font: boldFont, fontSize: compactCards ? 8.5 : (largeText ? 11 : 10)),
             ),
           ),
         ),
