@@ -1338,7 +1338,7 @@ void main() {
 
   test('كشف الشريك يخفي عكس حصص السقايات من السطور مع إبقاء صافي الرصيد صحيحًا', () async {
     await useSolar6000();
-    await db.update('workers', {'active': 0}, 'id>?', [0]);
+    final previousPartnerStates = await db.query('SELECT id,active FROM partners');
     await db.update('partners', {'active': 0}, 'id>?', [0]);
     final repo = StationRepository(db);
     final partner = await repo.createPartner(
@@ -1376,6 +1376,9 @@ void main() {
     );
     expect((profitTotal['balance'] as num).round(),
         (await svc.partnerBalance(partner))['balance']);
+    for (final row in previousPartnerStates) {
+      await db.update('partners', {'active': row['active']}, 'id=?', [row['id']]);
+    }
   });
 
   test('كشف الشريك يستعيد الحركات القديمة إذا كان الأستاذ فارغًا', () async {
