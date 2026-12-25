@@ -871,6 +871,25 @@ class ReportService {
       summaryBoxes: summaryBoxes,
       columns: headers,
       rows: tableRows,
+      // Give the financial amount columns more room in the partner statement.
+      // Widths follow sourceHeaders order; the official template handles RTL.
+      columnWidthWeights: key == 'partner_accounts'
+          ? sourceHeaders.map((field) {
+              switch (field) {
+                case 'date':
+                  return 0.72;
+                case 'description':
+                  return 0.95;
+                case 'lah':
+                case 'alayh':
+                  return 1.25;
+                case 'balance':
+                  return 1.55;
+                default:
+                  return 1.0;
+              }
+            }).toList(growable: false)
+          : null,
       footerTotalRow: partnerClosing == null ? null : [
         for (final field in sourceHeaders)
           switch (field) {
