@@ -220,7 +220,11 @@ class SmartQueueService {
     final backup = (plan['backup'] as List<Map<String,Object?>>).asMap().entries.map(
       (entry) => '${entry.key + 1}. ${entry.value['party_name']}',
     ).join('\n');
-    return template
+    // Keep every planned name visible even when a customized template omits
+    // one of the list placeholders.
+    final hasMainPlaceholder = template.contains('{names}');
+    final hasBackupPlaceholder = template.contains('{backup}');
+    var rendered = template
         .replaceAll('{day}', _arabicWeekday(AppClock.now()))
         .replaceAll('{date}', _arabicDate(AppClock.now()))
         .replaceAll('{names}', main)
@@ -228,7 +232,19 @@ class SmartQueueService {
         .replaceAll('{backup}', backup)
         .split('\n')
         .where((line) => !line.contains('إجمالي الجدول:') && !line.contains('{total}'))
-        .join('\n');
+        .join('\n')
+        .trim();
+    if (!hasMainPlaceholder && main.isNotEmpty) {
+      rendered = [rendered, if (rendered.isNotEmpty) '', 'المسقّيون القادمون:', main]
+          .where((line) => line.isNotEmpty)
+          .join('\n');
+    }
+    if (!hasBackupPlaceholder && backup.isNotEmpty) {
+      rendered = [rendered, if (rendered.isNotEmpty) '', 'بقية الأسماء:', backup]
+          .where((line) => line.isNotEmpty)
+          .join('\n');
+    }
+    return rendered;
   }
 
   /// Move selected beneficiaries into the live circular queue atomically.
@@ -405,7 +421,9 @@ class SmartQueueService {
         main.add({'party_type':'pastoral','party_name':'الرعوي','last_minutes':pastoral,'position':main.length+1});
         minutes=540;
       }
-      backup.addAll(index<candidates.length?rows.skip(index).take(2):reserveTail);
+      // Every name not included in the primary plan must still be shown
+      // in WhatsApp, not silently dropped after the first two reserves.
+      backup.addAll(index<candidates.length?rows.skip(index):reserveTail);
     }
     return {'main':main,'backup':backup,'minutes':minutes,'pastoral':pastoral,'cap':cap};
   }
