@@ -2417,6 +2417,154 @@ class AccountingService {
     }
     return posted;
   }
+  /// يوزّع المصروف العام على الشركاء بحسب أوزان الملكية السارية في تاريخ المصروف.
+  /// القيد المقابل على 3200 يوازن تخفيض مستحقات الشركاء دون عكس المصروف التشغيلي.
+  Future<List<Map<String, Object?>>> _sharedExpenseAllocationLinesTx(
+    Transaction tx, {
+    required int amount,
+    required DateTime expenseDate,
+    required int stationId,
+    required String title,
+  }) async {
+    final dateText = expenseDate.toIso8601String();
+    final partners = await tx.rawQuery(
+      """SELECT p.*,
+        COALESCE(p.entitlement_start_date,(SELECT MIN(al.created_at)
+          FROM audit_logs al WHERE al.table_name='partners'
+            AND al.record_id=p.id AND al.operation='create'),?) eligible_from
+        FROM partners p
+        WHERE p.station_id=? AND p.active=1
+        ORDER BY p.id""",
+      [dateText, stationId],
+    );
+    final eligible = partners.where((partner) {
+      final eligibleFrom = DateTime.tryParse('${partner['eligible_from'] ?? ''}');
+      return eligibleFrom == null || !eligibleFrom.isAfter(expenseDate);
+    }).toList();
+    if (eligible.isEmpty) return const [];
+
+    final allocations = AccountingCalculations.partnerDistributionAmounts(
+      distributable: amount,
+      partners: eligible,
+    );
+    final equity = await _accountIdTx(tx, '3200');
+    final lines = <Map<String, Object?>>[];
+    for (final entry in allocations.entries) {
+      final partnerId = entry.key;
+      final share = entry.value;
+      if (share <= 0) continue;
+      final payable = await _partnerAccountIdTx(tx, partnerId);
+      final memo = 'نصيب الشريك من المصروف المشترك: $title';
+      lines.add({
+        'account_id': payable,
+        'partner_id': partnerId,
+        'debit': share,
+        'credit': 0,
+        'memo': memo,
+      });
+      lines.add({
+        'account_id': equity,
+        'partner_id': partnerId,
+        'debit': 0,
+        'credit': share,
+        'memo': memo,
+      });
+    }
+    return lines;
+  }
+
+  Future<bool> _hasPostedDistributionForExpenseTx(
+    Transaction tx, {
+    required int stationId,
+    required DateTime expenseDate,
+  }) async {
+    final rows = await tx.rawQuery(
+      """SELECT DISTINCT pt.notes FROM partner_transactions pt
+        JOIN partners p ON p.id=pt.partner_id
+        WHERE p.station_id=? AND pt.reference_type='profit_distribution'
+          AND pt.type='share_accrual'""",
+      [stationId],
+    );
+    for (final row in rows) {
+      final notes = '${row['notes'] ?? ''}';
+      const marker = 'P3D_RANGE:';
+      final index = notes.lastIndexOf(marker);
+      if (index < 0) continue;
+      final bounds = notes.substring(index + marker.length).split(':');
+      if (bounds.length != 2) continue;
+      final start = DateTime.tryParse(bounds[0]);
+      final end = DateTime.tryParse(bounds[1]);
+      if (start == null || end == null) continue;
+      if (!expenseDate.isBefore(start) && expenseDate.isBefore(end)) return true;
+    }
+    return false;
+  }
+
+  /// ترحيل آمن للمصروفات العامة القديمة التي لم تُحمّل على حسابات الشركاء.
+  /// لا يعيد تحميل فترة سبق توزيع أرباحها؛ فمصروفاتها كانت داخلة في التوزيع القديم.
+  /// يمكن استدعاؤه أكثر من مرة دون تكرار القيود.
+  Future<int> ensureSharedExpensePartnerAllocations() async {
+    final stationId = await currentStationId();
+    return database.transaction((tx) async {
+      final expenses = await tx.query(
+        'expenses',
+        where: "station_id=? AND status='posted' AND partner_id IS NULL AND worker_id IS NULL AND beneficiary_id IS NULL",
+        whereArgs: [stationId],
+        orderBy: 'date ASC,id ASC',
+      );
+      var posted = 0;
+      for (final expense in expenses) {
+        final expenseId = (expense['id'] as num).toInt();
+        final expenseDate = DateTime.parse('${expense['date']}');
+        if (await _hasPostedDistributionForExpenseTx(
+          tx, stationId: stationId, expenseDate: expenseDate,
+        )) {
+          continue;
+        }
+        final existing = await tx.rawQuery(
+          """SELECT 1 FROM journal_entries je
+            JOIN journal_lines jl ON jl.journal_entry_id=je.id
+            JOIN accounts a ON a.id=jl.account_id
+            WHERE je.station_id=? AND je.reference_type='expense'
+              AND je.reference_id=? AND je.status='posted'
+              AND jl.partner_id IS NOT NULL AND a.code LIKE '2200.P%'
+              AND jl.debit>0 LIMIT 1""",
+          [stationId, expenseId],
+        );
+        if (existing.isNotEmpty) continue;
+        final amount = (expense['amount'] as num).round();
+        final lines = await _sharedExpenseAllocationLinesTx(
+          tx,
+          amount: amount,
+          expenseDate: expenseDate,
+          stationId: stationId,
+          title: '${expense['title'] ?? 'مصروف عام'}',
+        );
+        if (lines.isEmpty) continue;
+
+        var postingDate = expenseDate;
+        try {
+          await _assertPeriodOpen(tx, postingDate, stationId: stationId);
+        } on StateError {
+          // لا نعيد فتح فترة مقفلة؛ نثبت التسوية في أول وقت متاح (الآن).
+          postingDate = AppClock.now();
+          await _assertPeriodOpen(tx, postingDate, stationId: stationId);
+        }
+        await _entry(
+          tx,
+          description: 'تحميل حصص الشركاء من المصروف المشترك رقم $expenseId',
+          referenceType: 'expense',
+          referenceId: expenseId,
+          lines: lines,
+          date: postingDate,
+          stationId: stationId,
+        );
+        posted++;
+      }
+      return posted;
+    }, captureSync: false);
+  }
+
   Future<int> addExpense({
     required String category,
     required String title,
@@ -2540,23 +2688,36 @@ class AccountingService {
         : beneficiaryId != null
         ? await _accountIdTx(tx, '1200')
         : await _accountIdTx(tx, expenseAccountCode);
+    final entryLines = <Map<String, Object?>>[
+      {
+        'account_id': debitAccount,
+        if (partnerId != null) 'partner_id': partnerId,
+        if (beneficiaryId != null) 'beneficiary_id': beneficiaryId,
+        'debit': amount,
+        'credit': 0,
+      },
+      {'account_id': cash, 'debit': 0, 'credit': amount},
+    ];
+    // المصروف العام يُحمّل على الشركاء بحسب الملكية؛ المصروف الشخصي
+    // يبقى محملاً على الشريك/العامل/المستفيد المحدد فقط.
+    if (partnerId == null && workerId == null && beneficiaryId == null) {
+      entryLines.addAll(await _sharedExpenseAllocationLinesTx(
+        tx,
+        amount: amount,
+        expenseDate: date,
+        stationId: stationId,
+        title: title,
+      ));
+    }
     await _entry(
       tx,
       description: partnerId == null ? title : '$title (مصروف خاص بالشريك)',
       referenceType: 'expense',
       referenceId: id,
-      lines: [
-        {
-          'account_id': debitAccount,
-          if (partnerId != null) 'partner_id': partnerId,
-          if (beneficiaryId != null) 'beneficiary_id': beneficiaryId,
-          'debit': amount,
-          'credit': 0,
-        },
-        {'account_id': cash, 'debit': 0, 'credit': amount},
-      ],
+      lines: entryLines,
       userId: userId,
       date: date,
+      stationId: stationId,
     );
     if (afterPosting != null) await afterPosting(tx, id);
     return id;
@@ -3337,10 +3498,6 @@ class AccountingService {
           "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
           args,
         );
-        final expenses = await sum(
-          "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
-          args,
-        );
         final wages = await sum(
           "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
           args,
@@ -3351,7 +3508,9 @@ class AccountingService {
         );
         final distributable = AccountingCalculations.distributableProfit(
           totalRevenue: revenue - difference,
-          generalExpenses: expenses,
+          // المصروفات العامة تُحمّل منفصلة على حسابات الشركاء؛ لا نخصمها
+          // هنا مرة ثانية من وعاء الأرباح الذي ستُخصم منه حصصهم.
+          generalExpenses: 0,
           workerEntitlements: wages,
         );
         if (distributable <= 0) continue;
@@ -3425,10 +3584,6 @@ class AccountingService {
           "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
           segmentArgs,
         );
-        final expenses = await totalFor(
-          "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
-          segmentArgs,
-        );
         final wages = await totalFor(
           "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
           segmentArgs,
@@ -3439,7 +3594,7 @@ class AccountingService {
         );
         final segmentProfit = AccountingCalculations.distributableProfit(
           totalRevenue: revenue - workDifference,
-          generalExpenses: expenses,
+          generalExpenses: 0,
           workerEntitlements: wages,
         );
         profit += segmentProfit;
@@ -3466,10 +3621,6 @@ class AccountingService {
         "SELECT COALESCE(SUM(CASE WHEN a.type='revenue' THEN jl.credit-jl.debit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
         args,
       );
-      final periodExpenses = await totalFor(
-        "SELECT COALESCE(SUM(CASE WHEN a.type='expense' AND a.code NOT IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
-        args,
-      );
       final periodWages = await totalFor(
         "SELECT COALESCE(SUM(CASE WHEN a.code IN ('5000','5040','5050') THEN jl.debit-jl.credit ELSE 0 END),0) n FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id JOIN accounts a ON a.id=jl.account_id WHERE je.station_id=? AND je.status='posted' AND COALESCE(je.reference_type,'') NOT IN ('year_close','year_close_reversal') AND je.date>=? AND je.date<?",
         args,
@@ -3480,7 +3631,8 @@ class AccountingService {
       );
       profit = AccountingCalculations.distributableProfit(
         totalRevenue: periodRevenue - periodWorkDifference,
-        generalExpenses: periodExpenses,
+        // المصروفات العامة تُرحّل كخصم مستقل على حساب كل شريك.
+        generalExpenses: 0,
         workerEntitlements: periodWages,
       );
 
