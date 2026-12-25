@@ -1930,6 +1930,9 @@ class StationRepository {
       };
       running += signed;
       final note = '${row['notes'] ?? ''}'.trim();
+      final partnerShareReversal = type == 'irrigation_reversal' &&
+          (note.startsWith('عكس نصيب الشريك') ||
+           note.startsWith('عكس حصة الشريك السابقة'));
       rows.add({
         ...row,
         'journal_entry_id': null,
@@ -1951,6 +1954,7 @@ class StationRepository {
         },
         'amount': signed.abs(),
         'signed_amount': signed,
+        'partner_share_reversal': partnerShareReversal,
         'balance': running,
         'lah': signed > 0 ? signed : 0,
         'alayh': signed < 0 ? -signed : 0,
@@ -1965,7 +1969,7 @@ class StationRepository {
         : "a.code=? AND jl.$partyColumn=?";
     final args = partyColumn == null ? [accountCode, legacyAccountCode, id] : [accountCode, id];
     final rows = await db.rawQuery('''
-      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name,pt.reference_type partner_tx_reference_type,pt.ownership_snapshot partner_ownership_snapshot,pt.notes partner_transaction_notes,CASE WHEN EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reference_type='reversal' AND rev.reference_id=je.id AND rev.status='posted') THEN 1 ELSE 0 END is_reversed
+      SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name,pt.reference_type partner_tx_reference_type,pt.type partner_tx_type,pt.ownership_snapshot partner_ownership_snapshot,pt.notes partner_transaction_notes,CASE WHEN EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reference_type='reversal' AND rev.reference_id=je.id AND rev.status='posted') THEN 1 ELSE 0 END is_reversed
       FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id
       LEFT JOIN partner_transactions pt ON je.reference_type='partner' AND pt.id=je.reference_id
       LEFT JOIN payments p ON p.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
@@ -1981,7 +1985,13 @@ class StationRepository {
       final priorDebt = originalDescription.startsWith('مديونية سابقة على ') ||
           correctedDebt;
       final standaloneShare = ref == 'partner' && row['partner_tx_reference_type'] == 'standalone_share';
-      final type=switch(ref){'payment'=>'payment','worker_payment'=>'payment','worker'=>'accrual','partner'=>'share_accrual','worker_opening'||'partner_opening'=> priorDebt ? 'previous_receivable' : 'opening_balance',_=>ref};
+      final partnerShareReversal = ref == 'partner' &&
+          row['partner_tx_type'] == 'irrigation_reversal' &&
+          (partnerNote.startsWith('عكس نصيب الشريك') ||
+           partnerNote.startsWith('عكس حصة الشريك السابقة'));
+      final type = partnerShareReversal
+          ? 'irrigation_reversal'
+          : switch(ref){'payment'=>'payment','worker_payment'=>'payment','worker'=>'accrual','partner'=>'share_accrual','worker_opening'||'partner_opening'=> priorDebt ? 'previous_receivable' : 'opening_balance',_=>ref};
       final memo = '${row['memo'] ?? ''}'.trim();
       final partnerNote = '${row['partner_transaction_notes'] ?? ''}'.trim();
       final baseDescription = type == 'previous_receivable'
@@ -1989,7 +1999,7 @@ class StationRepository {
           : '${row['memo'] ?? row['description'] ?? ''}';
       final methodName = '${row['payment_method_name'] ?? ''}'.trim();
       final description = methodName.isEmpty ? baseDescription : '$baseDescription — طريقة الدفع: $methodName';
-      out.add({...row,'type':type,'standalone_share':standaloneShare,'partner_ownership_snapshot':row['partner_ownership_snapshot'],'amount':signed.abs(),'signed_amount':signed,'description':standaloneShare && partnerNote.isNotEmpty ? partnerNote : description,'notes':standaloneShare ? partnerNote : memo,'balance':running,'lah':signed>0?signed:0,'alayh':signed<0?-signed:0});
+      out.add({...row,'type':type,'standalone_share':standaloneShare,'partner_ownership_snapshot':row['partner_ownership_snapshot'],'amount':signed.abs(),'signed_amount':signed,'description':standaloneShare && partnerNote.isNotEmpty ? partnerNote : description,'notes':standaloneShare ? partnerNote : memo,'partner_share_reversal':partnerShareReversal,'balance':running,'lah':signed>0?signed:0,'alayh':signed<0?-signed:0});
     }
     return out.reversed.toList();
   }
@@ -4464,6 +4474,7 @@ class StationRepository {
                 .firstOrNull) ?? 0;
 
             rows.addAll(periodTransactions.where((row) =>
+              row['partner_share_reversal'] != true &&
               (row['type'] != 'share_accrual' || row['standalone_share'] == true || row['reference_type'] == 'standalone_share') &&
               row['type'] != 'irrigation_profit'
             ).map((row) => {
@@ -4568,8 +4579,9 @@ class StationRepository {
                 .compareTo((a['journal_line_id'] as num?) ?? 0);
           });
           rows.addAll(profitSummaryRows);
-          // Reversal movements remain in the underlying ledger and balance math, but are not listed as separate report rows.
-          return rows.where((row) => !('${row['type'] ?? ''}'.contains('reversal'))).toList();
+          // Share reversals remain in the underlying ledger solely to net cancelled accruals;
+          // they are excluded from visible statement rows. Other genuine reversal types stay visible.
+          return rows.where((row) => row['partner_share_reversal'] != true).toList();
         }
       case 'partner_profit_distribution':
         {
