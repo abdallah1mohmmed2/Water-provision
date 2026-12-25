@@ -2524,6 +2524,19 @@ class AccountingService {
               SELECT 1 FROM journal_entries reversed
               WHERE reversed.reference_type='reversal'
                 AND reversed.reference_id=je.id AND reversed.status='posted')
+            AND NOT EXISTS(
+              SELECT 1 FROM journal_entries allocated
+              JOIN journal_lines allocated_line
+                ON allocated_line.journal_entry_id=allocated.id
+              JOIN accounts allocated_account
+                ON allocated_account.id=allocated_line.account_id
+              WHERE allocated.station_id=je.station_id
+                AND allocated.reference_type=je.reference_type
+                AND allocated.reference_id=je.reference_id
+                AND allocated.status='posted'
+                AND allocated_line.partner_id IS NOT NULL
+                AND allocated_account.code LIKE '2200.P%'
+                AND allocated_line.debit>0)
           GROUP BY je.id
           HAVING COALESCE(SUM(jl.debit-jl.credit),0)>0
           ORDER BY je.date ASC,je.id ASC""",
@@ -2567,7 +2580,12 @@ class AccountingService {
         } on StateError {
           // لا نعيد فتح فترة مقفلة؛ نثبت التسوية في التاريخ الحالي المفتوح.
           postingDate = AppClock.now();
-          await _assertPeriodOpen(tx, postingDate, stationId: stationId);
+          try {
+            await _assertPeriodOpen(tx, postingDate, stationId: stationId);
+          } on StateError {
+            // إذا كانت الفترة الحالية مقفلة أيضًا، نؤجل هذا التحميل ولا نعطل عرض الحساب.
+            continue;
+          }
         }
         await _entry(
           tx,
