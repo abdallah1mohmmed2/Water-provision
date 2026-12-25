@@ -871,12 +871,14 @@ void main() {
       'ownership_mode': 'shares',
       'shares_count': 1,
       'active': 1,
+      'entitlement_start_date': start.toIso8601String(),
     });
     final p2 = await db.insert('partners', {
       'name': 'شريك اختبار إعادة الاحتساب ب',
       'ownership_mode': 'shares',
       'shares_count': 1,
       'active': 1,
+      'entitlement_start_date': start.toIso8601String(),
     });
 
     final id = await svc.recordIrrigation(
