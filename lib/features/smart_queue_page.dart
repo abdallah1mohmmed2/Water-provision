@@ -225,7 +225,7 @@ class SmartQueueService {
         .replaceAll('{names}', main)
         .replaceAll('{total}', '')
         .replaceAll('{backup}', '')
-        .replaceAll(RegExp(r'(?m)^\\s*الاحتياط\\s*:?\\s*\\n?'), '')
+        .replaceAll(RegExp(r'(?m)^\s*الاحتياط\s*:?\s*\n?'), '')
         .split('\n')
         .where((line) => !line.contains('إجمالي الجدول:') && !line.contains('{total}'))
         .join('\n')
