@@ -1400,27 +1400,91 @@ class SaqiaServer {
       final amount = (expense['amount'] as num).toInt();
       final cashboxId = (expense['cashbox_id'] as num?)?.toInt();
       if (cashboxId == null) throw StateError('الصندوق الأصلي للمصروف غير محدد');
-      final original = db.select("SELECT id FROM journal_entries WHERE station_id=? AND reference_type='expense' AND reference_id=? AND status='posted' ORDER BY id",[station,id]);
-      if (original.length != 1) throw StateError('يجب وجود قيد أصلي واحد مرحّل للمصروف');
-      final originalId = (original.single['id'] as num).toInt();
-      final lines = db.select('SELECT account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo FROM journal_lines WHERE journal_entry_id=? ORDER BY id',[originalId]);
-      final debit = lines.fold<int>(0,(int sum,line)=>sum+(line['debit'] as num).toInt());
-      final credit = lines.fold<int>(0,(int sum,line)=>sum+(line['credit'] as num).toInt());
+      final original = db.select(
+        "SELECT id,description FROM journal_entries WHERE station_id=? AND reference_type='expense' AND reference_id=? AND status='posted' ORDER BY id",
+        [station,id],
+      );
+      if (original.isEmpty) throw StateError('لا يوجد قيد أصلي مرحّل للمصروف');
       final cashAccountId = _accountId(_syncCashboxLedgerCode(station,cashboxId));
-      final cashLineValid = lines.any((line) => (line['account_id'] as num).toInt()==cashAccountId &&
-          (line['debit'] as num).toInt()==0 && (line['credit'] as num).toInt()==amount);
-      final expenseLineValid = lines.any((line) => (line['debit'] as num).toInt()==amount &&
-          (line['credit'] as num).toInt()==0);
-      if (lines.length != 2 || debit != amount || credit != amount || !cashLineValid || !expenseLineValid ||
-          db.select("SELECT 1 FROM journal_entries WHERE reference_type='reversal' AND reference_id=? LIMIT 1",[originalId]).isNotEmpty) {
-        throw StateError('القيد الأصلي غير متوازن أو لا يطابق حساب الصندوق وقيمة المصروف أو سبق عكسه');
+      final partnerId = (expense['partner_id'] as num?)?.toInt();
+      final category = (expense['category'] ?? 'other').toString();
+      final expenseCode = switch(category) {
+        'workers' => '5000',
+        'partners' => '5030',
+        'fuel' || 'diesel' => '5010',
+        'oil' || 'grease' => '5020',
+        'maintenance' || 'parts' => '5030',
+        _ => '5030',
+      };
+      final expectedDebitAccount = partnerId == null
+          ? _accountId(expenseCode)
+          : _syncPartnerAccountId(partnerId);
+      var totalDebit = 0;
+      var totalCredit = 0;
+      var cashLineCount = 0;
+      var expenseLineCount = 0;
+      final originalLines = <({int id, String description, List<Map<String,Object?>> lines})>[];
+      for (final originalRow in original) {
+        final originalId = (originalRow['id'] as num).toInt();
+        if (db.select(
+          "SELECT 1 FROM journal_entries WHERE reference_type='reversal' AND reference_id=? LIMIT 1",
+          [originalId],
+        ).isNotEmpty) {
+          throw StateError('سبق عكس أحد قيود المصروف');
+        }
+        final lines = db.select(
+          'SELECT account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo FROM journal_lines WHERE journal_entry_id=? ORDER BY id',
+          [originalId],
+        ).map((line) => <String,Object?>{
+          'account_id':line['account_id'],
+          'beneficiary_id':line['beneficiary_id'],
+          'worker_id':line['worker_id'],
+          'partner_id':line['partner_id'],
+          'debit':line['debit'],
+          'credit':line['credit'],
+          'memo':line['memo'],
+        }).toList();
+        if (lines.isEmpty) throw StateError('أحد قيود المصروف لا يحتوي أسطرًا');
+        for (final line in lines) {
+          final lineDebit = (line['debit'] as num).toInt();
+          final lineCredit = (line['credit'] as num).toInt();
+          totalDebit += lineDebit;
+          totalCredit += lineCredit;
+          final accountId = (line['account_id'] as num).toInt();
+          if (accountId == cashAccountId && lineDebit == 0 && lineCredit == amount) {
+            cashLineCount++;
+          }
+          if (accountId == expectedDebitAccount && lineDebit == amount && lineCredit == 0) {
+            expenseLineCount++;
+          }
+        }
+        originalLines.add((
+          id: originalId,
+          description: (originalRow['description'] ?? '').toString(),
+          lines: lines,
+        ));
+      }
+      if (totalDebit != totalCredit || totalDebit < amount ||
+          cashLineCount != 1 || expenseLineCount != 1) {
+        throw StateError('قيود المصروف غير متوازنة أو لا تطابق حساب الصندوق وقيمة المصروف');
       }
       db.execute('UPDATE cashboxes SET current_balance=current_balance+? WHERE id=? AND station_id=?',[amount,cashboxId,station]);
       if ((db.select('SELECT changes() AS n').first['n'] as num).toInt()!=1) throw StateError('تعذر رد مبلغ المصروف إلى الصندوق');
-      db.execute("INSERT INTO journal_entries(station_id,date,reference_type,reference_id,description,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)",[station,cancelledAt.toIso8601String(),'reversal',originalId,'عكس مصروف رقم $id: $reason','posted',userId,now]);
-      final reversalId = db.lastInsertRowId;
-      for (final line in lines) {
-        db.execute('INSERT INTO journal_lines(journal_entry_id,account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo) VALUES(?,?,?,?,?,?,?,?)',[reversalId,line['account_id'],line['beneficiary_id'],line['worker_id'],line['partner_id'],line['credit'],line['debit'],'عكس: ${line['memo'] ?? ''}']);
+      for (final originalEntry in originalLines) {
+        db.execute(
+          "INSERT INTO journal_entries(station_id,date,reference_type,reference_id,description,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)",
+          [station,cancelledAt.toIso8601String(),'reversal',originalEntry.id,
+            'عكس قيد رقم ${originalEntry.id}: ${originalEntry.description} — $reason',
+            'posted',userId,now],
+        );
+        final reversalId = db.lastInsertRowId;
+        for (final line in originalEntry.lines) {
+          db.execute(
+            'INSERT INTO journal_lines(journal_entry_id,account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo) VALUES(?,?,?,?,?,?,?,?)',
+            [reversalId,line['account_id'],line['beneficiary_id'],line['worker_id'],
+              line['partner_id'],line['credit'],line['debit'],'عكس: ${line['memo'] ?? ''}'],
+          );
+        }
       }
       db.execute("UPDATE expenses SET status='cancelled',cancelled_at=?,cancel_reason=? WHERE id=? AND station_id=? AND status='posted'",[cancelledAt.toIso8601String(),reason,id,station]);
       if ((db.select('SELECT changes() AS n').first['n'] as num).toInt()!=1) throw StateError('تعذر تثبيت إلغاء المصروف');
@@ -1544,7 +1608,20 @@ class SaqiaServer {
     final expenseCode = switch(category) {'workers' => '5000', 'partners' => '5030', 'fuel' || 'diesel' => '5010', 'oil' || 'grease' => '5020', 'maintenance' || 'parts' => '5030', _ => '5030'};
     final debitAccount = partnerId == null ? _accountId(expenseCode) : _syncPartnerAccountId(partnerId);
     final cashAccount = _accountId(_syncCashboxLedgerCode(station,cashboxId));
-    _journal(description:partnerId == null ? title : title + ' (مصروف خاص بالشريك)',referenceType:'expense',referenceId:expenseId,userId:userId,date:date,lines:[{'account_id':debitAccount,'partner_id':partnerId,'debit':amount,'credit':0},{'account_id':cashAccount,'debit':0,'credit':amount}]);
+    final journalLines = <Map<String, Object?>>[
+      {'account_id':debitAccount,'partner_id':partnerId,'debit':amount,'credit':0},
+      {'account_id':cashAccount,'debit':0,'credit':amount},
+    ];
+    if (partnerId == null && workerId == null && beneficiaryId == null) {
+      journalLines.addAll(_sharedExpenseAllocationLines(
+        station:station, amount:amount, expenseDate:date, title:title,
+      ));
+    }
+    _journal(
+      description:partnerId == null ? title : title + ' (مصروف خاص بالشريك)',
+      referenceType:'expense',referenceId:expenseId,userId:userId,date:date,
+      lines:journalLines,
+    );
     db.execute("INSERT INTO sync_entity_links(station_id,entity_type,global_id,local_id,created_at) VALUES(?,'expenses',?,?,?)",[station,globalId,expenseId,now]);
   }
 
