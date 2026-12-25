@@ -429,7 +429,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
                   style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
                     font: boldFont,
                     fontSize: compactCards
-                        ? (data.isLarge ? 9.5 : 10)
+                        ? (data.isLarge ? 8.5 : 9)
                         : (largeText ? (data.isLarge ? 11 : 11.5) : (data.isLarge ? 10 : 10.5)),
                     height: 1.15,
                   ),
@@ -437,7 +437,7 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
               ),
               pw.Container(
                 width: compactCards ? 76 : 82,
-                height: compactCards ? 17 : 22,
+                height: compactCards ? 14 : 22,
                 alignment: pw.Alignment.center,
                 decoration: pw.BoxDecoration(
                   color: innerBoxBg,
