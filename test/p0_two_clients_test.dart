@@ -544,7 +544,9 @@ void main() {
         final peerBalance = type == 'worker'
             ? await AccountingService(db).workerBalance(party['id'] as int)
             : await AccountingService(db).partnerBalance(party['id'] as int);
-        expect(peerBalance['balance'], type == 'worker' ? -75 : -34);
+        // The general expense was cancelled before the peer snapshot; only
+        // the independent diesel consumption (4) remains on the partner.
+        expect(peerBalance['balance'], type == 'worker' ? -75 : -4);
         final journal = (await db.query(
           'journal_entries',
           where: 'id=?',
