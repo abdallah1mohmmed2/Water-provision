@@ -1193,20 +1193,24 @@ class SaqiaServer {
     required DateTime expenseDate,
     required String title,
   }) {
+    final eligibleFromSql = _hasTable('audit_logs')
+        ? """COALESCE(p.entitlement_start_date,(SELECT MIN(al.created_at)
+            FROM audit_logs al WHERE al.table_name='partners'
+              AND al.record_id=p.id AND al.operation='create'),?)"""
+        : 'COALESCE(p.entitlement_start_date,?)';
     final partners = db.select(
-      """SELECT id,ownership_mode,ownership_percentage,shares_count,entitlement_start_date
-        FROM partners WHERE station_id=? AND active=1 ORDER BY id""",
-      [station],
+      """SELECT p.id,p.ownership_mode,p.ownership_percentage,p.shares_count,
+          $eligibleFromSql eligible_from
+        FROM partners p WHERE p.station_id=? AND p.active=1 ORDER BY p.id""",
+      [expenseDate.toIso8601String(),station],
     ).map((row) => <String, Object?>{
       'id': row['id'],
       'ownership_mode': row['ownership_mode'],
       'ownership_percentage': row['ownership_percentage'],
       'shares_count': row['shares_count'],
-      'entitlement_start_date': row['entitlement_start_date'],
+      'eligible_from': row['eligible_from'],
     }).where((partner) {
-      final start = DateTime.tryParse(
-        '${partner['entitlement_start_date'] ?? ''}',
-      );
+      final start = DateTime.tryParse('${partner['eligible_from'] ?? ''}');
       return start == null || !start.isAfter(expenseDate);
     }).toList();
     if (partners.isEmpty) return const [];
