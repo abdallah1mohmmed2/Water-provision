@@ -167,6 +167,7 @@ void main() {
         'name': 'P0 partner',
         'ownership_mode': 'shares',
         'shares_count': 1,
+        'entitlement_start_date': now.toIso8601String(),
       });
       final secondBox = await accounting.createCashbox(
         name: 'P0 second box',
@@ -542,7 +543,7 @@ void main() {
         final peerBalance = type == 'worker'
             ? await AccountingService(db).workerBalance(party['id'] as int)
             : await AccountingService(db).partnerBalance(party['id'] as int);
-        expect(peerBalance['balance'], type == 'worker' ? -75 : 0);
+        expect(peerBalance['balance'], type == 'worker' ? -75 : -34);
         final journal = (await db.query(
           'journal_entries',
           where: 'id=?',
