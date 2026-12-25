@@ -8,10 +8,10 @@ void main() {
       const key = MessageTemplateService.smartQueueKey;
       final template = MessageTemplateService.defaultFor(key);
       expect(MessageTemplateService.defaults, contains(key));
-      expect(MessageTemplateService.availableFields(key), ['day', 'date', 'names', 'backup']);
+      expect(MessageTemplateService.availableFields(key), ['day', 'date', 'names']);
       expect(template, contains('{names}'));
       expect(template, isNot(contains('{total}')));
-      expect(template, contains('{backup}'));
+      expect(template, isNot(contains('{backup}')));
       final preview = MessageTemplateService.preview(template, key: key);
       expect(preview, contains('كشف ترتيب الدور ليوم الثلاثاء الموافق 22/12/2026'));
       expect(preview, contains('أحمد محمد'));
