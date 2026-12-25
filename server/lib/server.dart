@@ -1561,13 +1561,13 @@ class SaqiaServer {
     final beneficiaryRef = payload['beneficiary_id'];
     final workerRef = payload['worker_id'];
     final partnerRef = payload['partner_id'];
-    if (beneficiaryRef is num && beneficiaryRef.toInt() > 0) {
+    if (beneficiaryRef != null && !(beneficiaryRef is num && beneficiaryRef.toInt() <= 0)) {
       beneficiaryId = _resolveSyncReference(station:station,entityType:'beneficiaries',column:'beneficiary_id',references:refs);
     }
-    if (workerRef is num && workerRef.toInt() > 0) {
+    if (workerRef != null && !(workerRef is num && workerRef.toInt() <= 0)) {
       workerId = _resolveSyncReference(station:station,entityType:'workers',column:'worker_id',references:refs);
     }
-    if (partnerRef is num && partnerRef.toInt() > 0) {
+    if (partnerRef != null && !(partnerRef is num && partnerRef.toInt() <= 0)) {
       partnerId = _resolveSyncReference(station:station,entityType:'partners',column:'partner_id',references:refs);
     }
     int? categoryId;
