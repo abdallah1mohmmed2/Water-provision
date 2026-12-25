@@ -1346,10 +1346,8 @@ void main() {
       mode: 'shares',
       shares: 1,
     );
-    await db.update('partners', {'active': 0}, 'id=?', [partner]);
-
     final start = DateTime(2099, 3, 4, 8);
-    final irrigationId = await irrigationFor(partnerId: partner, start: start);
+    final irrigationId = await irrigationFor(start: start);
     await svc.updateIrrigationBasic(
       id: irrigationId,
       start: start,
