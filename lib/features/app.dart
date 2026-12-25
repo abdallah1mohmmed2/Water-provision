@@ -12454,21 +12454,15 @@ class _WorkersState extends State<WorkersPage> {
                                           ),
                                           const SizedBox(height: 8),
                                           Text(
-                                            'رصيد الحساب: ${AccountingCalculations.partyDueLabel((x['balance'] as num?)?.round() ?? 0)}',
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.w900,
-                                              color: ((x['balance'] as num?)?.round() ?? 0) < 0
-                                                  ? SaqiaTheme.reportError
-                                                  : _green,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 5),
-                                          Text(
-                                            'صافي الأرباح بعد المصروفات: ${money(x['net_profit'])}',
-                                            style: TextStyle(
-                                              fontWeight: FontWeight.w800,
-                                              color: Theme.of(c).colorScheme.primary,
-                                            ),
+                                            AccountingCalculations.partyDueLabel(
+  ((x['balance'] as num?)?.round() ?? 0),
+),
+style: TextStyle(
+  fontWeight: FontWeight.w900,
+  color: ((x['balance'] as num?)?.round() ?? 0) < 0
+      ? SaqiaTheme.reportError
+      : _green,
+),
                                           ),
                                           _partyActivityAge(context, 'الأيام منذ آخر سقاية من المنظومة', x['last_irrigation_date']),
                                           const SizedBox(height: 12),
