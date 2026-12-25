@@ -2506,16 +2506,35 @@ class AccountingService {
   Future<int> ensureSharedExpensePartnerAllocations() async {
     final stationId = await currentStationId();
     return database.transaction((tx) async {
-      final expenses = await tx.query(
-        'expenses',
-        where: "station_id=? AND status='posted' AND partner_id IS NULL AND worker_id IS NULL AND beneficiary_id IS NULL",
-        whereArgs: [stationId],
-        orderBy: 'date ASC,id ASC',
+      // التقط كل مصروف تشغيلي عام من دفتر الأستاذ، وليس شاشة المصروفات فقط
+      // (مثل استهلاك الديزل)، مع استبعاد أجور العمال وعكوس القيود.
+      final sources = await tx.rawQuery(
+        """SELECT je.id,je.reference_type,je.reference_id,je.date,je.description,
+            COALESCE(SUM(jl.debit-jl.credit),0) amount
+          FROM journal_entries je
+          JOIN journal_lines jl ON jl.journal_entry_id=je.id
+          JOIN accounts a ON a.id=jl.account_id
+          WHERE je.station_id=? AND je.status='posted'
+            AND COALESCE(je.reference_type,'') NOT IN
+              ('year_close','year_close_reversal','reversal')
+            AND a.type='expense' AND a.code NOT IN ('5000','5040','5050')
+            AND (je.reference_type!='expense' OR EXISTS(
+              SELECT 1 FROM expenses e WHERE e.id=je.reference_id AND e.status='posted'))
+            AND NOT EXISTS(
+              SELECT 1 FROM journal_entries reversed
+              WHERE reversed.reference_type='reversal'
+                AND reversed.reference_id=je.id AND reversed.status='posted')
+          GROUP BY je.id
+          HAVING COALESCE(SUM(jl.debit-jl.credit),0)>0
+          ORDER BY je.date ASC,je.id ASC""",
+        [stationId],
       );
       var posted = 0;
-      for (final expense in expenses) {
-        final expenseId = (expense['id'] as num).toInt();
-        final expenseDate = DateTime.parse('${expense['date']}');
+      for (final source in sources) {
+        final referenceType = '${source['reference_type'] ?? ''}';
+        final referenceId = (source['reference_id'] as num?)?.toInt();
+        if (referenceType.isEmpty || referenceId == null) continue;
+        final expenseDate = DateTime.parse('${source['date']}');
         if (await _hasPostedDistributionForExpenseTx(
           tx, stationId: stationId, expenseDate: expenseDate,
         )) {
@@ -2525,20 +2544,20 @@ class AccountingService {
           """SELECT 1 FROM journal_entries je
             JOIN journal_lines jl ON jl.journal_entry_id=je.id
             JOIN accounts a ON a.id=jl.account_id
-            WHERE je.station_id=? AND je.reference_type='expense'
+            WHERE je.station_id=? AND je.reference_type=?
               AND je.reference_id=? AND je.status='posted'
               AND jl.partner_id IS NOT NULL AND a.code LIKE '2200.P%'
               AND jl.debit>0 LIMIT 1""",
-          [stationId, expenseId],
+          [stationId, referenceType, referenceId],
         );
         if (existing.isNotEmpty) continue;
-        final amount = (expense['amount'] as num).round();
+        final amount = (source['amount'] as num).round();
         final lines = await _sharedExpenseAllocationLinesTx(
           tx,
           amount: amount,
           expenseDate: expenseDate,
           stationId: stationId,
-          title: '${expense['title'] ?? 'مصروف عام'}',
+          title: '${source['description'] ?? 'مصروف عام'}',
         );
         if (lines.isEmpty) continue;
 
@@ -2546,15 +2565,15 @@ class AccountingService {
         try {
           await _assertPeriodOpen(tx, postingDate, stationId: stationId);
         } on StateError {
-          // لا نعيد فتح فترة مقفلة؛ نثبت التسوية في أول وقت متاح (الآن).
+          // لا نعيد فتح فترة مقفلة؛ نثبت التسوية في التاريخ الحالي المفتوح.
           postingDate = AppClock.now();
           await _assertPeriodOpen(tx, postingDate, stationId: stationId);
         }
         await _entry(
           tx,
-          description: 'تحميل حصص الشركاء من المصروف المشترك رقم $expenseId',
-          referenceType: 'expense',
-          referenceId: expenseId,
+          description: 'تحميل حصص الشركاء من المصروف المشترك: ${source['description'] ?? referenceType}',
+          referenceType: referenceType,
+          referenceId: referenceId,
           lines: lines,
           date: postingDate,
           stationId: stationId,
