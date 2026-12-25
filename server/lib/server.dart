@@ -32,6 +32,7 @@ class SaqiaServer {
     _ensureSmartQueueDispatchHistorySchema();
     _ensureP1Schema();
     _ensureP2Schema();
+    _ensureSharedExpensePartnerAllocations();
   }
 
   // Keep the personal hourly tariff available on older central-server databases.
@@ -1184,6 +1185,169 @@ class SaqiaServer {
     final refs = payload['_global_refs'];
     if (refs is! Map) throw StateError('المراجع العالمية للتحديث مفقودة');
     return _resolveSyncReference(station: station, entityType: table, column: key, references: refs);
+  }
+
+  List<Map<String, Object?>> _sharedExpenseAllocationLines({
+    required int station,
+    required int amount,
+    required DateTime expenseDate,
+    required String title,
+  }) {
+    final partners = db.select(
+      """SELECT id,ownership_mode,ownership_percentage,shares_count,entitlement_start_date
+        FROM partners WHERE station_id=? AND active=1 ORDER BY id""",
+      [station],
+    ).map((row) => <String, Object?>{
+      'id': row['id'],
+      'ownership_mode': row['ownership_mode'],
+      'ownership_percentage': row['ownership_percentage'],
+      'shares_count': row['shares_count'],
+      'entitlement_start_date': row['entitlement_start_date'],
+    }).where((partner) {
+      final start = DateTime.tryParse(
+        '${partner['entitlement_start_date'] ?? ''}',
+      );
+      return start == null || !start.isAfter(expenseDate);
+    }).toList();
+    if (partners.isEmpty) return const [];
+
+    final allocations = ProfitDistributionCalculations.partnerDistributionAmounts(
+      distributable: amount,
+      partners: partners,
+    );
+    final equity = _accountId('3200');
+    final lines = <Map<String, Object?>>[];
+    for (final entry in allocations.entries) {
+      final partnerId = entry.key;
+      final share = entry.value;
+      if (share <= 0) continue;
+      final payable = _syncPartnerAccountId(partnerId);
+      final memo = 'نصيب الشريك من المصروف المشترك: $title';
+      lines.add({
+        'account_id': payable,
+        'partner_id': partnerId,
+        'debit': share,
+        'credit': 0,
+        'memo': memo,
+      });
+      lines.add({
+        'account_id': equity,
+        'partner_id': partnerId,
+        'debit': 0,
+        'credit': share,
+        'memo': memo,
+      });
+    }
+    return lines;
+  }
+
+  bool _hasPostedProfitDistributionForExpense({
+    required int station,
+    required DateTime expenseDate,
+  }) {
+    if (!_hasTable('partner_transactions')) return false;
+    final rows = db.select(
+      """SELECT notes FROM partner_transactions
+        WHERE station_id=? AND reference_type='profit_distribution'
+          AND type='share_accrual'""",
+      [station],
+    );
+    for (final row in rows) {
+      final notes = '${row['notes'] ?? ''}';
+      const marker = 'P3D_RANGE:';
+      final index = notes.lastIndexOf(marker);
+      if (index < 0) continue;
+      final bounds = notes.substring(index + marker.length).split(':');
+      if (bounds.length != 2) continue;
+      final start = DateTime.tryParse(bounds[0]);
+      final end = DateTime.tryParse(bounds[1]);
+      if (start != null && end != null &&
+          !expenseDate.isBefore(start) && expenseDate.isBefore(end)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Backfill legacy shared expenses on the server too, so cancellation and
+  /// subsequent peer projections have the same number of journal effects.
+  void _ensureSharedExpensePartnerAllocations() {
+    if (!_hasTable('journal_entries') || !_hasTable('journal_lines') ||
+        !_hasTable('partners') || !_hasTable('accounts')) return;
+    final stations = db.select('SELECT id FROM stations ORDER BY id');
+    for (final stationRow in stations) {
+      final station = (stationRow['id'] as num).toInt();
+      final sources = db.select(
+        """SELECT je.reference_type,je.reference_id,je.date,je.description,
+            COALESCE(SUM(jl.debit-jl.credit),0) amount
+          FROM journal_entries je
+          JOIN journal_lines jl ON jl.journal_entry_id=je.id
+          JOIN accounts a ON a.id=jl.account_id
+          WHERE je.station_id=? AND je.status='posted'
+            AND COALESCE(je.reference_type,'') NOT IN
+              ('year_close','year_close_reversal','reversal')
+            AND a.type='expense' AND a.code NOT IN ('5000','5040','5050')
+            AND (je.reference_type!='expense' OR EXISTS(
+              SELECT 1 FROM expenses e WHERE e.id=je.reference_id AND e.status='posted'))
+            AND NOT EXISTS(
+              SELECT 1 FROM journal_entries reversed
+              WHERE reversed.reference_type='reversal'
+                AND reversed.reference_id=je.id AND reversed.status='posted')
+            AND NOT EXISTS(
+              SELECT 1 FROM journal_entries allocated
+              JOIN journal_lines allocated_line
+                ON allocated_line.journal_entry_id=allocated.id
+              JOIN accounts allocated_account
+                ON allocated_account.id=allocated_line.account_id
+              WHERE allocated.station_id=je.station_id
+                AND allocated.reference_type=je.reference_type
+                AND allocated.reference_id=je.reference_id
+                AND allocated.status='posted'
+                AND allocated_line.partner_id IS NOT NULL
+                AND allocated_account.code LIKE '2200.P%'
+                AND allocated_line.debit>0)
+          GROUP BY je.id
+          HAVING COALESCE(SUM(jl.debit-jl.credit),0)>0
+          ORDER BY je.date ASC,je.id ASC""",
+        [station],
+      );
+      for (final source in sources) {
+        final referenceType = '${source['reference_type'] ?? ''}';
+        final referenceId = (source['reference_id'] as num?)?.toInt();
+        if (referenceType.isEmpty || referenceId == null) continue;
+        final expenseDate = DateTime.parse('${source['date']}');
+        if (_hasPostedProfitDistributionForExpense(
+          station: station, expenseDate: expenseDate,
+        )) continue;
+        final amount = (source['amount'] as num).round();
+        final lines = _sharedExpenseAllocationLines(
+          station: station,
+          amount: amount,
+          expenseDate: expenseDate,
+          title: '${source['description'] ?? 'مصروف عام'}',
+        );
+        if (lines.isEmpty) continue;
+        final now = DateTime.now().toUtc().toIso8601String();
+        db.execute(
+          """INSERT INTO journal_entries(
+            station_id,date,reference_type,reference_id,description,status,created_by,created_at
+          ) VALUES(?,?,?,?,?,?,?,?)""",
+          [station, expenseDate.toIso8601String(), referenceType, referenceId,
+            'تحميل حصص الشركاء من المصروف المشترك: ${source['description'] ?? referenceType}',
+            'posted', null, now],
+        );
+        final entryId = db.lastInsertRowId;
+        for (final line in lines) {
+          db.execute(
+            """INSERT INTO journal_lines(
+              journal_entry_id,account_id,beneficiary_id,worker_id,partner_id,debit,credit,memo
+            ) VALUES(?,?,?,?,?,?,?,?)""",
+            [entryId,line['account_id'],null,null,line['partner_id'],
+              line['debit'],line['credit'],line['memo']],
+          );
+        }
+      }
+    }
   }
 
   void _applySyncExpense({required int station, required String entityKey, required String operation, required Map payload, required String now, required int? userId, required String? role}) {
