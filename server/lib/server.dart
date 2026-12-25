@@ -1193,6 +1193,7 @@ class SaqiaServer {
     required DateTime expenseDate,
     required String title,
   }) {
+    if (!_hasTable('partners')) return const [];
     final eligibleFromSql = _hasTable('audit_logs')
         ? """COALESCE(p.entitlement_start_date,(SELECT MIN(al.created_at)
             FROM audit_logs al WHERE al.table_name='partners'
@@ -2172,7 +2173,19 @@ void _applyPartyDieselReceipt({
       }
       _journal(description:'شراء/إضافة ديزل للمخزون',referenceType:'diesel_receipt',referenceId:movementId,userId:userId,date:date,lines:[{'account_id':_accountId('1300'),'debit':amount,'credit':0},{'account_id':_accountId(code),'debit':0,'credit':amount}]);
     }
-    if (kind == 'consumption') _journal(description:'استهلاك ديزل',referenceType:'diesel_consumption',referenceId:movementId,userId:userId,date:date,lines:[{'account_id':_accountId('5010'),'debit':amount,'credit':0},{'account_id':_accountId('1300'),'debit':0,'credit':amount}]);
+    if (kind == 'consumption') {
+      final journalLines = <Map<String,Object?>>[
+        {'account_id':_accountId('5010'),'debit':amount,'credit':0},
+        {'account_id':_accountId('1300'),'debit':0,'credit':amount},
+      ];
+      journalLines.addAll(_sharedExpenseAllocationLines(
+        station:station,amount:amount,expenseDate:date,title:'استهلاك ديزل',
+      ));
+      _journal(
+        description:'استهلاك ديزل',referenceType:'diesel_consumption',
+        referenceId:movementId,userId:userId,date:date,lines:journalLines,
+      );
+    }
     if (kind == 'correction') _journal(description:'تصحيح زيادة مخزون الديزل',referenceType:'diesel_correction',referenceId:movementId,userId:userId,date:date,lines:[{'account_id':_accountId('1300'),'debit':amount,'credit':0},{'account_id':_accountId('5010'),'debit':0,'credit':amount}]);
     if (kind == 'opening_balance') _journal(description:'رصيد افتتاحي لمخزون الديزل',referenceType:'diesel_opening_balance',referenceId:movementId,userId:userId,date:date,lines:[{'account_id':_accountId('1300'),'debit':amount,'credit':0},{'account_id':_accountId('3000'),'debit':0,'credit':amount}]);
     if (kind == 'delivery' && beneficiaryId != null && financialCredit) _journal(description:'تسليم ديزل من المستفيد (رصيد مالي)',referenceType:'diesel',referenceId:movementId,userId:userId,date:date,lines:[{'account_id':_accountId('1300'),'debit':amount,'credit':0},{'account_id':_accountId('1200'),'beneficiary_id':beneficiaryId,'debit':0,'credit':amount}]);
