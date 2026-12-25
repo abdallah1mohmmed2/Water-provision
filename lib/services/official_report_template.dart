@@ -480,9 +480,169 @@ if (!cardsOnly) ...localizedSections.expand((section) => [
         fontSize: fontSize,
       ),
     );
-    return isDateTimeCell(cell)
+    // Keep financial values (including a leading له/عليه balance label)
+    // on one line. Scale only when the actual cell width requires it.
+    final numericCell = RegExp(
+      r'^(?:(?:له|عليه)\\s*)?[0-9,]+(?:\\.[0-9]+)?(?:\\s*ريال)?
+  }
+
+  static pw.Widget _buildOfficialTable({
+    required List<String> columns,
+    required List<List<String>> rows,
+    List<String>? footerRow,
+    List<double>? columnWidthWeights,
+    required pw.Font font,
+    required pw.Font boldFont,
+    required double cellFontSize,
+    required double cellVerticalPadding,
+  }) {
+    final visualWidths = columnWidthWeights == null
+        ? null
+        : columnWidthWeights.reversed.toList(growable: false);
+    return pw.Table(
+      columnWidths: visualWidths == null
+          ? null
+          : {
+              for (var i = 0; i < visualWidths.length && i < columns.length; i++)
+                i: pw.FlexColumnWidth(visualWidths[i]),
+            },
+      border: pw.TableBorder.all(color: PdfColors.black, width: 0.8),
+      defaultVerticalAlignment: pw.TableCellVerticalAlignment.middle,
+      children: [
+        pw.TableRow(
+          repeat: true,
+          decoration: const pw.BoxDecoration(color: tableHeaderBg),
+          // PDF Table lays out its children from left to right even when
+          // the surrounding document text direction is RTL. Reverse the
+          // display order here so the first logical column appears at the
+          // right edge of the printed table.
+          children: columns
+              .reversed
+              .map(
+                (col) => pw.Container(
+                  constraints: const pw.BoxConstraints(minHeight: 32),
+                  padding: pw.EdgeInsets.symmetric(
+                    horizontal: 3,
+                    vertical: cellVerticalPadding,
+                  ),
+                  alignment: pw.Alignment.center,
+                  child: pw.Text(
+                    col,
+                    textAlign: pw.TextAlign.center,
+                    style: pw.TextStyle(fontFallback: [pw.Font.helvetica()], 
+                      font: boldFont,
+                      fontSize: cellFontSize,
+                      height: 1.15,
+                    ),
+                  ),
+                ),
+              )
+              .toList(),
+        ),
+        ...rows.map(
+          (row) => pw.TableRow(
+            // Keep each cell attached to its original heading while rendering
+            // the table visually from right to left.
+            children: row
+                .reversed
+                .map(
+                  (cell) => pw.Container(
+                    constraints: const pw.BoxConstraints(minHeight: 24),
+                    padding: pw.EdgeInsets.symmetric(
+                      horizontal: 3,
+                      vertical: cellVerticalPadding,
+                    ),
+                    alignment: pw.Alignment.center,
+                    child: _tableValueText(cell, font: font, fontSize: cellFontSize),
+                  ),
+                )
+                .toList(),
+          ),
+        ),
+        if (footerRow != null)
+          pw.TableRow(
+            decoration: const pw.BoxDecoration(color: tableHeaderBg),
+            children: List.generate(
+              columns.length,
+              (index) => pw.Container(
+                constraints: const pw.BoxConstraints(minHeight: 24),
+                padding: pw.EdgeInsets.symmetric(
+                  horizontal: 3,
+                  vertical: cellVerticalPadding,
+                ),
+                alignment: pw.Alignment.center,
+                child: _tableValueText(
+                  index < footerRow.length
+                      ? footerRow[footerRow.length - 1 - index]
+                      : '',
+                  font: boldFont,
+                  fontSize: cellFontSize,
+                ),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  static pw.Widget _buildOfficialSignatures(
+    pw.Font boldFont, {
+    required String managerName,
+    required String thirdLabel,
+    Uint8List? signatureBytes,
+    required bool largeText,
+  }) {
+    final style = pw.TextStyle(
+      fontFallback: [pw.Font.helvetica()],
+      font: boldFont,
+      fontSize: largeText ? 12.5 : 11.5,
+    );
+    final reviewer = managerName.trim().isEmpty
+        ? 'مراجعة المدير: ....................'
+        : 'مراجعة المدير: ${managerName.trim()}';
+    return pw.Row(
+      crossAxisAlignment: pw.CrossAxisAlignment.start,
+      children: [
+        pw.Expanded(
+          child: pw.Text('إعداد تطبيق منظومة.', style: style),
+        ),
+        pw.Expanded(
+          child: pw.Text(
+            reviewer,
+            textDirection: pw.TextDirection.rtl,
+            style: style,
+          ),
+        ),
+        pw.Expanded(
+          child: pw.Row(
+            mainAxisSize: pw.MainAxisSize.min,
+            crossAxisAlignment: pw.CrossAxisAlignment.center,
+            children: [
+              pw.Flexible(child: pw.Text(thirdLabel, style: style)),
+              if (signatureBytes != null && signatureBytes.isNotEmpty) ...[
+                pw.SizedBox(width: 5),
+                pw.Image(
+                  pw.MemoryImage(signatureBytes),
+                  width: 58,
+                  height: 34,
+                  fit: pw.BoxFit.contain,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+,
+    ).hasMatch(cell.trim());
+    final content = isDateTimeCell(cell)
         ? pw.Directionality(textDirection: pw.TextDirection.ltr, child: text)
         : text;
+    return numericCell
+        ? pw.FittedBox(fit: pw.BoxFit.scaleDown, child: content)
+        : content;
   }
 
   static pw.Widget _buildOfficialTable({
