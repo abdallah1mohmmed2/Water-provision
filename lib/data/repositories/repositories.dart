@@ -1985,6 +1985,8 @@ class StationRepository {
       final priorDebt = originalDescription.startsWith('مديونية سابقة على ') ||
           correctedDebt;
       final standaloneShare = ref == 'partner' && row['partner_tx_reference_type'] == 'standalone_share';
+      final memo = '${row['memo'] ?? ''}'.trim();
+      final partnerNote = '${row['partner_transaction_notes'] ?? ''}'.trim();
       final partnerShareReversal = ref == 'partner' &&
           row['partner_tx_type'] == 'irrigation_reversal' &&
           (partnerNote.startsWith('عكس نصيب الشريك') ||
@@ -1992,8 +1994,6 @@ class StationRepository {
       final type = partnerShareReversal
           ? 'irrigation_reversal'
           : switch(ref){'payment'=>'payment','worker_payment'=>'payment','worker'=>'accrual','partner'=>'share_accrual','worker_opening'||'partner_opening'=> priorDebt ? 'previous_receivable' : 'opening_balance',_=>ref};
-      final memo = '${row['memo'] ?? ''}'.trim();
-      final partnerNote = '${row['partner_transaction_notes'] ?? ''}'.trim();
       final baseDescription = type == 'previous_receivable'
           ? '${correctedDebt ? 'تصحيح مديونية سابقة' : 'إضافة مديونية سابقة'}${memo.isEmpty ? '' : ' - $memo'}'
           : '${row['memo'] ?? row['description'] ?? ''}';
