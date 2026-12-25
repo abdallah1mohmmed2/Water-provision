@@ -132,6 +132,11 @@ jobs:
         continue-on-error: true
         run: python3 tools/sql_logic_check.py
 
+      - name: Test partner statement PDF layout
+        id: partner_statement_pdf_layout
+        continue-on-error: true
+        run: flutter test test/partner_statement_pdf_layout_test.dart test/official_report_template_typography_test.dart --reporter expanded
+
       - name: Analyze ALL project source (الفحص الشامل لكل شيء)
         id: flutter_analyze
         continue-on-error: true
@@ -158,6 +163,7 @@ jobs:
           SOLAR_WINDOW: ${{ steps.solar_window.outcome }}
           ACCOUNTING_UNITS: ${{ steps.accounting_units.outcome }}
           ENTITLEMENT_DATES: ${{ steps.entitlement_dates.outcome }}
+          PARTNER_STATEMENT_PDF_LAYOUT: ${{ steps.partner_statement_pdf_layout.outcome }}
           MESSAGE_TEMPLATES: ${{ steps.message_templates.outcome }}
           SQL_LOGIC: ${{ steps.sql_logic.outcome }}
           FLUTTER_ANALYZE: ${{ steps.flutter_analyze.outcome }}
@@ -183,6 +189,7 @@ jobs:
             "solar_window:$SOLAR_WINDOW" \
             "accounting_units:$ACCOUNTING_UNITS" \
             "entitlement_dates:$ENTITLEMENT_DATES" \
+            "partner_statement_pdf_layout:$PARTNER_STATEMENT_PDF_LAYOUT" \
             "message_templates:$MESSAGE_TEMPLATES" \
             "sql_logic:$SQL_LOGIC" \
             "flutter_analyze:$FLUTTER_ANALYZE"; do
