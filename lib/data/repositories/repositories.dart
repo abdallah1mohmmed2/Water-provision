@@ -4492,11 +4492,12 @@ class StationRepository {
 
             // Keep the actual payments and the partner's own irrigation charges,
             // but do not expose a separate profit amount for every irrigation.
-            // إجمالي الأرباح في كشف الحساب يعرض الاستحقاق بعد تسوية فائض الحصة،
-            // بينما رصيد الكشف يعكس المصروفات والمدفوعات الفعلية من الأستاذ.
+            // The statement summary uses net entitlement after personal expenses,
+            // matching the partner details screen and distribution report.
+            // The account balance remains the actual ledger balance.
             final totalProfit = (partnerProfitRows
                 .where((row) => row['id'] == id)
-                .map((row) => (row['gross_amount'] as num?)?.round() ?? 0)
+                .map((row) => (row['net_amount'] as num?)?.round() ?? 0)
                 .firstOrNull) ?? 0;
 
             rows.addAll(periodTransactions.where((row) =>
