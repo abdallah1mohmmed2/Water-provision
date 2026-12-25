@@ -1338,7 +1338,7 @@ class SaqiaServer {
             station_id,date,reference_type,reference_id,description,status,created_by,created_at
           ) VALUES(?,?,?,?,?,?,?,?)""",
           [station, expenseDate.toIso8601String(), referenceType, referenceId,
-            'تحميل حصص الشركاء من المصروف المشترك: ${source['description'] ?? referenceType}',
+            'تحميل حصص الشركاء من المصروف المشترك رقم $referenceId',
             'posted', null, now],
         );
         final entryId = db.lastInsertRowId;
