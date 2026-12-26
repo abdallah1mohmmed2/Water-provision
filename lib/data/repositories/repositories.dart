@@ -4568,10 +4568,13 @@ class StationRepository {
               // Net monthly profit accruals with their linked reversals. A
               // cancelled irrigation must not remain in the monthly total.
               var grossProfit = monthRows.where((row) =>
-                (row['type'] == 'share_accrual' && row['standalone_share'] != true) ||
-                row['type'] == 'partner_profit_adjustment' ||
-                row['type'] == 'share_adjustment' ||
-                row['partner_share_reversal'] == true
+                // A posted reversal marks the original journal row as reversed.
+                // Exclude that original accrual instead of adding a second
+                // preview that would resurrect the cancelled irrigation profit.
+                (row['is_reversed'] as num?)?.toInt() != 1 &&
+                ((row['type'] == 'share_accrual' && row['standalone_share'] != true) ||
+                 row['type'] == 'partner_profit_adjustment' ||
+                 row['type'] == 'share_adjustment')
               ).fold<int>(0, (sum, row) =>
                 sum + ((row['signed_amount'] as num?)?.round() ?? 0));
 
@@ -4626,8 +4629,8 @@ class StationRepository {
                   JOIN journal_lines jl ON jl.journal_entry_id=je.id
                   JOIN accounts a ON a.id=jl.account_id
                   WHERE je.status='posted' AND a.code=?
-                    AND jl.memo LIKE '%نصيب الشريك من المصروف المشترك:%'
-                    AND je.date>=? AND je.date<?""",
+                    AND COALESCE(jl.memo,'') LIKE '%نصيب الشريك من المصروف المشترك:%'
+                    AND date(je.date)>=date(?) AND date(je.date)<date(?)""",
                 ['2200.P$id', monthFrom.toIso8601String(), monthToExclusive.toIso8601String()],
               );
               final sharedExpenseMovement =
