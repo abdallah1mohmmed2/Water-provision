@@ -191,7 +191,11 @@ class AccountingService {
   }
 
   Future<Map<String, String>> settings() async {
-    final r = await database.query('SELECT key,value FROM settings');
+    // Keep large binary settings out of bulk reads to avoid Android
+    // CursorWindow row-size limits. Read those values by key when required.
+    final r = await database.query(
+      "SELECT key,value FROM settings WHERE key!='pdf_signature_data'",
+    );
     return {for (final x in r) x['key'] as String: x['value'] as String};
   }
 
