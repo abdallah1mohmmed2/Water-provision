@@ -1974,22 +1974,14 @@ class StationRepository {
         (SELECT rev_pt.type FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id=(
-             SELECT original_pt.reference_id FROM partner_transactions original_pt
-             WHERE original_pt.id=original_je.reference_id
-               AND original_pt.partner_id=rev_pt.partner_id
-           )
+           AND rev_pt.reference_id=original_je.reference_id
            AND (COALESCE(rev_pt.notes,'') LIKE 'عكس نصيب الشريك%'
              OR COALESCE(rev_pt.notes,'') LIKE 'عكس حصة الشريك السابقة%')
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_tx_type,
         (SELECT rev_pt.notes FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id=(
-             SELECT original_pt.reference_id FROM partner_transactions original_pt
-             WHERE original_pt.id=original_je.reference_id
-               AND original_pt.partner_id=rev_pt.partner_id
-           )
+           AND rev_pt.reference_id=original_je.reference_id
            AND (COALESCE(rev_pt.notes,'') LIKE 'عكس نصيب الشريك%'
              OR COALESCE(rev_pt.notes,'') LIKE 'عكس حصة الشريك السابقة%')
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_notes,
@@ -4567,26 +4559,12 @@ class StationRepository {
               ).fold<int>(0, (sum, row) =>
                 sum + ((row['signed_amount'] as num?)?.round() ?? 0));
 
-              // If this selected period has not been distributed yet, show the
-              // partner's calculated monthly entitlement as a single monthly
-              // movement. Once any distribution is posted in the period, the
-              // posted ledger rows remain the source of truth and must not be
-              // supplemented by a second preview allocation.
-              // Always use the distribution report's gross entitlement as the
-              // monthly profit source. Posted distributions are net cash/ledger
-              // movements after personal and shared expenses; using those ledger
-              // credits here would incorrectly fold expenses into gross profit
-              // and then show the monthly expense rows a second time.
-              final monthlyDistribution = await report(
-                'partner_profit_distribution',
-                from: monthFrom,
-                to: monthToExclusive.subtract(const Duration(days: 1)),
-              );
-              final calculatedMonthlyProfit = monthlyDistribution
-                  .where((row) => (row['id'] as num?)?.toInt() == id)
-                  .fold<int>(0, (sum, row) =>
-                    sum + ((row['gross_amount'] as num?)?.round() ?? 0));
-              grossProfit = calculatedMonthlyProfit;
+              // Build the monthly credit from the partner's posted ledger
+              // movements (direct irrigation entitlements, posted distribution
+              // allocations and adjustments). Do not call the distribution
+              // preview for each calendar month: a distribution may have been
+              // posted for a larger period (for example a full year), and a
+              // monthly preview would allocate that same profit again.
               // Shared allocations and their reversals are one monthly debit/
               // credit movement; summing signed values prevents double charging.
               final sharedExpenseRows = await db.rawQuery(
