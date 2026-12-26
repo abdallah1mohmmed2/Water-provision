@@ -2974,11 +2974,23 @@ class StationRepository {
     };
   }
 
+  // Large binary settings (for example the Base64 PDF signature) must be
+  // fetched individually. Including them in this general query can exceed
+  // Android's SQLite CursorWindow and prevent unrelated settings screens
+  // from loading.
   Future<Map<String, String>> settings() => db
-      .rawQuery('SELECT key,value FROM settings')
+      .rawQuery("SELECT key,value FROM settings WHERE key!='pdf_signature_data'")
       .then(
         (r) => {for (final x in r) x['key'] as String: x['value'] as String},
       );
+
+  Future<String?> settingValue(String key) async {
+    final rows = await db.rawQuery(
+      'SELECT value FROM settings WHERE key=? LIMIT 1',
+      [key],
+    );
+    return rows.isEmpty ? null : rows.first['value'] as String?;
+  }
 
   /// قبض المستفيد المستقل خلال الفترة؛ يستبعد سندات السقايات لأنها محسوبة
   /// مسبقًا ضمن paid_amount في صف الفاتورة المرتبطة بها.
