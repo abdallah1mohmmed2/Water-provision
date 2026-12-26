@@ -169,7 +169,7 @@ class OfficialReportTemplate {
             try {
               await StationRepository().setSetting(
                 'pdf_signature_data',
-                base64Encode(managerSignatureBytes!),
+                base64Encode(managerSignatureBytes),
               );
             } catch (_) {
               // Keep this report usable even if the one-time migration cannot
