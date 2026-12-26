@@ -1976,14 +1976,26 @@ class StationRepository {
            ON original_pt.id=original_je.reference_id
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id IN (original_pt.id,original_pt.reference_id)
+           AND (
+             (rev_pt.reference_type='irrigation_edit'
+               AND rev_pt.reference_id=original_pt.id)
+             OR
+             (rev_pt.reference_type='irrigation_cancel'
+               AND rev_pt.reference_id=original_pt.reference_id)
+           )
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_tx_type,
         (SELECT rev_pt.notes FROM partner_transactions rev_pt
          JOIN partner_transactions original_pt
            ON original_pt.id=original_je.reference_id
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id=original_pt.id
+           AND (
+             (rev_pt.reference_type='irrigation_edit'
+               AND rev_pt.reference_id=original_pt.id)
+             OR
+             (rev_pt.reference_type='irrigation_cancel'
+               AND rev_pt.reference_id=original_pt.reference_id)
+           )
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_notes,
         CASE WHEN EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reference_type='reversal' AND rev.reference_id=je.id AND rev.status='posted') THEN 1 ELSE 0 END is_reversed
       FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id
@@ -4625,16 +4637,10 @@ class StationRepository {
                   JOIN journal_lines jl ON jl.journal_entry_id=je.id
                   JOIN accounts a ON a.id=jl.account_id
                   WHERE je.status='posted' AND a.code=?
+                    AND jl.partner_id=?
                     AND date(je.date)>=date(?) AND date(je.date)<date(?)
-                    AND (
-                      COALESCE(jl.memo,'') LIKE '%نصيب الشريك من المصروف المشترك:%'
-                      OR EXISTS (
-                        SELECT 1 FROM journal_lines expense_source
-                        WHERE expense_source.journal_entry_id=je.id
-                          AND COALESCE(expense_source.memo,'') LIKE '%مصروف مشترك%'
-                      )
-                    )""",
-                ['2200.P$id', monthFrom.toIso8601String(), monthToExclusive.toIso8601String()],
+                    AND COALESCE(jl.memo,'') LIKE '%نصيب الشريك من المصروف المشترك%'""",
+                ['2200.P$id', id, monthFrom.toIso8601String(), monthToExclusive.toIso8601String()],
               );
               final sharedExpenseMovement =
                   (sharedExpenseRows.first['movement'] as num?)?.round() ?? 0;
