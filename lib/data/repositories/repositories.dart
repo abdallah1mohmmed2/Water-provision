@@ -4377,6 +4377,9 @@ class StationRepository {
             if (bd == null) return -1;
             final byDate = bd.compareTo(ad);
             if (byDate != 0) return byDate;
+            final aMonthOrder = (a['statement_month_order'] as num?)?.toInt() ?? -1;
+            final bMonthOrder = (b['statement_month_order'] as num?)?.toInt() ?? -1;
+            if (aMonthOrder != bMonthOrder) return aMonthOrder.compareTo(bMonthOrder);
             final aOpening = a['type'] == 'opening_balance';
             final bOpening = b['type'] == 'opening_balance';
             // In a newest-first table, show the opening row after movements
@@ -4418,13 +4421,10 @@ class StationRepository {
               ? null
               : DateTime(to.year, to.month, to.day).add(const Duration(days: 1));
 
-          // Resolve the same per-partner net earnings used by the details card
-          // once for this report period, then reuse them in each PDF summary row.
-          final partnerProfitRows = await report(
-            'partner_profit_distribution',
-            from: from,
-            to: to,
-          );
+          // Monthly statement summaries are built from the posted partner ledger:
+          // profit accruals become one monthly credit row and shared-expense
+          // allocations become one monthly debit row. This keeps the statement
+          // balance tied to the ledger without applying expenses twice.
 
           for (final partner in selectedPartners) {
             final id = (partner['id'] as num).toInt();
@@ -4503,32 +4503,113 @@ class StationRepository {
               row['balance'] = displayedRunningBalance;
             }
 
-            // Keep the actual payments and the partner's own irrigation charges,
-            // but do not expose a separate profit amount for every irrigation.
-            // The statement summary uses net entitlement after personal expenses,
-            // matching the partner details screen and distribution report.
-            // The account balance remains the actual ledger balance.
-            final partnerProfit = partnerProfitRows
-                .where((row) => row['id'] == id)
-                .firstOrNull;
-            final grossProfit =
-                (partnerProfit?['gross_amount'] as num?)?.round() ?? 0;
-            final netProfit =
-                (partnerProfit?['net_amount'] as num?)?.round() ?? 0;
+            // Aggregate monthly earnings and shared expenses into two visible
+            // movements. Individual irrigation profit accruals and shared-expense
+            // allocation lines stay hidden to prevent duplication.
+            final visibleLedgerRows = periodTransactions.where((row) {
+              final memo = '${row['memo'] ?? ''} ${row['description'] ?? ''}';
+              final isSharedExpense = memo.contains('نصيب الشريك من المصروف المشترك:');
+              return row['reference_type'] != 'expense' &&
+                  row['reference_type'] != 'petty_expense' &&
+                  !isSharedExpense &&
+                  row['partner_share_reversal'] != true &&
+                  (row['type'] != 'share_accrual' ||
+                      row['standalone_share'] == true ||
+                      row['reference_type'] == 'standalone_share') &&
+                  row['type'] != 'irrigation_profit';
+            }).toList();
 
-            rows.addAll(periodTransactions.where((row) =>
-              row['reference_type'] != 'expense' &&
-              row['reference_type'] != 'petty_expense' &&
-              row['partner_share_reversal'] != true &&
-              (row['type'] != 'share_accrual' || row['standalone_share'] == true || row['reference_type'] == 'standalone_share') &&
-              row['type'] != 'irrigation_profit'
-            ).map((row) => {
+            rows.addAll(visibleLedgerRows.map((row) => {
               ...row,
               'partner_id': id,
               'partner_name': name,
               'description': '$name - ${row['description'] ?? ''}',
               'statement_kind': 'partner',
             }));
+
+            final datedTransactions = transactions.where((row) =>
+              DateTime.tryParse('${row['date'] ?? ''}') != null
+            ).toList();
+            final firstDate = periodStart ??
+                (datedTransactions.isEmpty
+                    ? DateTime.now()
+                    : datedTransactions
+                        .map((row) => DateTime.parse('${row['date']}'))
+                        .reduce((a, b) => a.isBefore(b) ? a : b));
+            final lastExclusive = endExclusive ?? DateTime(
+              DateTime.now().year, DateTime.now().month, DateTime.now().day + 1,
+            );
+            var monthCursor = DateTime(firstDate.year, firstDate.month);
+            while (monthCursor.isBefore(lastExclusive)) {
+              final nextMonth = DateTime(monthCursor.year, monthCursor.month + 1);
+              final monthFrom = periodStart != null && periodStart.isAfter(monthCursor)
+                  ? periodStart : monthCursor;
+              final monthToExclusive = endExclusive != null && endExclusive.isBefore(nextMonth)
+                  ? endExclusive : nextMonth;
+              final monthRows = periodTransactions.where((row) {
+                final date = DateTime.tryParse('${row['date'] ?? ''}');
+                return date != null &&
+                    !date.isBefore(monthFrom) &&
+                    date.isBefore(monthToExclusive);
+              }).toList();
+              final grossProfit = monthRows
+                  .where((row) => row['type'] == 'share_accrual' &&
+                      row['partner_share_reversal'] != true &&
+                      row['standalone_share'] != true)
+                  .fold<int>(0, (sum, row) =>
+                      sum + (((row['signed_amount'] as num?)?.round() ?? 0).clamp(0, 1 << 62)));
+              final sharedExpense = monthRows.where((row) {
+                final memo = '${row['memo'] ?? ''} ${row['description'] ?? ''}';
+                return memo.contains('نصيب الشريك من المصروف المشترك:');
+              }).fold<int>(0, (sum, row) =>
+                  sum + (((row['signed_amount'] as num?)?.round() ?? 0) < 0
+                      ? -((row['signed_amount'] as num).round()) : 0));
+              final statementDate = monthToExclusive.subtract(const Duration(days: 1));
+              var balanceBeforeSharedExpense = openingBalance;
+              var balanceAfterSharedExpense = openingBalance;
+              for (final tx in transactions) {
+                final txDate = DateTime.tryParse('${tx['date'] ?? ''}');
+                if (txDate == null || txDate.isAfter(statementDate)) continue;
+                final signed = (tx['signed_amount'] as num?)?.round() ?? 0;
+                final memo = '${tx['memo'] ?? ''} ${tx['description'] ?? ''}';
+                final isSharedExpense = memo.contains('نصيب الشريك من المصروف المشترك:');
+                balanceAfterSharedExpense += signed;
+                if (!isSharedExpense) balanceBeforeSharedExpense += signed;
+              }
+              if (grossProfit != 0) {
+                rows.add({
+                  'date': statementDate.toIso8601String(),
+                  'partner_id': id,
+                  'partner_name': name,
+                  'description': '$name - أرباح شهر ${monthCursor.month}/${monthCursor.year}',
+                  'type': 'partner_monthly_profit',
+                  'lah': grossProfit,
+                  'alayh': 0,
+                  'amount': grossProfit,
+                  'signed_amount': grossProfit,
+                  'balance': balanceBeforeSharedExpense,
+                  'statement_month_order': 0,
+                  'statement_kind': 'partner',
+                });
+              }
+              if (sharedExpense != 0) {
+                rows.add({
+                  'date': statementDate.toIso8601String(),
+                  'partner_id': id,
+                  'partner_name': name,
+                  'description': '$name - مصروفات عامة شهر ${monthCursor.month}/${monthCursor.year}',
+                  'type': 'partner_monthly_shared_expense',
+                  'lah': 0,
+                  'alayh': sharedExpense,
+                  'amount': sharedExpense,
+                  'signed_amount': -sharedExpense,
+                  'balance': balanceAfterSharedExpense,
+                  'statement_month_order': 1,
+                  'statement_kind': 'partner',
+                });
+              }
+              monthCursor = nextMonth;
+            }
 
             // Show partner-owned irrigation sessions as informational rows only
             // when the ledger has not already included that irrigation charge.
