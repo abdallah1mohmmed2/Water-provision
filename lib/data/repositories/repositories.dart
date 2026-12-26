@@ -1972,16 +1972,20 @@ class StationRepository {
     final rows = await db.rawQuery('''
       SELECT je.id journal_entry_id,jl.id journal_line_id,je.date,je.description,je.reference_type,je.reference_id,jl.debit,jl.credit,jl.memo,p.notes payment_notes,pm.name payment_method_name,pt.reference_type partner_tx_reference_type,pt.type partner_tx_type,pt.ownership_snapshot partner_ownership_snapshot,pt.notes partner_transaction_notes,original_je.reference_id original_partner_tx_id,
         (SELECT rev_pt.type FROM partner_transactions rev_pt
+         JOIN partner_transactions original_pt
+           ON original_pt.id=original_je.reference_id
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id=original_je.reference_id
+           AND rev_pt.reference_id IN (original_pt.id,original_pt.reference_id)
            AND (COALESCE(rev_pt.notes,'') LIKE 'عكس نصيب الشريك%'
              OR COALESCE(rev_pt.notes,'') LIKE 'عكس حصة الشريك السابقة%')
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_tx_type,
         (SELECT rev_pt.notes FROM partner_transactions rev_pt
+         JOIN partner_transactions original_pt
+           ON original_pt.id=original_je.reference_id
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id=original_je.reference_id
+           AND rev_pt.reference_id IN (original_pt.id,original_pt.reference_id)
            AND (COALESCE(rev_pt.notes,'') LIKE 'عكس نصيب الشريك%'
              OR COALESCE(rev_pt.notes,'') LIKE 'عكس حصة الشريك السابقة%')
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_notes,
@@ -4608,11 +4612,10 @@ class StationRepository {
                   FROM journal_entries je
                   JOIN journal_lines jl ON jl.journal_entry_id=je.id
                   JOIN accounts a ON a.id=jl.account_id
-                  WHERE je.status='posted' AND jl.partner_id=?
-                    AND a.code=('2200.P'||jl.partner_id)
+                  WHERE je.status='posted' AND a.code=?
                     AND jl.memo LIKE '%نصيب الشريك من المصروف المشترك:%'
                     AND je.date>=? AND je.date<?""",
-                [id, monthFrom.toIso8601String(), monthToExclusive.toIso8601String()],
+                ['2200.P$id', monthFrom.toIso8601String(), monthToExclusive.toIso8601String()],
               );
               final sharedExpenseMovement =
                   (sharedExpenseRows.first['movement'] as num?)?.round() ?? 0;
