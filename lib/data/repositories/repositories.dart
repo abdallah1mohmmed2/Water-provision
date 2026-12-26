@@ -2008,9 +2008,6 @@ class StationRepository {
     for (final row in rows) {
       final debit=(row['debit'] as num?)?.round() ?? 0, credit=(row['credit'] as num?)?.round() ?? 0, signed=credit-debit;
       running += signed; final ref='${row['reference_type']}';
-      // المصروفات تُخصم من رصيد الشريك الجاري، لكن لا تُعرض كسطور
-      // ولا تدخل في إجمالي «له/عليه» في كشفه الشخصي.
-      if (ref == 'expense' || ref == 'petty_expense') continue;
       final originalDescription = '${row['description'] ?? ''}';
       final correctedDebt = originalDescription.startsWith('مديونية مصححة على ');
       final priorDebt = originalDescription.startsWith('مديونية سابقة على ') ||
@@ -4520,6 +4517,8 @@ class StationRepository {
                 (partnerProfit?['net_amount'] as num?)?.round() ?? 0;
 
             rows.addAll(periodTransactions.where((row) =>
+              row['reference_type'] != 'expense' &&
+              row['reference_type'] != 'petty_expense' &&
               row['partner_share_reversal'] != true &&
               (row['type'] != 'share_accrual' || row['standalone_share'] == true || row['reference_type'] == 'standalone_share') &&
               row['type'] != 'irrigation_profit'
