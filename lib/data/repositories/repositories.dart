@@ -1974,7 +1974,7 @@ class StationRepository {
         (SELECT rev_pt.type FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND ((rev_pt.reference_type='irrigation_edit' AND rev_pt.reference_id=original_je.reference_id)
+           AND ((rev_pt.reference_type='irrigation_edit' AND rev_pt.reference_id=(SELECT original_pt.reference_id FROM partner_transactions original_pt WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id))
              OR (rev_pt.reference_type='irrigation_cancel' AND rev_pt.reference_id=(
                SELECT original_pt.reference_id FROM partner_transactions original_pt
                WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id)))
@@ -1982,7 +1982,7 @@ class StationRepository {
         (SELECT rev_pt.notes FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND ((rev_pt.reference_type='irrigation_edit' AND rev_pt.reference_id=original_je.reference_id)
+           AND ((rev_pt.reference_type='irrigation_edit' AND rev_pt.reference_id=(SELECT original_pt.reference_id FROM partner_transactions original_pt WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id))
              OR (rev_pt.reference_type='irrigation_cancel' AND rev_pt.reference_id=(
                SELECT original_pt.reference_id FROM partner_transactions original_pt
                WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id)))
@@ -4553,13 +4553,34 @@ class StationRepository {
               }).toList();
               // Net monthly profit accruals with their linked reversals. A
               // cancelled irrigation must not remain in the monthly total.
-              final grossProfit = monthRows.where((row) =>
+              var grossProfit = monthRows.where((row) =>
                 (row['type'] == 'share_accrual' && row['standalone_share'] != true) ||
                 row['type'] == 'partner_profit_adjustment' ||
                 row['type'] == 'share_adjustment' ||
                 row['partner_share_reversal'] == true
               ).fold<int>(0, (sum, row) =>
                 sum + ((row['signed_amount'] as num?)?.round() ?? 0));
+
+              // If this selected period has not been distributed yet, show the
+              // partner's calculated monthly entitlement as a single monthly
+              // movement. Once any distribution is posted in the period, the
+              // posted ledger rows remain the source of truth and must not be
+              // supplemented by a second preview allocation.
+              final hasPostedDistributionInPeriod = periodTransactions.any((row) =>
+                row['partner_tx_reference_type'] == 'profit_distribution' ||
+                row['reference_type'] == 'profit_distribution');
+              if (!hasPostedDistributionInPeriod) {
+                final monthlyDistribution = await report(
+                  'partner_profit_distribution',
+                  from: monthFrom,
+                  to: monthToExclusive.subtract(const Duration(days: 1)),
+                );
+                final calculatedMonthlyProfit = monthlyDistribution
+                    .where((row) => (row['id'] as num?)?.toInt() == id)
+                    .fold<int>(0, (sum, row) =>
+                      sum + ((row['gross_amount'] as num?)?.round() ?? 0));
+                grossProfit += calculatedMonthlyProfit - grossProfit;
+              }
               // Shared allocations and their reversals are one monthly debit/
               // credit movement; summing signed values prevents double charging.
               final sharedExpenseMovement = monthRows.where((row) {
