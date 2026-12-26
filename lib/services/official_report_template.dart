@@ -34,6 +34,22 @@ class OfficialReportTableSection {
 ///
 /// يعتمد على خطوط المشروع المحلية لتجنب تنزيل الخطوط من الإنترنت وقت الطباعة.
 class OfficialReportTemplate {
+  /// Decodes the station-owned PNG signature embedded in SQLite settings.
+  /// Keeping these bytes in the database makes normal SQLite backups portable.
+  static Uint8List? decodeStoredManagerSignature(String? encoded) {
+    if (encoded == null || encoded.trim().isEmpty) return null;
+    final bytes = base64Decode(encoded.trim());
+    const pngHeader = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+    if (bytes.length < pngHeader.length) {
+      throw const FormatException('بيانات توقيع مدير المحطة غير مكتملة');
+    }
+    for (var i = 0; i < pngHeader.length; i++) {
+      if (bytes[i] != pngHeader[i]) {
+        throw const FormatException('صورة توقيع مدير المحطة المخزنة ليست PNG صالحة');
+      }
+    }
+    return Uint8List.fromList(bytes);
+  }
   OfficialReportTemplate._();
 
   static const PdfColor blueCardBg = PdfColor.fromInt(0xFFD6E6F2);
@@ -135,13 +151,21 @@ class OfficialReportTemplate {
       }
     }
     Uint8List? managerSignatureBytes;
-    final signaturePath = (stationSettings['pdf_signature_path'] ?? '').trim();
-    if (signaturePath.isNotEmpty) {
-      try {
-        final signatureFile = File(signaturePath);
-        if (await signatureFile.exists()) managerSignatureBytes = await signatureFile.readAsBytes();
-      } catch (_) {
-        // Missing custom signature leaves the text-only signature line intact.
+    final storedSignature = stationSettings['pdf_signature_data'];
+    if (storedSignature != null && storedSignature.trim().isNotEmpty) {
+      managerSignatureBytes = decodeStoredManagerSignature(storedSignature);
+    } else {
+      // Legacy installations stored only an absolute local file path.
+      final signaturePath = (stationSettings['pdf_signature_path'] ?? '').trim();
+      if (signaturePath.isNotEmpty) {
+        try {
+          final signatureFile = File(signaturePath);
+          if (await signatureFile.exists()) {
+            managerSignatureBytes = await signatureFile.readAsBytes();
+          }
+        } catch (_) {
+          // Keep legacy path failures non-fatal; the embedded asset is preferred.
+        }
       }
     }
     final defaultEmblemBytes = emblemImageBytes ?? customLogoBytes ??
