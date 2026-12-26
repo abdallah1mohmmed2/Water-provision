@@ -1993,8 +1993,17 @@ class StationRepository {
       LEFT JOIN journal_entries original_je ON je.reference_type='reversal' AND original_je.id=je.reference_id
       LEFT JOIN payments p ON p.id=je.reference_id AND je.reference_type IN ('payment','worker_payment')
       LEFT JOIN expenses exp ON exp.id=je.reference_id AND je.reference_type IN ('expense','petty_expense')
+      LEFT JOIN expenses original_exp ON original_exp.id=original_je.reference_id
+        AND original_je.reference_type IN ('expense','petty_expense')
       LEFT JOIN payment_methods pm ON pm.id=COALESCE(p.payment_method_id,exp.payment_method_id)
-      WHERE $partyFilter AND je.status='posted' ORDER BY je.date ASC,je.id ASC,jl.id ASC''', args);
+      WHERE $partyFilter AND je.status='posted'
+        AND NOT (
+          (je.reference_type IN ('expense','petty_expense') AND exp.status='cancelled')
+          OR (je.reference_type='reversal'
+            AND original_je.reference_type IN ('expense','petty_expense')
+            AND original_exp.status='cancelled')
+        )
+      ORDER BY je.date ASC,je.id ASC,jl.id ASC''', args);
     var running=0; final out=<Map<String,Object?>>[];
     for (final row in rows) {
       final debit=(row['debit'] as num?)?.round() ?? 0, credit=(row['credit'] as num?)?.round() ?? 0, signed=credit-debit;
