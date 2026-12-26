@@ -3369,14 +3369,23 @@ void main() {
       to: end,
       partnerId: p1,
     );
-    final detailedProfit = detailedAfterAdjustment.singleWhere(
-      (row) => row['type'] == 'partner_monthly_profit',
-    );
+    final detailedProfitRows = detailedAfterAdjustment
+        .where((row) => row['type'] == 'partner_monthly_profit')
+        .toList();
     final detailedSharedExpense = detailedAfterAdjustment.singleWhere(
       (row) => row['type'] == 'partner_monthly_shared_expense',
     );
-    expect(detailedProfit['signed_amount'], 57500);
-    expect(detailedProfit['balance'], 50500);
+    // Profit is displayed in separate monthly rows; their total must still
+    // match the annual distribution, and the latest row carries the balance
+    // after all preceding monthly movements.
+    expect(
+      detailedProfitRows.fold<int>(
+        0,
+        (sum, row) => sum + ((row['signed_amount'] as num?)?.round() ?? 0),
+      ),
+      57500,
+    );
+    expect(detailedProfitRows.first['balance'], 50500);
     expect(detailedSharedExpense['signed_amount'], -5000);
     expect(detailedSharedExpense['balance'], 45500);
     expect((await svc.partnerBalance(p1))['balance'], 45500);
