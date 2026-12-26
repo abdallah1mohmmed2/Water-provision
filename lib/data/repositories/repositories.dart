@@ -2008,6 +2008,9 @@ class StationRepository {
     for (final row in rows) {
       final debit=(row['debit'] as num?)?.round() ?? 0, credit=(row['credit'] as num?)?.round() ?? 0, signed=credit-debit;
       running += signed; final ref='${row['reference_type']}';
+      // المصروفات تُخصم من رصيد الشريك الجاري، لكن لا تُعرض كسطور
+      // ولا تدخل في إجمالي «له/عليه» في كشفه الشخصي.
+      if (ref == 'expense' || ref == 'petty_expense') continue;
       final originalDescription = '${row['description'] ?? ''}';
       final correctedDebt = originalDescription.startsWith('مديونية مصححة على ');
       final priorDebt = originalDescription.startsWith('مديونية سابقة على ') ||
