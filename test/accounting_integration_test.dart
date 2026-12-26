@@ -5170,4 +5170,73 @@ void main() {
   });
 
 
+
+  test('كشف الشريك يستبعد المصروف الملغى وقيده العكسي من السطور والأرصدة', () async {
+    final repo = StationRepository(db);
+    final partnerId = await repo.createPartner(
+      name: 'شريك اختبار إخفاء المصروف الملغى',
+      mode: 'shares',
+      shares: 1,
+      opening: 0,
+    );
+    const title = 'مصروف يجب ألا يعود بعد الإلغاء';
+    final expenseDate = DateTime(2098, 6, 15);
+    int? expenseId;
+    try {
+      final before = await repo.partnerTransactions(partnerId);
+      final beforeNet = before.fold<int>(
+        0, (sum, row) => sum + ((row['signed_amount'] as num?)?.round() ?? 0),
+      );
+      expenseId = await svc.addExpense(
+        category: 'partners',
+        title: title,
+        amount: 3500,
+        date: expenseDate,
+        paymentMethodId: 1,
+        cashboxId: 1,
+        partnerId: partnerId,
+        userId: 1,
+      );
+      final postedRows = await repo.partnerTransactions(partnerId);
+      expect(postedRows.any((row) => '${row['description']}'.contains(title)), isTrue);
+
+      await svc.cancelExpense(expenseId, 1, 'اختبار إلغاء المصروف');
+      final cancelledRows = await repo.partnerTransactions(partnerId);
+      expect(
+        cancelledRows.any((row) => '${row['description']}'.contains(title)),
+        isFalse,
+      );
+      expect(
+        cancelledRows.any((row) =>
+          row['reference_type'] == 'reversal' &&
+          row['original_partner_tx_id'] == expenseId),
+        isFalse,
+      );
+      final afterNet = cancelledRows.fold<int>(
+        0, (sum, row) => sum + ((row['signed_amount'] as num?)?.round() ?? 0),
+      );
+      expect(afterNet, beforeNet);
+
+      final statement = await repo.report(
+        'partner_accounts',
+        partnerId: partnerId,
+      );
+      expect(
+        statement.any((row) => '${row['description']}'.contains(title)),
+        isFalse,
+      );
+    } finally {
+      if (expenseId != null) {
+        final expenseRows = await db.query(
+          'SELECT status FROM expenses WHERE id=?',
+          args: [expenseId],
+        );
+        if (expenseRows.isNotEmpty && expenseRows.first['status'] == 'posted') {
+          await svc.cancelExpense(expenseId, 1, 'تنظيف اختبار كشف الشريك');
+        }
+      }
+      await db.update('partners', {'active': 0}, 'id=?', [partnerId]);
+    }
+  });
+
 }
