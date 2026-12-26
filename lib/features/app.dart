@@ -17324,23 +17324,26 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
                   money: (value) => NumberFormat('#,##0').format(value),
                 ),
         ],
-        additionalSections: profitTotalRow == null
-            ? const []
-            : [
-                OfficialReportTableSection(
-                  title: 'صافي أرباح الشريك بعد المصروفات (مستقل عن الحركات)',
-                  columns: const ['البيان', 'له', 'عليه'],
-                  rows: [[
-                    'صافي أرباح الشريك بعد المصروفات',
-                    amountText(profitTotalRow['lah']),
-                    amountText(profitTotalRow['alayh']),
-                  ], [
-                    'إجمالي المصروفات العامة',
-                    amountText(partnerSharedExpenses),
-                    '—',
-                  ]],
-                ),
-              ],
+        additionalSections: [
+          if (profitTotalRow != null)
+            OfficialReportTableSection(
+              title: 'صافي أرباح الشريك بعد المصروفات (مستقل عن الحركات)',
+              columns: const ['البيان', 'له', 'عليه'],
+              rows: [[
+                'صافي أرباح الشريك بعد المصروفات',
+                amountText(profitTotalRow['lah']),
+                amountText(profitTotalRow['alayh']),
+              ]],
+            ),
+          OfficialReportTableSection(
+            title: 'إجمالي المصروفات العامة',
+            columns: const ['البيان', 'المبلغ'],
+            rows: [[
+              'نصيب الشريك من المصروفات العامة',
+              amountText(partnerSharedExpenses),
+            ]],
+          ),
+        ],
         minTableRows: 8,
       );
     } catch (e) {
@@ -17375,7 +17378,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
         StatBoxData(number:'5',title:'له بالحركات',value:'${fmt(lh)} ريال'),StatBoxData(number:'6',title:'عليه بالحركات',value:'${fmt(ah)} ريال',isBlueTint:true),
         StatBoxData(number:'7',title:'رصيد نهاية الفترة',value:PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round())),isLarge:true),
         StatBoxData(number:'8',title:'الرصيد الحالي',value:PartyStatementBalanceDisplay.format({'balance':_n(summary['balance'])},money:(v)=>fmt(v.round()))),
-      ],columns:const ['التاريخ','البيان','له','عليه','الرصيد'],rows:table,footerTotalRow:['إجمالي الحركات','','${fmt(lh)}','${fmt(ah)}',PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round()))],additionalSections:close==null?const []:[OfficialReportTableSection(title:'صافي أرباح الشريك بعد المصروفات (مستقل عن الحركات)',columns:const ['البيان','له','عليه'],rows:[['صافي أرباح الشريك بعد المصروفات',fmt(_n(close['lah'])),fmt(_n(close['alayh']))],['إجمالي المصروفات العامة',fmt(partnerSharedExpenses),'—']])],pageFormat:PdfPageFormat.a4.landscape,minTableRows:6);
+      ],columns:const ['التاريخ','البيان','له','عليه','الرصيد'],rows:table,footerTotalRow:['إجمالي الحركات','','${fmt(lh)}','${fmt(ah)}',PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round()))],additionalSections:[if(close!=null) OfficialReportTableSection(title:'صافي أرباح الشريك بعد المصروفات (مستقل عن الحركات)',columns:const ['البيان','له','عليه'],rows:[['صافي أرباح الشريك بعد المصروفات',fmt(_n(close['lah'])),fmt(_n(close['alayh']))]]),OfficialReportTableSection(title:'إجمالي المصروفات العامة',columns:const ['البيان','المبلغ'],rows:[['نصيب الشريك من المصروفات العامة',fmt(partnerSharedExpenses)]])],pageFormat:PdfPageFormat.a4.landscape,minTableRows:6);
     }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}
   }
   Map<String,Object?>? get partner=>selectedId==null?null:partners.cast<Map<String,Object?>>().firstWhere((x)=>x['id']==selectedId,orElse:()=>{});
