@@ -1974,18 +1974,22 @@ class StationRepository {
         (SELECT rev_pt.type FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND ((rev_pt.reference_type='irrigation_edit' AND rev_pt.reference_id=(SELECT original_pt.reference_id FROM partner_transactions original_pt WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id))
-             OR (rev_pt.reference_type='irrigation_cancel' AND rev_pt.reference_id=(
-               SELECT original_pt.reference_id FROM partner_transactions original_pt
-               WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id)))
+           AND rev_pt.reference_id=(
+             SELECT original_pt.reference_id FROM partner_transactions original_pt
+             WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id
+           )
+           AND (COALESCE(rev_pt.notes,'') LIKE 'عكس نصيب الشريك%'
+             OR COALESCE(rev_pt.notes,'') LIKE 'عكس حصة الشريك السابقة%')
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_tx_type,
         (SELECT rev_pt.notes FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND ((rev_pt.reference_type='irrigation_edit' AND rev_pt.reference_id=(SELECT original_pt.reference_id FROM partner_transactions original_pt WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id))
-             OR (rev_pt.reference_type='irrigation_cancel' AND rev_pt.reference_id=(
-               SELECT original_pt.reference_id FROM partner_transactions original_pt
-               WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id)))
+           AND rev_pt.reference_id=(
+             SELECT original_pt.reference_id FROM partner_transactions original_pt
+             WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id
+           )
+           AND (COALESCE(rev_pt.notes,'') LIKE 'عكس نصيب الشريك%'
+             OR COALESCE(rev_pt.notes,'') LIKE 'عكس حصة الشريك السابقة%')
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_notes,
         CASE WHEN EXISTS (SELECT 1 FROM journal_entries rev WHERE rev.reference_type='reversal' AND rev.reference_id=je.id AND rev.status='posted') THEN 1 ELSE 0 END is_reversed
       FROM journal_entries je JOIN journal_lines jl ON jl.journal_entry_id=je.id JOIN accounts a ON a.id=jl.account_id
@@ -4589,22 +4593,20 @@ class StationRepository {
               }).fold<int>(0, (sum, row) =>
                 sum + ((row['signed_amount'] as num?)?.round() ?? 0));
               final statementDate = monthToExclusive.subtract(const Duration(days: 1));
-              var balanceBeforeSharedExpense = 0;
               var balanceAfterSharedExpense = 0;
               for (final tx in transactions) {
                 final txDate = DateTime.tryParse('${tx['date'] ?? ''}');
                 if (txDate == null || !txDate.isBefore(monthToExclusive)) continue;
-                final signed = (tx['signed_amount'] as num?)?.round() ?? 0;
-                final memo = '${tx['memo'] ?? ''} ${tx['description'] ?? ''}';
-                final isSharedExpense = memo.contains('نصيب الشريك من المصروف المشترك:');
-                final isCurrentMonthSharedExpense = isSharedExpense &&
-                    !txDate.isBefore(monthFrom) &&
-                    txDate.isBefore(monthToExclusive);
-                balanceAfterSharedExpense += signed;
-                if (!isCurrentMonthSharedExpense) {
-                  balanceBeforeSharedExpense += signed;
-                }
+                balanceAfterSharedExpense +=
+                    (tx['signed_amount'] as num?)?.round() ?? 0;
               }
+              // The visible monthly shared-expense row is the only place this
+              // movement is shown. Derive the pre-expense balance from the
+              // ledger closing balance and the exact net monthly allocation
+              // (including any reversals), rather than relying on note text
+              // that may differ between migrated ledger rows.
+              final balanceBeforeSharedExpense =
+                  balanceAfterSharedExpense - sharedExpenseMovement;
               if (grossProfit != 0) {
                 rows.add({
                   'date': statementDate.toIso8601String(),
