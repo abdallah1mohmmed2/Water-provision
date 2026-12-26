@@ -4579,7 +4579,7 @@ class StationRepository {
                     .where((row) => (row['id'] as num?)?.toInt() == id)
                     .fold<int>(0, (sum, row) =>
                       sum + ((row['gross_amount'] as num?)?.round() ?? 0));
-                grossProfit += calculatedMonthlyProfit - grossProfit;
+                grossProfit = calculatedMonthlyProfit;
               }
               // Shared allocations and their reversals are one monthly debit/
               // credit movement; summing signed values prevents double charging.
