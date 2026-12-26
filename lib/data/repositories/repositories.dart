@@ -1974,7 +1974,10 @@ class StationRepository {
         (SELECT rev_pt.type FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id=(
+           AND rev_pt.reference_id IN (
+             SELECT original_pt.id FROM partner_transactions original_pt
+             WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id
+             UNION
              SELECT original_pt.reference_id FROM partner_transactions original_pt
              WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id
            )
@@ -1984,7 +1987,10 @@ class StationRepository {
         (SELECT rev_pt.notes FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id=(
+           AND rev_pt.reference_id IN (
+             SELECT original_pt.id FROM partner_transactions original_pt
+             WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id
+             UNION
              SELECT original_pt.reference_id FROM partner_transactions original_pt
              WHERE original_pt.id=original_je.reference_id AND original_pt.partner_id=rev_pt.partner_id
            )
