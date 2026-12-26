@@ -2029,8 +2029,7 @@ class StationRepository {
       final isLinkedPartnerShareReversal =
           ref == 'reversal' &&
           row['partner_reversal_tx_type'] == 'irrigation_reversal' &&
-          (reversalNote.startsWith('عكس نصيب الشريك') ||
-           reversalNote.startsWith('عكس حصة الشريك السابقة'));
+          reversalNote.isNotEmpty;
       final partnerShareReversal =
           (ref == 'partner' &&
               row['partner_tx_type'] == 'irrigation_reversal' &&
@@ -4629,21 +4628,20 @@ class StationRepository {
                     .fold<int>(0, (sum, row) =>
                       sum + ((row['gross_amount'] as num?)?.round() ?? 0));
               }
-              // Shared allocations and their reversals are one monthly debit/
-              // credit movement; summing signed values prevents double charging.
-              final sharedExpenseRows = await db.rawQuery(
-                """SELECT COALESCE(SUM(jl.credit-jl.debit),0) movement
-                  FROM journal_entries je
-                  JOIN journal_lines jl ON jl.journal_entry_id=je.id
-                  JOIN accounts a ON a.id=jl.account_id
-                  WHERE je.status='posted' AND a.code=?
-                    AND jl.partner_id=?
-                    AND date(je.date)>=date(?) AND date(je.date)<date(?)
-                    AND COALESCE(jl.memo,'') LIKE '%نصيب الشريك من المصروف المشترك%'""",
-                ['2200.P$id', id, monthFrom.toIso8601String(), monthToExclusive.toIso8601String()],
+              // Use the same authoritative allocation calculation as the
+              // distribution report. The payable balance may already include
+              // these allocations inside the posted profit distribution, so
+              // reading only journal-line memo text can incorrectly return zero.
+              final monthlyDistributionForExpenses = await report(
+                'partner_profit_distribution',
+                from: monthFrom,
+                to: monthToExclusive.subtract(const Duration(days: 1)),
               );
-              final sharedExpenseMovement =
-                  (sharedExpenseRows.first['movement'] as num?)?.round() ?? 0;
+              final sharedExpenseAmount = monthlyDistributionForExpenses
+                  .where((row) => (row['id'] as num?)?.toInt() == id)
+                  .fold<int>(0, (sum, row) =>
+                    sum + ((row['shared_expenses'] as num?)?.round() ?? 0));
+              final sharedExpenseMovement = -sharedExpenseAmount;
               final statementDate = monthToExclusive.subtract(const Duration(days: 1));
               final balanceRows = await db.rawQuery(
                 """SELECT COALESCE(SUM(jl.credit-jl.debit),0) balance
