@@ -151,7 +151,11 @@ class OfficialReportTemplate {
       }
     }
     Uint8List? managerSignatureBytes;
-    final storedSignature = stationSettings['pdf_signature_data'];
+    // The Base64 signature is intentionally excluded from bulk settings
+    // reads because it can be larger than Android's CursorWindow row limit.
+    final storedSignature = await StationRepository().settingValue(
+      'pdf_signature_data',
+    );
     if (storedSignature != null && storedSignature.trim().isNotEmpty) {
       managerSignatureBytes = decodeStoredManagerSignature(storedSignature);
     } else {
