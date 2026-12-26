@@ -2025,16 +2025,14 @@ class StationRepository {
       final standaloneShare = ref == 'partner' && row['partner_tx_reference_type'] == 'standalone_share';
       final memo = '${row['memo'] ?? ''}'.trim();
       final partnerNote = '${row['partner_transaction_notes'] ?? ''}'.trim();
-      final reversalNote = '${row['partner_reversal_notes'] ?? ''}'.trim();
       final isLinkedPartnerShareReversal =
           ref == 'reversal' &&
-          row['partner_reversal_tx_type'] == 'irrigation_reversal' &&
-          reversalNote.isNotEmpty;
+          row['partner_reversal_tx_type'] == 'irrigation_reversal';
+      // The linked transaction reference is authoritative; notes are display
+      // text and must not determine whether a posted reversal is recognized.
       final partnerShareReversal =
           (ref == 'partner' &&
-              row['partner_tx_type'] == 'irrigation_reversal' &&
-              (partnerNote.startsWith('عكس نصيب الشريك') ||
-               partnerNote.startsWith('عكس حصة الشريك السابقة'))) ||
+              row['partner_tx_type'] == 'irrigation_reversal') ||
           isLinkedPartnerShareReversal;
       final type = partnerShareReversal
           ? 'irrigation_reversal'
