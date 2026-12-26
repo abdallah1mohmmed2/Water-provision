@@ -1393,10 +1393,10 @@ void main() {
     final monthlyProfitRows = statement.where(
       (row) => row['type'] == 'partner_monthly_profit',
     );
-    // The irrigation accrual and its linked reversal net to zero in the
-    // monthly row; reversal detail stays hidden from the statement.
+    // The original accrual is reversed and hidden, while editing the
+    // irrigation creates a fresh accrual from its updated duration.
     expect(monthlyProfitRows.fold<int>(0, (sum, row) =>
-      sum + ((row['signed_amount'] as num?)?.round() ?? 0)), 0);
+      sum + ((row['signed_amount'] as num?)?.round() ?? 0)), 10800);
     expect(statement.any((row) => row['type'] == 'partner_profit_total'), isFalse);
     expect(statement.fold<int>(0, (sum, row) =>
       sum + ((row['signed_amount'] as num?)?.round() ?? 0)),
