@@ -162,6 +162,19 @@ class OfficialReportTemplate {
           final signatureFile = File(signaturePath);
           if (await signatureFile.exists()) {
             managerSignatureBytes = await signatureFile.readAsBytes();
+            // Migrate an existing local-only signature into SQLite the first
+            // time a report is generated after this upgrade. This makes all
+            // subsequent database backups portable without requiring the
+            // station manager to select the image again.
+            try {
+              await StationRepository().setSetting(
+                'pdf_signature_data',
+                base64Encode(managerSignatureBytes!),
+              );
+            } catch (_) {
+              // Keep this report usable even if the one-time migration cannot
+              // be persisted; the image is still available from the old path.
+            }
           }
         } catch (_) {
           // Keep legacy path failures non-fatal; the embedded asset is preferred.
