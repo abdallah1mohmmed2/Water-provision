@@ -18777,7 +18777,16 @@ class _SettingsState extends State<SettingsPage> {
         await signatureDir.create(recursive: true);
         final saved = File('${signatureDir.path}/manager_signature.png');
         await saved.writeAsBytes(bytes, flush: true);
-        if (!await runGuarded(context, () => widget.r.setSetting(key, saved.path))) return;
+        // Keep the image itself in SQLite so verified database backups carry
+        // the signature across restore/device changes. The path remains only
+        // as a compatibility fallback for older installations.
+        if (!await runGuarded(
+          context,
+          () async {
+            await widget.r.setSetting('pdf_signature_data', base64Encode(bytes));
+            await widget.r.setSetting(key, saved.path);
+          },
+        )) return;
         await load();
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تم حفظ توقيع مدير المحطة وسيظهر في تقارير PDF.')));
         return;
