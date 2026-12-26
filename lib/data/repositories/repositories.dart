@@ -4565,11 +4565,11 @@ class StationRepository {
                   sum + (((row['signed_amount'] as num?)?.round() ?? 0) < 0
                       ? -((row['signed_amount'] as num).round()) : 0));
               final statementDate = monthToExclusive.subtract(const Duration(days: 1));
-              var balanceBeforeSharedExpense = openingBalance;
-              var balanceAfterSharedExpense = openingBalance;
+              var balanceBeforeSharedExpense = 0;
+              var balanceAfterSharedExpense = 0;
               for (final tx in transactions) {
                 final txDate = DateTime.tryParse('${tx['date'] ?? ''}');
-                if (txDate == null || txDate.isAfter(statementDate)) continue;
+                if (txDate == null || !txDate.isBefore(monthToExclusive)) continue;
                 final signed = (tx['signed_amount'] as num?)?.round() ?? 0;
                 final memo = '${tx['memo'] ?? ''} ${tx['description'] ?? ''}';
                 final isSharedExpense = memo.contains('نصيب الشريك من المصروف المشترك:');
@@ -4697,6 +4697,14 @@ class StationRepository {
             if (bd == null) return -1;
             final byDate = bd.compareTo(ad);
             if (byDate != 0) return byDate;
+            final aMonthOrder = a['statement_month_order'] as num?;
+            final bMonthOrder = b['statement_month_order'] as num?;
+            if (aMonthOrder != null || bMonthOrder != null) {
+              if (aMonthOrder == null) return -1;
+              if (bMonthOrder == null) return 1;
+              final byMonthOrder = aMonthOrder.compareTo(bMonthOrder);
+              if (byMonthOrder != 0) return byMonthOrder;
+            }
             final aOpening = a['type'] == 'opening_balance';
             final bOpening = b['type'] == 'opening_balance';
             if (aOpening != bOpening) return aOpening ? -1 : 1;
