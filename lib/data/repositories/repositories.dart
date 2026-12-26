@@ -4403,7 +4403,6 @@ class StationRepository {
         {
           await accounting.ensureSharedExpensePartnerAllocations();
           final rows = <Map<String, Object?>>[];
-          final profitSummaryRows = <Map<String, Object?>>[];
           final selectedPartners = <Map<String, Object?>>[];
           if (partnerId != null && partnerId > 0) {
             selectedPartners.addAll(await db.rawQuery(
@@ -4552,18 +4551,20 @@ class StationRepository {
                     !date.isBefore(monthFrom) &&
                     date.isBefore(monthToExclusive);
               }).toList();
-              final grossProfit = monthRows
-                  .where((row) => row['type'] == 'share_accrual' &&
-                      row['partner_share_reversal'] != true &&
-                      row['standalone_share'] != true)
-                  .fold<int>(0, (sum, row) =>
-                      sum + (((row['signed_amount'] as num?)?.round() ?? 0).clamp(0, 1 << 62)));
-              final sharedExpense = monthRows.where((row) {
+              // Net monthly profit accruals with their linked reversals. A
+              // cancelled irrigation must not remain in the monthly total.
+              final grossProfit = monthRows.where((row) =>
+                (row['type'] == 'share_accrual' && row['standalone_share'] != true) ||
+                row['partner_share_reversal'] == true
+              ).fold<int>(0, (sum, row) =>
+                sum + ((row['signed_amount'] as num?)?.round() ?? 0));
+              // Shared allocations and their reversals are one monthly debit/
+              // credit movement; summing signed values prevents double charging.
+              final sharedExpenseMovement = monthRows.where((row) {
                 final memo = '${row['memo'] ?? ''} ${row['description'] ?? ''}';
                 return memo.contains('نصيب الشريك من المصروف المشترك:');
               }).fold<int>(0, (sum, row) =>
-                  sum + (((row['signed_amount'] as num?)?.round() ?? 0) < 0
-                      ? -((row['signed_amount'] as num).round()) : 0));
+                sum + ((row['signed_amount'] as num?)?.round() ?? 0));
               final statementDate = monthToExclusive.subtract(const Duration(days: 1));
               var balanceBeforeSharedExpense = 0;
               var balanceAfterSharedExpense = 0;
@@ -4597,17 +4598,17 @@ class StationRepository {
                   'statement_kind': 'partner',
                 });
               }
-              if (sharedExpense != 0) {
+              if (sharedExpenseMovement != 0) {
                 rows.add({
                   'date': statementDate.toIso8601String(),
                   'partner_id': id,
                   'partner_name': name,
                   'description': '$name - مصروفات عامة شهر ${monthCursor.month}/${monthCursor.year}',
                   'type': 'partner_monthly_shared_expense',
-                  'lah': 0,
-                  'alayh': sharedExpense,
-                  'amount': sharedExpense,
-                  'signed_amount': -sharedExpense,
+                  'lah': sharedExpenseMovement > 0 ? sharedExpenseMovement : 0,
+                  'alayh': sharedExpenseMovement < 0 ? -sharedExpenseMovement : 0,
+                  'amount': sharedExpenseMovement.abs(),
+                  'signed_amount': sharedExpenseMovement,
                   'balance': balanceAfterSharedExpense,
                   'statement_month_order': 1,
                   'statement_kind': 'partner',
@@ -4694,7 +4695,6 @@ class StationRepository {
             return ((b['journal_line_id'] as num?) ?? 0)
                 .compareTo((a['journal_line_id'] as num?) ?? 0);
           });
-          rows.addAll(profitSummaryRows);
           // Share reversals remain in the underlying ledger solely to net cancelled accruals;
           // they are excluded from visible statement rows. Other genuine reversal types stay visible.
           return rows.where((row) => row['partner_share_reversal'] != true).toList();
