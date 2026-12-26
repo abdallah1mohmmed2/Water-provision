@@ -4555,6 +4555,8 @@ class StationRepository {
               // cancelled irrigation must not remain in the monthly total.
               final grossProfit = monthRows.where((row) =>
                 (row['type'] == 'share_accrual' && row['standalone_share'] != true) ||
+                row['type'] == 'partner_profit_adjustment' ||
+                row['type'] == 'share_adjustment' ||
                 row['partner_share_reversal'] == true
               ).fold<int>(0, (sum, row) =>
                 sum + ((row['signed_amount'] as num?)?.round() ?? 0));
