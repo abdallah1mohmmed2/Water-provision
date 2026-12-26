@@ -1390,11 +1390,17 @@ void main() {
       '${row['description']}'.contains('عكس نصيب الشريك') ||
       '${row['description']}'.contains('عكس حصة الشريك السابقة')), isFalse);
 
-    final profitTotal = statement.singleWhere(
-      (row) => row['type'] == 'partner_profit_total',
+    final monthlyProfitRows = statement.where(
+      (row) => row['type'] == 'partner_monthly_profit',
     );
-    expect((profitTotal['balance'] as num).round(),
-        (await svc.partnerBalance(partner))['balance']);
+    // The irrigation accrual and its linked reversal net to zero in the
+    // monthly row; reversal detail stays hidden from the statement.
+    expect(monthlyProfitRows.fold<int>(0, (sum, row) =>
+      sum + ((row['signed_amount'] as num?)?.round() ?? 0)), 0);
+    expect(statement.any((row) => row['type'] == 'partner_profit_total'), isFalse);
+    expect(statement.fold<int>(0, (sum, row) =>
+      sum + ((row['signed_amount'] as num?)?.round() ?? 0)),
+      (await svc.partnerBalance(partner))['balance']);
     for (final row in previousPartnerStates) {
       await db.update('partners', {'active': row['active']}, 'id=?', [row['id']]);
     }
@@ -1969,7 +1975,8 @@ void main() {
     );
     expect(manual['signed_amount'], 19273);
     expect('${manual['description']}', contains('10 من 32'));
-    expect(statement.any((row) => row['type'] == 'partner_profit_total'), isTrue);
+    expect(statement.any((row) => row['type'] == 'partner_profit_total'), isFalse);
+    expect(statement.any((row) => row['type'] == 'partner_monthly_profit'), isFalse);
   });
 
   test('استحقاق حصة الشريك يُقيَّد على 3200 لا على مصروف العمال 5000', () async {
@@ -2825,8 +2832,9 @@ void main() {
     expect(privateRow['net_amount'],
         (privateRow['gross_amount'] as num) - partnerExpenseAmount - generalExpenseShare);
 
-    // The partner statement's separate profit summary must match the same
-    // net entitlement shown in details and the distribution report.
+    // The statement now separates monthly gross earnings from the shared
+    // expense debit. The personal expense remains reflected in the balance
+    // without being folded into the shared-expense summary.
     final statementRows = await repo.report(
       'partner_accounts',
       partnerId: partnerId,
@@ -2834,12 +2842,15 @@ void main() {
       to: end,
     );
     final statementProfit = statementRows.singleWhere(
-      (row) => row['type'] == 'partner_profit_total',
+      (row) => row['type'] == 'partner_monthly_profit',
     );
-    expect(statementProfit['net_amount'], privateRow['net_amount']);
-    expect(statementProfit['lah'], privateRow['net_amount']);
-    expect(statementProfit['alayh'], 0);
+    final statementSharedExpense = statementRows.singleWhere(
+      (row) => row['type'] == 'partner_monthly_shared_expense',
+    );
     expect(statementProfit['signed_amount'], privateRow['gross_amount']);
+    expect(statementSharedExpense['signed_amount'], -generalExpenseShare);
+    expect(statementSharedExpense['balance'],
+        (await svc.partnerBalance(partnerId))['balance']);
 
     await svc.cancelExpense(partnerExpenseId, 1, 'إلغاء ضمن اختبار دورة المصروفات');
     expect(await cashboxBalance(cashboxId), cashBeforePrivate);
@@ -3359,10 +3370,15 @@ void main() {
       partnerId: p1,
     );
     final detailedProfit = detailedAfterAdjustment.singleWhere(
-      (row) => row['type'] == 'partner_profit_total',
+      (row) => row['type'] == 'partner_monthly_profit',
+    );
+    final detailedSharedExpense = detailedAfterAdjustment.singleWhere(
+      (row) => row['type'] == 'partner_monthly_shared_expense',
     );
     expect(detailedProfit['signed_amount'], 57500);
-    expect(detailedProfit['balance'], 45500);
+    expect(detailedProfit['balance'], 50500);
+    expect(detailedSharedExpense['signed_amount'], -5000);
+    expect(detailedSharedExpense['balance'], 45500);
     expect((await svc.partnerBalance(p1))['balance'], 45500);
 
     // الفترة المقفلة فعليًا يجب أن تمنع ترحيل توزيع جديد حتى لو كان التقرير قابلًا للعرض.
@@ -4429,7 +4445,7 @@ void main() {
         to: start,
       );
       final privateProfitRow = privatePartnerReport.singleWhere(
-        (row) => row['type'] == 'partner_profit_total',
+        (row) => row['type'] == 'partner_monthly_profit',
       );
       expect(privateProfitRow['signed_amount'], 10800);
 
