@@ -3289,7 +3289,11 @@ class _RecordDetailsState extends State<RecordDetailsPage> {
             whereArgs: [widget.id],
             limit: 1,
           )).first;
-          h = await widget.r.partnerTransactions(widget.id);
+          h = (await widget.r.partnerTransactions(widget.id))
+              .where((row) =>
+                  row['reference_type'] != 'expense' &&
+                  row['reference_type'] != 'petty_expense')
+              .toList();
           financial = await widget.r.partyFinancialSummary(
             'partner',
             widget.id,
