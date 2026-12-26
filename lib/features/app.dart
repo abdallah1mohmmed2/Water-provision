@@ -17133,6 +17133,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
   bool loading=true;
   String? error;
   bool hybridSystem=false;
+  int sharedExpenses=0;
   Map<String,int> hybridSolar={};
   Map<String,int> hybridDiesel={};
 
@@ -17158,10 +17159,13 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
     try {
       final settings=await widget.r.settings();final isHybrid=settings['system_type']=='equivalent_hybrid';
       final list=await widget.r.partners(includeInactive: true);final id=selectedId;
-      var detail=<Map<String,Object?>>[]; var totals=<String,Object?>{};var solarSummary=<String,int>{};var dieselSummary=<String,int>{};
+      var detail=<Map<String,Object?>>[]; var totals=<String,Object?>{};var solarSummary=<String,int>{};var dieselSummary=<String,int>{};var partnerSharedExpenses=0;
       if(id!=null){
         detail=await widget.r.report('partner_accounts',partnerId:id,from:from,to:to);
         totals=await widget.r.partyFinancialSummary('partner',id);
+        final distribution=await widget.r.report('partner_profit_distribution',from:from,to:to);
+        final distributionRow=distribution.where((x)=>(x['id'] as num?)?.toInt()==id).firstOrNull;
+        partnerSharedExpenses=(distributionRow?['shared_expenses'] as num?)?.round()??0;
         if(isHybrid){final station=await widget.r.accounting.currentStationId();final args=<Object?>[station,id];var dateSql='';if(from!=null){dateSql+=' AND date(i.date)>=date(?)';args.add(DateTime(from!.year,from!.month,from!.day).toIso8601String());}if(to!=null){dateSql+=' AND date(i.date)<date(?)';args.add(DateTime(to!.year,to!.month,to!.day+1).toIso8601String());}
           final ir=await widget.r.db.rawQuery('''SELECT CASE WHEN i.system_type='equivalent_hybrid' THEN COALESCE(i.hybrid_source,'') ELSE i.system_type END source_type,COUNT(*) operations,COALESCE(SUM(i.chargeable_minutes),SUM(i.minutes)) minutes,COALESCE(SUM(i.total_amount),0) amount FROM irrigations i WHERE i.station_id=? AND i.partner_id=? AND i.party_type='partner' AND COALESCE(i.status,'')!='cancelled' $dateSql GROUP BY CASE WHEN i.system_type='equivalent_hybrid' THEN COALESCE(i.hybrid_source,'') ELSE i.system_type END''',args);
           for(final x in ir){final src='${x['source_type']}';final target=src=='solar'?solarSummary:src=='diesel'?dieselSummary:null;if(target!=null){target['operations']=(x['operations'] as num?)?.toInt()??0;target['minutes']=(x['minutes'] as num?)?.round()??0;target['amount']=(x['amount'] as num?)?.round()??0;}}
@@ -17188,7 +17192,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
           }];
         }
       }
-      if(mounted)setState((){partners=list;selectedId=id;rows=detail;summary=totals;hybridSystem=isHybrid;hybridSolar=solarSummary;hybridDiesel=dieselSummary;loading=false;});
+      if(mounted)setState((){partners=list;selectedId=id;rows=detail;summary=totals;sharedExpenses=partnerSharedExpenses;hybridSystem=isHybrid;hybridSolar=solarSummary;hybridDiesel=dieselSummary;loading=false;});
     }catch(e){if(mounted)setState((){error=friendlyError(e);loading=false;});}
   }
   Future<void> _pickDate(bool start) async {final d=await showDatePicker(context:context,firstDate:DateTime(2020),lastDate:DateTime(2100),initialDate:(start?from:to)??AppClock.now(),locale:const Locale('ar'));if(d!=null){setState((){if(start) {
@@ -17249,6 +17253,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
       final distributionRow = distribution.where((x) => (x['id'] as num?)?.toInt() == selectedId).firstOrNull;
       final grossShare = (distributionRow?['gross_amount'] as num?)?.round() ?? _n(summary['earnings']);
       final netAfterCosts = (distributionRow?['net_amount'] as num?)?.round() ?? grossShare;
+      final partnerSharedExpenses = (distributionRow?['shared_expenses'] as num?)?.round() ?? 0;
       final shares = p['ownership_mode'] == 'percentage'
           ? '${p['ownership_percentage'] ?? 0}%'
           : '${p['shares_count'] ?? 0} حصة';
@@ -17297,7 +17302,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
         reportTitle: 'كشف حساب شريك: ${p['name'] ?? 'غير محدد'} — $periodLabel',
         summaryBoxes: [
           StatBoxData(number: '1', title: 'إجمالي ساعات التشغيل', value: '${(minutes / 60).toStringAsFixed(2)} ساعة'),
-          StatBoxData(number: '2', title: 'إجمالي المصروفات العامة', value: amountText(financial['expenses']), isBlueTint: true),
+          StatBoxData(number: '2', title: 'نصيب الشريك من المصروفات العامة', value: amountText(partnerSharedExpenses), isBlueTint: true),
           StatBoxData(number: '3', title: 'إجمالي المسحوبات', value: amountText(allWithdrawals)),
           StatBoxData(number: '4', title: 'إجمالي دخل المشروع', value: amountText(financial['revenue']), isBlueTint: true),
           StatBoxData(number: '5', title: 'عدد أسهم الشريك', value: shares),
@@ -17329,6 +17334,10 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
                     'صافي أرباح الشريك بعد المصروفات',
                     amountText(profitTotalRow['lah']),
                     amountText(profitTotalRow['alayh']),
+                  ], [
+                    'إجمالي المصروفات العامة',
+                    amountText(partnerSharedExpenses),
+                    '—',
                   ]],
                 ),
               ],
@@ -17353,7 +17362,11 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
       final fin=partnerStatementPdfFinancialMovements(rows).reversed.toList();
       final lh=fin.fold<int>(0,(s,x)=>s+_n(x['lah']));final ah=fin.fold<int>(0,(s,x)=>s+_n(x['alayh']));
       final table=<List<String>>[];for(final x in fin){table.add([_date(x['date']),'${x['description']??_type(x['type'])}',_n(x['lah'])==0?'—':money(_n(x['lah'])),_n(x['alayh'])==0?'—':money(_n(x['alayh'])),PartyStatementBalanceDisplay.format(x,money:(v)=>NumberFormat('#,##0').format(v))]);}
-      final close=partnerStatementPdfNetProfitSummary(rows);final now=AppClock.now();String fmt(int v)=>NumberFormat('#,##0').format(v);
+      final close=partnerStatementPdfNetProfitSummary(rows);
+      final distribution=await widget.r.report('partner_profit_distribution',from:from,to:to);
+      final distributionRow=distribution.where((x)=>(x['id'] as num?)?.toInt()==selectedId).firstOrNull;
+      final partnerSharedExpenses=(distributionRow?['shared_expenses'] as num?)?.round()??0;
+      final now=AppClock.now();String fmt(int v)=>NumberFormat('#,##0').format(v);
       await OfficialReportTemplate.preview(rightHeader1:cfg['station_name']??'منظومة السقيا',rightHeader2:cfg['organization_name']??'الإدارة المالية',rightHeader3:'النوع الثالث — شمسي وديزل',date:DateFormat('yyyy/MM/dd').format(now),refNumber:'HP-${DateFormat('yyMMdd-HHmm').format(now)}',attachments:'الفترة: ${from==null?'من البداية':DateFormat('yyyy/MM/dd').format(from!)} إلى ${to==null?'حتى اليوم':DateFormat('yyyy/MM/dd').format(to!)}',reportTitle:'كشف حساب الشريك — ${p['name']??''}',summaryBoxes:[
         StatBoxData(number:'1',title:'سقايات شمسي',value:'${agg('solar','operations')} • ${(agg('solar','minutes')/60).toStringAsFixed(2)} ساعة',isBlueTint:true),
         StatBoxData(number:'2',title:'قيمة شمسي',value:'${fmt(agg('solar','amount'))} ريال'),
@@ -17362,7 +17375,7 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
         StatBoxData(number:'5',title:'له بالحركات',value:'${fmt(lh)} ريال'),StatBoxData(number:'6',title:'عليه بالحركات',value:'${fmt(ah)} ريال',isBlueTint:true),
         StatBoxData(number:'7',title:'رصيد نهاية الفترة',value:PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round())),isLarge:true),
         StatBoxData(number:'8',title:'الرصيد الحالي',value:PartyStatementBalanceDisplay.format({'balance':_n(summary['balance'])},money:(v)=>fmt(v.round()))),
-      ],columns:const ['التاريخ','البيان','له','عليه','الرصيد'],rows:table,footerTotalRow:['إجمالي الحركات','','${fmt(lh)}','${fmt(ah)}',PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round()))],additionalSections:close==null?const []:[OfficialReportTableSection(title:'صافي أرباح الشريك بعد المصروفات (مستقل عن الحركات)',columns:const ['البيان','له','عليه'],rows:[['صافي أرباح الشريك بعد المصروفات',fmt(_n(close['lah'])),fmt(_n(close['alayh']))]])],pageFormat:PdfPageFormat.a4.landscape,minTableRows:6);
+      ],columns:const ['التاريخ','البيان','له','عليه','الرصيد'],rows:table,footerTotalRow:['إجمالي الحركات','','${fmt(lh)}','${fmt(ah)}',PartyStatementBalanceDisplay.format(close??{'balance':0},money:(v)=>fmt(v.round()))],additionalSections:close==null?const []:[OfficialReportTableSection(title:'صافي أرباح الشريك بعد المصروفات (مستقل عن الحركات)',columns:const ['البيان','له','عليه'],rows:[['صافي أرباح الشريك بعد المصروفات',fmt(_n(close['lah'])),fmt(_n(close['alayh']))],['إجمالي المصروفات العامة',fmt(partnerSharedExpenses),'—']])],pageFormat:PdfPageFormat.a4.landscape,minTableRows:6);
     }catch(e){if(mounted)ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(friendlyError(e))));}
   }
   Map<String,Object?>? get partner=>selectedId==null?null:partners.cast<Map<String,Object?>>().firstWhere((x)=>x['id']==selectedId,orElse:()=>{});
@@ -17675,6 +17688,17 @@ class _PartnerAccountsReportState extends State<PartnerAccountsReportPage> {
                           const SizedBox(width: 9),
                           _kpi('إجمالي عليه', money(alayh), Icons.north_east_rounded, _reportOrange),
                         ],
+                      ),
+                      const SizedBox(height: 9),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+                        decoration: BoxDecoration(color: _reportSurface, borderRadius: BorderRadius.circular(16), border: Border.all(color: _reportLine)),
+                        child: Row(children: [
+                          Icon(Icons.receipt_long_rounded, color: _reportOrange),
+                          const SizedBox(width: 9),
+                          Expanded(child: Text('نصيب الشريك من المصروفات العامة', style: TextStyle(color: _reportInk, fontWeight: FontWeight.w800))),
+                          Text(money(sharedExpenses), style: TextStyle(color: _reportOrange, fontWeight: FontWeight.w900)),
+                        ]),
                       ),
                       if(hybridSystem) ...[
                         const SizedBox(height:12),Container(padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:_reportSurface,borderRadius:BorderRadius.circular(18),border:Border.all(color:_reportLine)),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[Text('تفصيل السقايات الخاصة بالشريك — النوع الثالث',style:TextStyle(color:_reportInk,fontWeight:FontWeight.w900)),const SizedBox(height:10),Text('شمسي: ${hybridSolar['operations']??0} سقاية • ${((hybridSolar['minutes']??0)/60).toStringAsFixed(2)} ساعة • ${money(hybridSolar['amount']??0)}',style:TextStyle(color:_reportGreen,fontWeight:FontWeight.w800)),const SizedBox(height:6),Text('ديزل: ${hybridDiesel['operations']??0} سقاية • ${((hybridDiesel['minutes']??0)/60).toStringAsFixed(2)} ساعة • ${money(hybridDiesel['amount']??0)}',style:TextStyle(color:_reportOrange,fontWeight:FontWeight.w800))])),
