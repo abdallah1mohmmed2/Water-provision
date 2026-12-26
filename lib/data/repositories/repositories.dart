@@ -4573,8 +4573,13 @@ class StationRepository {
                 final signed = (tx['signed_amount'] as num?)?.round() ?? 0;
                 final memo = '${tx['memo'] ?? ''} ${tx['description'] ?? ''}';
                 final isSharedExpense = memo.contains('نصيب الشريك من المصروف المشترك:');
+                final isCurrentMonthSharedExpense = isSharedExpense &&
+                    !txDate.isBefore(monthFrom) &&
+                    txDate.isBefore(monthToExclusive);
                 balanceAfterSharedExpense += signed;
-                if (!isSharedExpense) balanceBeforeSharedExpense += signed;
+                if (!isCurrentMonthSharedExpense) {
+                  balanceBeforeSharedExpense += signed;
+                }
               }
               if (grossProfit != 0) {
                 rows.add({
