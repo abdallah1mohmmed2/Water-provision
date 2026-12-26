@@ -4559,12 +4559,36 @@ class StationRepository {
               ).fold<int>(0, (sum, row) =>
                 sum + ((row['signed_amount'] as num?)?.round() ?? 0));
 
-              // Build the monthly credit from the partner's posted ledger
-              // movements (direct irrigation entitlements, posted distribution
-              // allocations and adjustments). Do not call the distribution
-              // preview for each calendar month: a distribution may have been
-              // posted for a larger period (for example a full year), and a
-              // monthly preview would allocate that same profit again.
+              // Use the monthly preview only when no posted distribution
+              // covers this calendar month. A yearly distribution is stored
+              // against its period start and posted at its period end; treating
+              // each month inside that year as undistributed would allocate the
+              // same annual profit repeatedly.
+              final coveredDistributionRows = await db.rawQuery(
+                """SELECT 1 FROM partner_transactions pt
+                  JOIN partners p ON p.id=pt.partner_id
+                  WHERE p.station_id=(SELECT station_id FROM partners WHERE id=?)
+                    AND pt.reference_type='profit_distribution'
+                    AND CAST(pt.reference_id AS INTEGER)<=?
+                    AND pt.date>=?
+                  LIMIT 1""",
+                [
+                  id,
+                  monthFrom.millisecondsSinceEpoch,
+                  monthToExclusive.subtract(const Duration(microseconds: 1)).toIso8601String(),
+                ],
+              );
+              if (coveredDistributionRows.isEmpty) {
+                final monthlyDistribution = await report(
+                  'partner_profit_distribution',
+                  from: monthFrom,
+                  to: monthToExclusive.subtract(const Duration(days: 1)),
+                );
+                grossProfit = monthlyDistribution
+                    .where((row) => (row['id'] as num?)?.toInt() == id)
+                    .fold<int>(0, (sum, row) =>
+                      sum + ((row['gross_amount'] as num?)?.round() ?? 0));
+              }
               // Shared allocations and their reversals are one monthly debit/
               // credit movement; summing signed values prevents double charging.
               final sharedExpenseRows = await db.rawQuery(
