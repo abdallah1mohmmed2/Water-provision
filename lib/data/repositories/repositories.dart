@@ -4664,34 +4664,6 @@ class StationRepository {
               });
             }
 
-            // Period-end balance is the net of every movement through the selected end date.
-            // It must not fall back to the current balance when the period has no movements.
-            final closingBalance = transactions.fold<int>(0, (sum, row) {
-              final date = DateTime.tryParse('${row['date'] ?? ''}');
-              if (endExclusive != null && (date == null || !date.isBefore(endExclusive))) {
-                return sum;
-              }
-              if (date == null && endExclusive != null) return sum;
-              return sum + ((row['signed_amount'] as num?)?.round() ?? 0);
-            });
-            profitSummaryRows.add({
-              'date': to?.toIso8601String() ?? (periodStart?.toIso8601String()),
-              'partner_id': id,
-              'partner_name': name,
-              'description': 'صافي أرباح الشريك بعد المصروفات',
-              'type': 'partner_profit_total',
-              // The statement keeps gross profit in signed_amount for
-              // compatibility with the detailed ledger row. Its summary
-              // columns and closing balance show the net entitlement.
-              'lah': netProfit > 0 ? netProfit : 0,
-              'alayh': netProfit < 0 ? -netProfit : 0,
-              'amount': netProfit.abs(),
-              'signed_amount': grossProfit,
-              'gross_amount': grossProfit,
-              'net_amount': netProfit,
-              'balance': closingBalance,
-              'statement_kind': 'partner',
-            });
           }
 
           rows.sort((a, b) {
