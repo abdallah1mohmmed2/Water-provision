@@ -1974,14 +1974,22 @@ class StationRepository {
         (SELECT rev_pt.type FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id=original_je.reference_id
+           AND rev_pt.reference_id=(
+             SELECT original_pt.reference_id FROM partner_transactions original_pt
+             WHERE original_pt.id=original_je.reference_id
+               AND original_pt.partner_id=rev_pt.partner_id
+           )
            AND (COALESCE(rev_pt.notes,'') LIKE 'عكس نصيب الشريك%'
              OR COALESCE(rev_pt.notes,'') LIKE 'عكس حصة الشريك السابقة%')
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_tx_type,
         (SELECT rev_pt.notes FROM partner_transactions rev_pt
          WHERE je.reference_type='reversal' AND rev_pt.partner_id=jl.partner_id
            AND rev_pt.type='irrigation_reversal'
-           AND rev_pt.reference_id=original_je.reference_id
+           AND rev_pt.reference_id=(
+             SELECT original_pt.reference_id FROM partner_transactions original_pt
+             WHERE original_pt.id=original_je.reference_id
+               AND original_pt.partner_id=rev_pt.partner_id
+           )
            AND (COALESCE(rev_pt.notes,'') LIKE 'عكس نصيب الشريك%'
              OR COALESCE(rev_pt.notes,'') LIKE 'عكس حصة الشريك السابقة%')
          ORDER BY rev_pt.id DESC LIMIT 1) partner_reversal_notes,
@@ -4581,11 +4589,19 @@ class StationRepository {
               grossProfit = calculatedMonthlyProfit;
               // Shared allocations and their reversals are one monthly debit/
               // credit movement; summing signed values prevents double charging.
-              final sharedExpenseMovement = monthRows.where((row) {
-                final memo = '${row['memo'] ?? ''} ${row['description'] ?? ''}';
-                return memo.contains('نصيب الشريك من المصروف المشترك:');
-              }).fold<int>(0, (sum, row) =>
-                sum + ((row['signed_amount'] as num?)?.round() ?? 0));
+              final sharedExpenseRows = await db.rawQuery(
+                """SELECT COALESCE(SUM(jl.credit-jl.debit),0) movement
+                  FROM journal_entries je
+                  JOIN journal_lines jl ON jl.journal_entry_id=je.id
+                  JOIN accounts a ON a.id=jl.account_id
+                  WHERE je.status='posted' AND jl.partner_id=?
+                    AND a.code=('2200.P'||jl.partner_id)
+                    AND jl.memo LIKE '%نصيب الشريك من المصروف المشترك:%'
+                    AND je.date>=? AND je.date<?""",
+                [id, monthFrom.toIso8601String(), monthToExclusive.toIso8601String()],
+              );
+              final sharedExpenseMovement =
+                  (sharedExpenseRows.first['movement'] as num?)?.round() ?? 0;
               final statementDate = monthToExclusive.subtract(const Duration(days: 1));
               var balanceAfterSharedExpense = 0;
               for (final tx in transactions) {
