@@ -4594,7 +4594,20 @@ class StationRepository {
                   monthToExclusive.subtract(const Duration(microseconds: 1)).toIso8601String(),
                 ],
               );
-              if (coveredDistributionRows.isEmpty) {
+              final hasPostedProfitMovement = monthRows.any((row) =>
+                (row['type'] == 'share_accrual' &&
+                    row['standalone_share'] != true) ||
+                row['type'] == 'partner_profit_adjustment' ||
+                row['type'] == 'share_adjustment' ||
+                row['type'] == 'share_adjustment_reversal' ||
+                row['partner_share_reversal'] == true
+              );
+              // Preview only when the month has no posted partner-profit
+              // ledger movement at all. A fully reversed accrual is still
+              // authoritative (net zero); previewing the current irrigation
+              // state here would resurrect the cancelled/edited old accrual.
+              if (coveredDistributionRows.isEmpty &&
+                  !hasPostedProfitMovement) {
                 final monthlyDistribution = await report(
                   'partner_profit_distribution',
                   from: monthFrom,
@@ -4620,18 +4633,21 @@ class StationRepository {
               final sharedExpenseMovement =
                   (sharedExpenseRows.first['movement'] as num?)?.round() ?? 0;
               final statementDate = monthToExclusive.subtract(const Duration(days: 1));
-              var balanceAfterSharedExpense = 0;
-              for (final tx in transactions) {
-                final txDate = DateTime.tryParse('${tx['date'] ?? ''}');
-                if (txDate == null || !txDate.isBefore(monthToExclusive)) continue;
-                balanceAfterSharedExpense +=
-                    (tx['signed_amount'] as num?)?.round() ?? 0;
-              }
+              final balanceRows = await db.rawQuery(
+                """SELECT COALESCE(SUM(jl.credit-jl.debit),0) balance
+                  FROM journal_entries je
+                  JOIN journal_lines jl ON jl.journal_entry_id=je.id
+                  JOIN accounts a ON a.id=jl.account_id
+                  WHERE je.status='posted' AND je.station_id=(
+                    SELECT station_id FROM partners WHERE id=?
+                  ) AND a.code=? AND je.date<?""",
+                [id, '2200.P$id', monthToExclusive.toIso8601String()],
+              );
+              final balanceAfterSharedExpense =
+                  (balanceRows.first['balance'] as num?)?.round() ?? 0;
               // The visible monthly shared-expense row is the only place this
               // movement is shown. Derive the pre-expense balance from the
-              // ledger closing balance and the exact net monthly allocation
-              // (including any reversals), rather than relying on note text
-              // that may differ between migrated ledger rows.
+              // authoritative posted personal-account ledger balance.
               final balanceBeforeSharedExpense =
                   balanceAfterSharedExpense - sharedExpenseMovement;
               if (grossProfit != 0) {
