@@ -4589,7 +4589,7 @@ class StationRepository {
               // each month inside that year as undistributed would allocate the
               // same annual profit repeatedly.
               final coveredDistributionRows = await db.rawQuery(
-                """SELECT 1 FROM partner_transactions pt
+                """SELECT pt.reference_id FROM partner_transactions pt
                   JOIN partners p ON p.id=pt.partner_id
                   WHERE p.station_id=(SELECT station_id FROM partners WHERE id=?)
                     AND pt.reference_type='profit_distribution'
@@ -4602,6 +4602,21 @@ class StationRepository {
                   monthToExclusive.subtract(const Duration(microseconds: 1)).toIso8601String(),
                 ],
               );
+              // A distribution whose reference period began before this
+              // month (for example, an annual distribution posted in December)
+              // needs its cumulative shared expenses added back to the profit
+              // row. Monthly distributions keep the month-only movement.
+              var sharedExpenseBalanceStart = monthFrom;
+              for (final distributionRow in coveredDistributionRows) {
+                final referenceMillis =
+                    (distributionRow['reference_id'] as num?)?.toInt();
+                if (referenceMillis == null) continue;
+                final distributionStart =
+                    DateTime.fromMillisecondsSinceEpoch(referenceMillis);
+                if (distributionStart.isBefore(sharedExpenseBalanceStart)) {
+                  sharedExpenseBalanceStart = distributionStart;
+                }
+              }
               final hasPostedProfitMovement = monthRows.any((row) =>
                 (row['type'] == 'share_accrual' &&
                     row['standalone_share'] != true) ||
@@ -4645,16 +4660,19 @@ class StationRepository {
               // already allocated during that reporting period, not merely
               // expenses dated in the distribution month. Keep the monthly
               // movement above unchanged so each expense is still shown once.
-              final cumulativeDistributionForExpenses = await report(
-                'partner_profit_distribution',
-                from: periodStart ?? firstDate,
-                to: monthToExclusive.subtract(const Duration(days: 1)),
-              );
-              final cumulativeSharedExpenseAmount = cumulativeDistributionForExpenses
-                  .where((row) => (row['id'] as num?)?.toInt() == id)
-                  .fold<int>(0, (sum, row) =>
-                    sum + ((row['shared_expenses'] as num?)?.round() ?? 0));
-              final cumulativeSharedExpenseMovement = -cumulativeSharedExpenseAmount;
+              var sharedExpenseBalanceMovement = sharedExpenseMovement;
+              if (sharedExpenseBalanceStart.isBefore(monthFrom)) {
+                final cumulativeDistributionForExpenses = await report(
+                  'partner_profit_distribution',
+                  from: sharedExpenseBalanceStart,
+                  to: monthToExclusive.subtract(const Duration(days: 1)),
+                );
+                final cumulativeSharedExpenseAmount = cumulativeDistributionForExpenses
+                    .where((row) => (row['id'] as num?)?.toInt() == id)
+                    .fold<int>(0, (sum, row) =>
+                      sum + ((row['shared_expenses'] as num?)?.round() ?? 0));
+                sharedExpenseBalanceMovement = -cumulativeSharedExpenseAmount;
+              }
               final statementDate = monthToExclusive.subtract(const Duration(days: 1));
               final balanceRows = await db.rawQuery(
                 """SELECT COALESCE(SUM(jl.credit-jl.debit),0) balance
@@ -4672,7 +4690,7 @@ class StationRepository {
               // movement is shown. Derive the pre-expense balance from the
               // authoritative posted personal-account ledger balance.
               final balanceBeforeSharedExpense =
-                  balanceAfterSharedExpense - cumulativeSharedExpenseMovement;
+                  balanceAfterSharedExpense - sharedExpenseBalanceMovement;
               if (grossProfit != 0) {
                 rows.add({
                   'date': statementDate.toIso8601String(),
