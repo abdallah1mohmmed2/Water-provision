@@ -4640,6 +4640,21 @@ class StationRepository {
                   .fold<int>(0, (sum, row) =>
                     sum + ((row['shared_expenses'] as num?)?.round() ?? 0));
               final sharedExpenseMovement = -sharedExpenseAmount;
+              // Annual distributions are posted at the period end. Their
+              // profit row must show the balance before all shared expenses
+              // already allocated during that reporting period, not merely
+              // expenses dated in the distribution month. Keep the monthly
+              // movement above unchanged so each expense is still shown once.
+              final cumulativeDistributionForExpenses = await report(
+                'partner_profit_distribution',
+                from: periodStart ?? firstDate,
+                to: monthToExclusive.subtract(const Duration(days: 1)),
+              );
+              final cumulativeSharedExpenseAmount = cumulativeDistributionForExpenses
+                  .where((row) => (row['id'] as num?)?.toInt() == id)
+                  .fold<int>(0, (sum, row) =>
+                    sum + ((row['shared_expenses'] as num?)?.round() ?? 0));
+              final cumulativeSharedExpenseMovement = -cumulativeSharedExpenseAmount;
               final statementDate = monthToExclusive.subtract(const Duration(days: 1));
               final balanceRows = await db.rawQuery(
                 """SELECT COALESCE(SUM(jl.credit-jl.debit),0) balance
@@ -4657,7 +4672,7 @@ class StationRepository {
               // movement is shown. Derive the pre-expense balance from the
               // authoritative posted personal-account ledger balance.
               final balanceBeforeSharedExpense =
-                  balanceAfterSharedExpense - sharedExpenseMovement;
+                  balanceAfterSharedExpense - cumulativeSharedExpenseMovement;
               if (grossProfit != 0) {
                 rows.add({
                   'date': statementDate.toIso8601String(),
