@@ -3387,7 +3387,10 @@ void main() {
     );
     expect(detailedProfitRows.first['balance'], 50500);
     expect(detailedSharedExpense['signed_amount'], -5000);
-    expect(detailedSharedExpense['balance'], 45500);
+    // The shared expense belongs to March, so its row carries the March
+    // closing balance. The annual distribution is posted in December and
+    // is reflected in the final partner balance, not retroactively in March.
+    expect(detailedSharedExpense['balance'], 13000);
     expect((await svc.partnerBalance(p1))['balance'], 45500);
 
     // الفترة المقفلة فعليًا يجب أن تمنع ترحيل توزيع جديد حتى لو كان التقرير قابلًا للعرض.
