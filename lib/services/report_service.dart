@@ -673,49 +673,41 @@ class ReportService {
         ? DebtReportTotals.fromRows(rows)
         : null;
 
-    // The partner report contains informational irrigation rows and a profit
-    // summary. Neither is a second financial movement. Derive totals from the
-    // original partner ledger, not from those synthesized display rows.
+    // Partner rows are already scoped to the selected partner by the repository.
+    // The opening row is a brought-forward balance, not a period movement;
+    // informational irrigation rows are not financial movements either.
+    // Previous receivables, however, are real credits and must be included in
+    // the statement totals just like every other posted partner movement.
     num partnerLah = 0, partnerAlayh = 0;
     num? partnerClosing;
     if (key == 'partner_accounts' && partnerId != null) {
-      // Totals must be calculated from the movements actually shown in the statement,
-      // including the net profit summary, not hidden internal share-reversal ledger rows.
+      var closing = 0;
       for (final row in rows) {
-        if (row['partner_id'] != partnerId ||
-            const {'opening_balance', 'carried_balance', 'current_balance', 'partner_irrigation_info'}
-                .contains(row['type'])) {
-          continue;
-        }
-        final date = DateTime.tryParse('${row['date'] ?? ''}');
-        if (from != null &&
-            (date == null || date.isBefore(DateTime(from.year, from.month, from.day)))) {
-          continue;
-        }
-        if (to != null &&
-            (date == null || !date.isBefore(DateTime(to.year, to.month, to.day + 1)))) {
-          continue;
-        }
+        final type = '${row['type'] ?? ''}';
+        if (const {'partner_irrigation_info'}.contains(type)) continue;
+
         final amount = row['signed_amount'] is num
             ? row['signed_amount'] as num
             : (row['lah'] as num? ?? 0) - (row['alayh'] as num? ?? 0);
+
+        // A brought-forward row participates in the closing balance, but is
+        // excluded from the period's movement totals. A current-balance row is
+        // only a fallback when there are no underlying transactions.
+        closing += amount;
+        if (const {'opening_balance', 'carried_balance', 'current_balance'}.contains(type)) {
+          continue;
+        }
         if (amount > 0) {
           partnerLah += amount;
-        }
-        if (amount < 0) {
+        } else if (amount < 0) {
           partnerAlayh -= amount;
         }
       }
-      for (final row in rows) {
-        if (row['type'] == 'partner_profit_total' && row['balance'] is num) {
-          partnerClosing = row['balance'] as num;
-          break;
-        }
-      }
-      partnerClosing ??= rows.isEmpty
-          ? 0
-          : (rows.firstWhere((row) => row['balance'] is num,
-              orElse: () => <String,Object?>{'balance': 0})['balance'] as num);
+      // Rows are displayed newest-first and may contain multiple summaries on
+      // the same date. Summing their signed movements (including the brought-
+      // forward balance) gives the actual closing balance without accidentally
+      // selecting the pre-expense profit row as the final balance.
+      partnerClosing = closing;
     }
     String partnerClosingLabel(num balance) => balance > 0
         ? 'له ${money(balance)} ريال'
