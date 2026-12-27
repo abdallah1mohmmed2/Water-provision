@@ -681,7 +681,7 @@ class ReportService {
     num partnerLah = 0, partnerAlayh = 0;
     num? partnerClosing;
     if (key == 'partner_accounts' && partnerId != null) {
-      var closing = 0;
+      num closing = 0;
       for (final row in rows) {
         final type = '${row['type'] ?? ''}';
         if (const {'partner_irrigation_info'}.contains(type)) continue;
