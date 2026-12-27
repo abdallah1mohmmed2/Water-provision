@@ -578,6 +578,20 @@ class ReportService {
       }
     }
 
+    // The distribution PDF must always expose the shared-expense allocation.
+    // Keep this column even when a caller supplies a reduced column selection:
+    // otherwise the partner sees gross entitlement and net entitlement with
+    // no explanation of the general expense deducted between them.
+    if (key == 'partner_profit_distribution' &&
+        availableKeys.contains('shared_expenses') &&
+        !sourceHeaders.contains('shared_expenses')) {
+      final netIndex = sourceHeaders.indexOf('net_amount');
+      sourceHeaders.insert(
+        netIndex < 0 ? sourceHeaders.length : netIndex,
+        'shared_expenses',
+      );
+    }
+
     final headers = sourceHeaders.map((header) {
       const hybridStatLabels = <String, String>{
         'name': 'المستفيد',
@@ -792,10 +806,17 @@ class ReportService {
           title: 'مصروفات الشركاء الخاصة',
           value: '${money(sumOf('partner_expenses'))} ريال',
         ),
+      if (rows.any((row) => row.containsKey('shared_expenses')))
+        StatBoxData(
+          number: '8G',
+          title: 'المصروفات العامة المحملة على الشركاء',
+          value: '${money(sumOf('shared_expenses'))} ريال',
+          isBlueTint: true,
+        ),
       if (rows.any((row) => row.containsKey('net_amount')))
         StatBoxData(
           number: '9',
-          title: 'صافي الاستحقاقات بعد المصروفات',
+          title: 'صافي الاستحقاقات بعد المصروفات الخاصة والعامة',
           value: '${money(sumOf('net_amount'))} ريال',
           isBlueTint: true,
         ),
