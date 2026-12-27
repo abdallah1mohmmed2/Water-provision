@@ -2994,6 +2994,38 @@ class StationRepository {
       );
 
   Future<String?> settingValue(String key) async {
+    // A single SQLite TEXT value can still exceed Android CursorWindow's
+    // per-row limit. Read the Base64 signature in bounded ASCII chunks so
+    // existing high-resolution signatures remain usable without rewriting
+    // or deleting the value already stored on the station.
+    if (key == 'pdf_signature_data') {
+      final lengthRows = await db.rawQuery(
+        'SELECT length(value) AS value_length FROM settings WHERE key=? LIMIT 1',
+        [key],
+      );
+      if (lengthRows.isEmpty) return null;
+      final totalLength =
+          (lengthRows.first['value_length'] as num?)?.toInt() ?? 0;
+      if (totalLength <= 0) return '';
+      const chunkSize = 128 * 1024;
+      final chunks = <String>[];
+      for (var offset = 0; offset < totalLength; offset += chunkSize) {
+        final rows = await db.rawQuery(
+          'SELECT substr(value, ?, ?) AS value_chunk FROM settings WHERE key=? LIMIT 1',
+          [offset + 1, chunkSize, key],
+        );
+        if (rows.isEmpty || rows.first['value_chunk'] == null) {
+          throw StateError('تعذر قراءة بيانات توقيع مدير المحطة كاملة.');
+        }
+        chunks.add(rows.first['value_chunk'] as String);
+      }
+      final value = chunks.join();
+      if (value.length != totalLength) {
+        throw StateError('بيانات توقيع مدير المحطة المخزنة غير مكتملة.');
+      }
+      return value;
+    }
+
     final rows = await db.rawQuery(
       'SELECT value FROM settings WHERE key=? LIMIT 1',
       [key],
