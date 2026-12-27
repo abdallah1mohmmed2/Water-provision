@@ -3133,6 +3133,142 @@ void main() {
     await db.delete('accounts', 'id=?', [parent]);
   });
 
+  test('ترحيل رصيد الشريك من ديسمبر إلى يناير مع فصل ربح ومصروفات الشهر', () async {
+    final repo = StationRepository(db);
+    final stationId = await svc.currentStationId();
+    final settings = await svc.settings();
+    final pumpId = int.parse(settings['selected_pump_id']!);
+    final december = DateTime(2036, 12, 1);
+    final january = DateTime(2037, 1, 1);
+    final february = DateTime(2037, 2, 1);
+
+    await db.update('partners', {'active': 0}, 'station_id=?', [stationId]);
+    await db.update('workers', {'active': 0}, 'station_id=?', [stationId]);
+    await db.update('settings', {'value': 'solar'}, 'key=?', ['system_type']);
+    await db.update('settings', {'value': '12000'}, 'key=?', ['solar_hourly_rate']);
+    await seedCashEquityForTest(stationId, december, 200000);
+
+    final p1 = await repo.createPartner(
+      name: 'اختبار ترحيل ديسمبر يناير أ',
+      mode: 'shares',
+      shares: 1,
+    );
+    final p2 = await repo.createPartner(
+      name: 'اختبار ترحيل ديسمبر يناير ب',
+      mode: 'shares',
+      shares: 1,
+    );
+
+    Future<int> addIrrigation(DateTime date, String name) async {
+      final beneficiary = await db.insert('beneficiaries', {
+        'name': name,
+        'created_at': date.toIso8601String(),
+        'updated_at': date.toIso8601String(),
+      });
+      return svc.recordIrrigation(
+        stationId: stationId,
+        pumpId: pumpId,
+        beneficiaryId: beneficiary,
+        start: date.add(const Duration(hours: 8)),
+        end: date.add(const Duration(hours: 9)),
+        systemType: 'solar',
+        waterRate: 0,
+        litersPerHour: 0,
+        dieselPrice: 0,
+        solarRate: 12000,
+        thirdRate: 0,
+        cloudMinutes: 0,
+        paidAmount: 0,
+      );
+    }
+
+    await addIrrigation(DateTime(2036, 12, 15), 'سقاية اختبار ديسمبر');
+    await addIrrigation(DateTime(2037, 1, 10), 'سقاية اختبار يناير');
+    await addIrrigation(DateTime(2037, 1, 20), 'سقاية اختبار يناير الثانية');
+
+    await svc.addExpense(
+      category: 'maintenance',
+      title: 'مصروف عام لشهر يناير فقط',
+      amount: 4000,
+      date: DateTime(2037, 1, 15, 10),
+      paymentMethodId: 1,
+      cashboxId: 1,
+    );
+
+    final decemberStatement = await repo.report(
+      'partner_accounts',
+      from: december,
+      to: DateTime(2036, 12, 31),
+      partnerId: p1,
+    );
+    final decemberOpening = decemberStatement.singleWhere(
+      (row) => row['type'] == 'opening_balance',
+    );
+    final decemberProfit = decemberStatement
+        .where((row) => row['type'] == 'partner_monthly_profit')
+        .fold<int>(0, (sum, row) =>
+            sum + ((row['signed_amount'] as num?)?.round() ?? 0));
+    final decemberExpense = decemberStatement
+        .where((row) => row['type'] == 'partner_monthly_shared_expense')
+        .fold<int>(0, (sum, row) =>
+            sum + ((row['signed_amount'] as num?)?.round() ?? 0));
+    final decemberClosing =
+        ((decemberOpening['signed_amount'] as num?)?.round() ?? 0) +
+        decemberProfit + decemberExpense;
+
+    final januaryDistribution = await repo.report(
+      'partner_profit_distribution',
+      from: january,
+      to: DateTime(2037, 1, 31),
+    );
+    final januaryPartner = januaryDistribution.singleWhere(
+      (row) => row['id'] == p1,
+    );
+    final januaryStatement = await repo.report(
+      'partner_accounts',
+      from: january,
+      to: DateTime(2037, 1, 31),
+      partnerId: p1,
+    );
+    final januaryOpening = januaryStatement.singleWhere(
+      (row) => row['type'] == 'opening_balance',
+    );
+    final januaryProfit = januaryStatement
+        .where((row) => row['type'] == 'partner_monthly_profit')
+        .fold<int>(0, (sum, row) =>
+            sum + ((row['signed_amount'] as num?)?.round() ?? 0));
+    final januaryExpense = januaryStatement.singleWhere(
+      (row) => row['type'] == 'partner_monthly_shared_expense',
+    );
+    expect(januaryOpening['signed_amount'], decemberClosing);
+    expect(januaryProfit, (januaryPartner['gross_amount'] as num).round());
+    expect(
+      januaryExpense['signed_amount'],
+      -((januaryPartner['shared_expenses'] as num).round()),
+    );
+    expect(
+      (januaryDistribution.fold<int>(
+        0,
+        (sum, row) => sum + ((row['shared_expenses'] as num?)?.round() ?? 0),
+      )),
+      4000,
+    );
+
+    final januaryClosing = decemberClosing + januaryProfit +
+        ((januaryExpense['signed_amount'] as num).round());
+    final februaryStatement = await repo.report(
+      'partner_accounts',
+      from: february,
+      to: DateTime(2037, 2, 28),
+      partnerId: p1,
+    );
+    final februaryOpening = februaryStatement.singleWhere(
+      (row) => row['type'] == 'opening_balance',
+    );
+    expect(februaryOpening['signed_amount'], januaryClosing);
+    expect(p2 > 0, isTrue);
+  });
+
   test('صافي الأرباح وتوزيعات الشركاء تتطابق مع السقايات والمصروفات والأستاذ وPDF مع استبعاد قيد الإقفال', () async {
     final repo = StationRepository(db);
     final stationId = await svc.currentStationId();
