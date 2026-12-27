@@ -3138,9 +3138,9 @@ void main() {
     final stationId = await svc.currentStationId();
     final settings = await svc.settings();
     final pumpId = int.parse(settings['selected_pump_id']!);
-    final december = DateTime(2036, 12, 1);
-    final january = DateTime(2037, 1, 1);
-    final february = DateTime(2037, 2, 1);
+    final december = DateTime(2026, 12, 1);
+    final january = DateTime(2027, 1, 1);
+    final february = DateTime(2027, 2, 1);
 
     await db.update('partners', {'active': 0}, 'station_id=?', [stationId]);
     await db.update('workers', {'active': 0}, 'station_id=?', [stationId]);
@@ -3182,15 +3182,15 @@ void main() {
       );
     }
 
-    await addIrrigation(DateTime(2036, 12, 15), 'سقاية اختبار ديسمبر');
-    await addIrrigation(DateTime(2037, 1, 10), 'سقاية اختبار يناير');
-    await addIrrigation(DateTime(2037, 1, 20), 'سقاية اختبار يناير الثانية');
+    await addIrrigation(DateTime(2026, 12, 15), 'سقاية اختبار ديسمبر');
+    await addIrrigation(DateTime(2027, 1, 10), 'سقاية اختبار يناير');
+    await addIrrigation(DateTime(2027, 1, 20), 'سقاية اختبار يناير الثانية');
 
     await svc.addExpense(
       category: 'maintenance',
       title: 'مصروف عام لشهر يناير فقط',
       amount: 4000,
-      date: DateTime(2037, 1, 15, 10),
+      date: DateTime(2027, 1, 15, 10),
       paymentMethodId: 1,
       cashboxId: 1,
     );
@@ -3198,7 +3198,7 @@ void main() {
     final decemberStatement = await repo.report(
       'partner_accounts',
       from: december,
-      to: DateTime(2036, 12, 31),
+      to: DateTime(2026, 12, 31),
       partnerId: p1,
     );
     final decemberOpening = decemberStatement.singleWhere(
@@ -3219,7 +3219,7 @@ void main() {
     final januaryDistribution = await repo.report(
       'partner_profit_distribution',
       from: january,
-      to: DateTime(2037, 1, 31),
+      to: DateTime(2027, 1, 31),
     );
     final januaryPartner = januaryDistribution.singleWhere(
       (row) => row['id'] == p1,
@@ -3230,7 +3230,7 @@ void main() {
     final januaryStatement = await repo.report(
       'partner_accounts',
       from: january,
-      to: DateTime(2037, 1, 31),
+      to: DateTime(2027, 1, 31),
       partnerId: p1,
     );
     final januaryOpening = januaryStatement.singleWhere(
@@ -3261,7 +3261,7 @@ void main() {
     final januaryPdf = await ReportService(repo).pdf(
       'partner_accounts',
       from: january,
-      to: DateTime(2037, 1, 31),
+      to: DateTime(2027, 1, 31),
       partnerId: p1,
     );
     expect(januaryPdf, isNotEmpty);
@@ -3272,7 +3272,7 @@ void main() {
     final februaryStatement = await repo.report(
       'partner_accounts',
       from: february,
-      to: DateTime(2037, 2, 28),
+      to: DateTime(2027, 2, 28),
       partnerId: p1,
     );
     final februaryOpening = februaryStatement.singleWhere(
