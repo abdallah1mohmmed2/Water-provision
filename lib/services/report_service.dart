@@ -684,7 +684,9 @@ class ReportService {
       num closing = 0;
       for (final row in rows) {
         final type = '${row['type'] ?? ''}';
-        if (const {'partner_irrigation_info'}.contains(type)) continue;
+        if (const {'partner_irrigation_info', 'current_balance'}.contains(type)) {
+          continue;
+        }
 
         final amount = row['signed_amount'] is num
             ? row['signed_amount'] as num
