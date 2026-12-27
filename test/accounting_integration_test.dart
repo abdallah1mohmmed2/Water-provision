@@ -3224,6 +3224,9 @@ void main() {
     final januaryPartner = januaryDistribution.singleWhere(
       (row) => row['id'] == p1,
     );
+    final januaryPartnerB = januaryDistribution.singleWhere(
+      (row) => row['id'] == p2,
+    );
     final januaryStatement = await repo.report(
       'partner_accounts',
       from: january,
@@ -3246,13 +3249,23 @@ void main() {
       januaryExpense['signed_amount'],
       -((januaryPartner['shared_expenses'] as num).round()),
     );
+    expect(januaryPartner['shared_expenses'], 2000);
+    expect(januaryPartnerB['shared_expenses'], 2000);
     expect(
-      (januaryDistribution.fold<int>(
+      januaryDistribution.fold<int>(
         0,
         (sum, row) => sum + ((row['shared_expenses'] as num?)?.round() ?? 0),
-      )),
+      ),
       4000,
     );
+    final januaryPdf = await ReportService(repo).pdf(
+      'partner_accounts',
+      from: january,
+      to: DateTime(2037, 1, 31),
+      partnerId: p1,
+    );
+    expect(januaryPdf, isNotEmpty);
+    expect(String.fromCharCodes(januaryPdf.take(4)), '%PDF');
 
     final januaryClosing = decemberClosing + januaryProfit +
         ((januaryExpense['signed_amount'] as num).round());
@@ -3266,7 +3279,6 @@ void main() {
       (row) => row['type'] == 'opening_balance',
     );
     expect(februaryOpening['signed_amount'], januaryClosing);
-    expect(p2 > 0, isTrue);
   });
 
   test('صافي الأرباح وتوزيعات الشركاء تتطابق مع السقايات والمصروفات والأستاذ وPDF مع استبعاد قيد الإقفال', () async {
