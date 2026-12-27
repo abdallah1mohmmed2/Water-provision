@@ -2020,8 +2020,14 @@ class StationRepository {
       running += signed; final ref='${row['reference_type']}';
       final originalDescription = '${row['description'] ?? ''}';
       final correctedDebt = originalDescription.startsWith('مديونية مصححة على ');
+      // Partner opening entitlements are posted as partner_opening entries
+      // with a credit balance and the description "مستحقات سابقة لـالشريك".
+      // Treat them as prior-period partner entitlements, not generic opening
+      // balances, so statement totals include the credit movement.
+      final priorPartnerEntitlement =
+          originalDescription.startsWith('مستحقات سابقة لـالشريك ');
       final priorDebt = originalDescription.startsWith('مديونية سابقة على ') ||
-          correctedDebt;
+          correctedDebt || priorPartnerEntitlement;
       final standaloneShare = ref == 'partner' && row['partner_tx_reference_type'] == 'standalone_share';
       final memo = '${row['memo'] ?? ''}'.trim();
       final partnerNote = '${row['partner_transaction_notes'] ?? ''}'.trim();
@@ -2038,7 +2044,7 @@ class StationRepository {
           ? 'irrigation_reversal'
           : switch(ref){'payment'=>'payment','worker_payment'=>'payment','worker'=>'accrual','partner'=>'share_accrual','worker_opening'||'partner_opening'=> priorDebt ? 'previous_receivable' : 'opening_balance',_=>ref};
       final baseDescription = type == 'previous_receivable'
-          ? '${correctedDebt ? 'تصحيح مديونية سابقة' : 'إضافة مديونية سابقة'}${memo.isEmpty ? '' : ' - $memo'}'
+          ? '${priorPartnerEntitlement ? 'مستحقات سابقة للشريك' : correctedDebt ? 'تصحيح مديونية سابقة' : 'إضافة مديونية سابقة'}${memo.isEmpty ? '' : ' - $memo'}'
           : '${row['memo'] ?? row['description'] ?? ''}';
       final methodName = '${row['payment_method_name'] ?? ''}'.trim();
       final description = methodName.isEmpty ? baseDescription : '$baseDescription — طريقة الدفع: $methodName';
