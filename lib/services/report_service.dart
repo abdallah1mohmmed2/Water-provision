@@ -690,11 +690,12 @@ class ReportService {
             ? row['signed_amount'] as num
             : (row['lah'] as num? ?? 0) - (row['alayh'] as num? ?? 0);
 
-        // A brought-forward row participates in the closing balance, but is
-        // excluded from the period's movement totals. A current-balance row is
-        // only a fallback when there are no underlying transactions.
+        // Previous receivables stored as opening_balance are real credited
+        // transactions in this statement and must be included in "له".
+        // Only carried/current balance snapshots are excluded from movement
+        // totals because they are balances, not new transactions.
         closing += amount;
-        if (const {'opening_balance', 'carried_balance', 'current_balance'}.contains(type)) {
+        if (const {'carried_balance', 'current_balance'}.contains(type)) {
           continue;
         }
         if (amount > 0) {
