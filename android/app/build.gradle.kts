@@ -84,18 +84,27 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.saqia.saqia_station"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        manifestPlaceholders["appLabel"] = "منظومة"
+    }
+
+    // Separate Android application IDs give each installation its own sandbox,
+    // SQLite database, secure storage and WorkManager database.
+    flavorDimensions += "installation"
+    productFlavors {
+        create("primary") {
+            dimension = "installation"
+            // Preserve the already-published package ID for safe in-place updates.
+        }
+        create("clone") {
+            dimension = "installation"
+            applicationIdSuffix = ".clone"
+            manifestPlaceholders["appLabel"] = "منظومة - النسخة الثانية"
+        }
     }
 
     signingConfigs {
@@ -110,7 +119,6 @@ android {
     }
     buildTypes {
         release {
-            // CI requires product signing. Local builds fallback to debug signing if unset.
             signingConfig = if (hasReleaseSigning) signingConfigs.getByName("release")
                 else signingConfigs.getByName("debug")
         }
