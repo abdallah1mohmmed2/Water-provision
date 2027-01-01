@@ -63,6 +63,9 @@ jobs:
       - name: Prepare SHA3-verified Android SQLite source
         run: python3 tooling/prepare_android_sqlite.py
 
+      - name: Prepare station Firebase configuration
+        run: python3 tooling/prepare_firebase_dart_defines.py
+
       - name: Build release APK
         run: flutter build apk --release --flavor primary
 
