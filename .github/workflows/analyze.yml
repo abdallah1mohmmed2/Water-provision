@@ -2,7 +2,7 @@ name: Flutter Analyze
 
 on:
   push:
-    branches: [ "main", "master", "test/all-open-prs", "feature/firebase-station-foundation", "feature/complementary-changes", "feature/app-audio-system", "feature/ai-development", "feature/daily-expense-accrual" ]
+    branches: [ "main", "master", "test/all-open-prs", "feature/firebase-station-foundation", "feature/complementary-changes", "feature/app-audio-system", "feature/ai-development", "feature/daily-expense-accrual", "feature/android-dual-installation" ]
   pull_request:
     branches: [ "main", "master" ]
   workflow_dispatch:
