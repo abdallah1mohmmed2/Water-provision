@@ -8,15 +8,18 @@ from pathlib import Path
 
 PRIMARY_PACKAGE = "com.saqia.saqia_station"
 CLONE_PACKAGE = "com.saqia.saqia_station.clone"
+CONFIG_PATH = Path("android/app/google-services.json")
+CLONE_CONFIG_PATH = Path("android/app/src/clone/google-services.json")
+EXPECTED_PACKAGE = PRIMARY_PACKAGE
 PILOT_BRANCH = "feature/firebase-station-foundation"
 PILOT_PROJECT_ID = "manzoma-ststion"
 
 
 def config_path_for_flavor(flavor: str) -> Path:
     if flavor == "primary":
-        return Path("android/app/google-services.json")
+        return CONFIG_PATH
     if flavor == "clone":
-        return Path("android/app/src/clone/google-services.json")
+        return CLONE_CONFIG_PATH
     raise SystemExit(f"Unsupported Android flavor: {flavor!r}; use primary or clone.")
 
 
