@@ -95,7 +95,7 @@ jobs:
 
       - name: Build Android APK
         run: |
-          flutter build apk --debug \
+          flutter build apk --debug --flavor primary \
             --dart-define=SAQIA_FIREBASE_API_KEY="$SAQIA_FIREBASE_API_KEY" \
             --dart-define=SAQIA_FIREBASE_APP_ID="$SAQIA_FIREBASE_APP_ID" \
             --dart-define=SAQIA_FIREBASE_MESSAGING_SENDER_ID="$SAQIA_FIREBASE_MESSAGING_SENDER_ID" \
@@ -106,7 +106,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: Saqia-App-Debug
-          path: build/app/outputs/flutter-apk/app-debug.apk
+          path: build/app/outputs/flutter-apk/app-primary-debug.apk
           if-no-files-found: error
 
       - name: SonarQube Scan
