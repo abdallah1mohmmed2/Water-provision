@@ -137,7 +137,7 @@ jobs:
             sleep "$delay"
           done
 
-      - name: Verify APK signature
+      - name: Verify APK signature and report certificate fingerprints
         shell: bash
         run: |
           set -euo pipefail
@@ -145,7 +145,44 @@ jobs:
           test -s "$APK"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
-          "$APKSIGNER" verify --verbose --print-certs "$APK"
+          CERT_REPORT="$RUNNER_TEMP/saqia-apk-certificate.txt"
+          "$APKSIGNER" verify --verbose --print-certs "$APK" | tee "$CERT_REPORT"
+
+          python3 - "$CERT_REPORT" "$GITHUB_STEP_SUMMARY" "${{ inputs.android_flavor }}" <<'PY'
+          import re
+          import sys
+          from pathlib import Path
+
+          report = Path(sys.argv[1]).read_text(encoding="utf-8")
+          summary = Path(sys.argv[2])
+          flavor = sys.argv[3]
+          expected_sha1 = "8e83065cd069f59cc82e5b5f93c0fbde762303d1"
+
+          def fingerprint(label: str) -> str:
+              match = re.search(
+                  rf"Signer #1 certificate {label} digest:\s*([0-9a-fA-F:]+)",
+                  report,
+              )
+              if not match:
+                  raise SystemExit(f"Could not extract certificate {label} fingerprint")
+              return match.group(1).replace(":", "").lower()
+
+          sha1 = fingerprint("SHA-1")
+          sha256 = fingerprint("SHA-256")
+          if sha1 != expected_sha1:
+              raise SystemExit(
+                  "Release signing certificate SHA-1 does not match the Firebase "
+                  "certificate previously registered for Saqia. Stop release."
+              )
+
+          with summary.open("a", encoding="utf-8") as output:
+              output.write("### Verified Android release certificate\\n")
+              output.write(f"- Flavor: {flavor}\\n")
+              output.write(f"- SHA-1: `{sha1}` (matches Firebase registration)\\n")
+              output.write(f"- SHA-256: `{sha256}`\\n")
+          print(f"Verified release certificate SHA-1: {sha1}")
+          print(f"Release certificate SHA-256: {sha256}")
+          PY
 
       - name: Package APK and verify archive
         shell: bash
