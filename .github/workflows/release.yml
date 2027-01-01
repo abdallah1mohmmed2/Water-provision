@@ -2,6 +2,15 @@ name: Build Android Release (manual after tests)
 
 on:
   workflow_dispatch:
+    inputs:
+      android_flavor:
+        description: Android installation to build
+        required: true
+        type: choice
+        options:
+          - primary
+          - clone
+        default: primary
 
 permissions:
   contents: read
@@ -41,6 +50,8 @@ jobs:
         run: flutter pub get
 
       - name: Prepare station Firebase configuration
+        env:
+          SAQIA_ANDROID_FLAVOR: ${{ inputs.android_flavor }}
         run: python3 tooling/prepare_firebase_dart_defines.py
 
       - name: Install Android NDK with retry
@@ -96,7 +107,7 @@ jobs:
           for attempt in 1 2 3 4; do
             echo "::group::Release build attempt $attempt/4"
             set +e
-            flutter build apk --release \
+            flutter build apk --release --flavor ${{ inputs.android_flavor }} \
               --dart-define=SAQIA_FIREBASE_API_KEY="$SAQIA_FIREBASE_API_KEY" \
               --dart-define=SAQIA_FIREBASE_APP_ID="$SAQIA_FIREBASE_APP_ID" \
               --dart-define=SAQIA_FIREBASE_MESSAGING_SENDER_ID="$SAQIA_FIREBASE_MESSAGING_SENDER_ID" \
@@ -130,7 +141,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK="build/app/outputs/flutter-apk/app-release.apk"
+          APK="build/app/outputs/flutter-apk/app-${{ inputs.android_flavor }}-release.apk"
           test -s "$APK"
           APKSIGNER="$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)"
           test -n "$APKSIGNER"
@@ -143,15 +154,15 @@ jobs:
           APK="build/app/outputs/flutter-apk/app-release.apk"
           test -s "$APK"
           mkdir -p dist
-          zip -9 -j dist/Saqia-App-Release.zip "$APK"
-          sha256sum dist/Saqia-App-Release.zip > dist/Saqia-App-Release.zip.sha256
+          zip -9 -j dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip "$APK"
+          sha256sum dist/Saqia-App-Release.zip > dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip.sha256
           unzip -t dist/Saqia-App-Release.zip
           ls -lh "$APK" dist/Saqia-App-Release.zip dist/Saqia-App-Release.zip.sha256
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: Saqia-App-Release-ZIP
+          name: Saqia-App-Release-${{ inputs.android_flavor }}-ZIP
           path: |
             dist/Saqia-App-Release.zip
             dist/Saqia-App-Release.zip.sha256
