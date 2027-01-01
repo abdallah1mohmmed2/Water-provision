@@ -45,6 +45,7 @@ void main() {
       'third_type_hourly_rate': '6000',
       'diesel_liters_per_hour': '2',
       'partial_hour': 'true',
+      'allow_midnight_crossing': 'false',
       'min_wait_days': '0',
     }.entries) {
       await repo.setSetting(setting.key, setting.value);

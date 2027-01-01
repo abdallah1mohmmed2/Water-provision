@@ -512,6 +512,11 @@ void main() {
         'date': '2026-01-01',
       });
       await db.execute('DROP INDEX idx_diesel_request');
+      // These indexes are added by the current schema's onOpen repair. Remove
+      // them as part of reconstructing a genuine v33 database before dropping
+      // the columns they reference.
+      await db.execute('DROP INDEX IF EXISTS idx_diesel_station_worker_id_irrigation');
+      await db.execute('DROP INDEX IF EXISTS idx_diesel_station_partner_id_irrigation');
       for (final column in [
         'worker_id',
         'partner_id',
@@ -604,7 +609,7 @@ void main() {
     }
   });
 
-  test('creation stores personal rates and version 34 upgrade preserves records through current schema 51', () async {
+  test('creation stores personal rates and version 34 upgrade preserves records through current schema 52', () async {
     final b = await repo.createBeneficiary(name: 'معدل مستفيد', dieselLitersPerHour: 5, customSolarHourlyRate: 850, customDieselHourlyRate: 1250);
     final w = await repo.createWorker(name: 'معدل عامل', payType: 'fixed', dieselLitersPerHour: 4.65);
     final p = await repo.createPartner(name: 'معدل شريك', mode: 'shares', shares: 1, dieselLitersPerHour: 4.5);
@@ -623,7 +628,7 @@ void main() {
     await db.execute('PRAGMA user_version=34');
     await app.close();
     final upgraded = await app.db;
-    expect(await upgraded.getVersion(), 51);
+    expect(await upgraded.getVersion(), 52);
     for (final entry in {'beneficiaries': b, 'workers': w, 'partners': p}.entries) {
       final row = (await app.query(entry.key, where: 'id=?', whereArgs: [entry.value])).single;
       expect(row['diesel_liters_per_hour'], isNull);

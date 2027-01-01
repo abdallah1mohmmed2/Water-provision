@@ -131,6 +131,15 @@ class _EditIrrigationDialogState extends State<_EditIrrigationDialog> {
       to = DateFormat('yyyy-MM-dd HH:mm')
           .parseStrict('${irrigationDate.text.trim()} ${endTime.text.trim()}');
       if (!to.isAfter(from)) {
+        final crossingSettings = await widget.actions.db.query(
+          "SELECT value FROM settings WHERE key='allow_midnight_crossing' LIMIT 1",
+        );
+        final allowMidnightCrossing = crossingSettings.isEmpty ||
+            '${crossingSettings.first['value']}' == 'true';
+        if (!allowMidnightCrossing) {
+          setState(() => error = 'وقت النهاية يجب أن يكون بعد وقت البداية');
+          return;
+        }
         to = to.add(const Duration(days: 1));
       }
     } catch (_) {
