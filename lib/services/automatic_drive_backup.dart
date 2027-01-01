@@ -14,6 +14,7 @@ import 'personal_drive_backup_service.dart';
 import 'station_backup_identity.dart';
 import 'central_apps_script_backup_service.dart';
 import '../firebase/station_firebase_config.dart';
+import 'backup_account_scope.dart';
 
 const automaticDriveBackupTask = 'saqia.automatic_personal_drive_backup';
 const automaticDriveBackupUniqueName = 'saqia-personal-drive-backup-every-3h';
@@ -464,7 +465,10 @@ Future<bool> _runAutomaticDriveBackup({
         if (options == null) throw StateError('إعداد Firebase للمحطة غير متوفر');
         await Firebase.initializeApp(options: options);
       }
-      firebaseUid = firebaseUidOverride ?? FirebaseAuth.instance.currentUser?.uid;
+      firebaseUid = resolveFirebaseBackupUid(
+        currentUid: FirebaseAuth.instance.currentUser?.uid,
+        queuedUid: firebaseUidOverride,
+      );
       if (firebaseUid == null || firebaseUid.isEmpty) {
         throw StateError('لا يوجد حساب Firebase مسجل الدخول؛ سجّل الدخول ثم أعد المحاولة');
       }
