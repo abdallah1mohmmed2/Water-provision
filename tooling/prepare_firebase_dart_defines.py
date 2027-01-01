@@ -1,25 +1,32 @@
 #!/usr/bin/env python3
-"""Load the current station's public Firebase Android config into CI env."""
+"""Load one registered Android flavor's public Firebase config into CI env."""
 from __future__ import annotations
 
 import json
 import os
 from pathlib import Path
 
-CONFIG_PATH = Path("android/app/google-services.json")
-EXPECTED_PACKAGE = "com.saqia.saqia_station"
+PRIMARY_PACKAGE = "com.saqia.saqia_station"
+CLONE_PACKAGE = "com.saqia.saqia_station.clone"
 PILOT_BRANCH = "feature/firebase-station-foundation"
 PILOT_PROJECT_ID = "manzoma-ststion"
 
 
-def main() -> None:
-    if not CONFIG_PATH.is_file():
-        raise SystemExit(f"Missing Firebase config: {CONFIG_PATH}")
+def config_path_for_flavor(flavor: str) -> Path:
+    if flavor == "primary":
+        return Path("android/app/google-services.json")
+    if flavor == "clone":
+        return Path("android/app/src/clone/google-services.json")
+    raise SystemExit(f"Unsupported Android flavor: {flavor!r}; use primary or clone.")
 
-    try:
-        config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise SystemExit(f"Invalid Firebase config JSON: {error}") from error
+
+def extract_firebase_values(config: dict, flavor: str) -> dict[str, str]:
+    expected_package = {
+        "primary": PRIMARY_PACKAGE,
+        "clone": CLONE_PACKAGE,
+    }.get(flavor)
+    if expected_package is None:
+        raise SystemExit(f"Unsupported Android flavor: {flavor!r}; use primary or clone.")
 
     project = config.get("project_info") or {}
     project_id = str(project.get("project_id") or "").strip()
@@ -31,16 +38,21 @@ def main() -> None:
             (client.get("client_info") or {})
             .get("android_client_info", {})
             .get("package_name")
-            == EXPECTED_PACKAGE
+            == expected_package
         )
     ]
 
     if not project_id or not sender_id:
         raise SystemExit("Firebase project_id/project_number is missing.")
+    if project_id != PILOT_PROJECT_ID:
+        raise SystemExit(
+            f"Android flavor {flavor} must target {PILOT_PROJECT_ID}, not {project_id}."
+        )
     if len(matching) != 1:
         raise SystemExit(
-            f"Expected exactly one Android client for {EXPECTED_PACKAGE}; "
-            f"found {len(matching)}."
+            f"Expected exactly one Firebase Android client for {expected_package}; "
+            f"found {len(matching)}. Register this package in Firebase and use its "
+            "downloaded google-services.json."
         )
 
     client = matching[0]
@@ -54,22 +66,39 @@ def main() -> None:
     if not app_id or not api_key:
         raise SystemExit("Firebase mobilesdk_app_id/api_key is missing.")
 
-    current_branch = os.environ.get("GITHUB_HEAD_REF") or os.environ.get(
-        "GITHUB_REF_NAME", ""
-    )
-    if current_branch == PILOT_BRANCH and project_id != PILOT_PROJECT_ID:
-        raise SystemExit(
-            f"{PILOT_BRANCH} must target {PILOT_PROJECT_ID}, "
-            f"not {project_id}."
-        )
-
-    values = {
+    return {
         "SAQIA_FIREBASE_API_KEY": api_key,
         "SAQIA_FIREBASE_APP_ID": app_id,
         "SAQIA_FIREBASE_MESSAGING_SENDER_ID": sender_id,
         "SAQIA_FIREBASE_PROJECT_ID": project_id,
         "SAQIA_FIREBASE_STORAGE_BUCKET": storage_bucket,
     }
+
+
+def main() -> None:
+    flavor = os.environ.get("SAQIA_ANDROID_FLAVOR", "primary").strip()
+    config_path = config_path_for_flavor(flavor)
+    if not config_path.is_file():
+        raise SystemExit(
+            f"Missing Firebase config for Android flavor {flavor}: {config_path}. "
+            "Register the package in the existing Firebase project, download its "
+            "google-services.json, and save it at this path."
+        )
+
+    try:
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as error:
+        raise SystemExit(f"Invalid Firebase config JSON at {config_path}: {error}") from error
+
+    values = extract_firebase_values(config, flavor)
+    current_branch = os.environ.get("GITHUB_HEAD_REF") or os.environ.get(
+        "GITHUB_REF_NAME", ""
+    )
+    if current_branch == PILOT_BRANCH and values["SAQIA_FIREBASE_PROJECT_ID"] != PILOT_PROJECT_ID:
+        raise SystemExit(
+            f"{PILOT_BRANCH} must target {PILOT_PROJECT_ID}, "
+            f"not {values['SAQIA_FIREBASE_PROJECT_ID']}."
+        )
 
     github_env = os.environ.get("GITHUB_ENV")
     if github_env:
