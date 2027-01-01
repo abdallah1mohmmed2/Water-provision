@@ -37,12 +37,14 @@
 flutter pub get
 flutter analyze
 flutter test
-flutter build apk --debug
-flutter build apk --release
+flutter build apk --debug --flavor primary
+flutter build apk --release --flavor primary
 flutter build web
 ```
 
 لا تعتبر نتيجة البناء ناجحة إلا إذا نفذت الأوامر فعليًا ونجحت.
+
+لإنشاء النسخة الثانية بعد تسجيل تطبيق Firebase بالحزمة `com.saqia.saqia_station.clone` وإضافة `android/app/src/clone/google-services.json`، استخدم `SAQIA_ANDROID_FLAVOR=clone python3 tooling/prepare_firebase_dart_defines.py` ثم `flutter build apk --release --flavor clone`. راجع `docs/ANDROID_DUAL_INSTALLATION.md` للتفاصيل.
 
 ## قاعدة مهمة
 القيم المالية تحفظ كأعداد صحيحة بوحدة أصغر للعملة، ولا تستخدم Float للحساب المالي. العمليات المركبة تستخدم DB transactions، والقيود المحاسبية ترفض إذا لم يتساوَ المدين والدائن.
