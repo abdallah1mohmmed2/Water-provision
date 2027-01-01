@@ -9,6 +9,6 @@ workflows:
       - name: Analyze code
         script: flutter analyze
       - name: Build APK
-        script: flutter build apk --release
+        script: flutter build apk --release --flavor primary
     artifacts:
-      - build/app/outputs/flutter-apk/app-release.apk
+      - build/app/outputs/flutter-apk/app-primary-release.apk
