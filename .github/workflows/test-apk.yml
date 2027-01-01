@@ -64,12 +64,12 @@ jobs:
         run: python3 tooling/prepare_android_sqlite.py
 
       - name: Build release APK
-        run: flutter build apk --release
+        run: flutter build apk --release --flavor primary
 
       - name: Upload test APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: Water-provision-test-release-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          path: build/app/outputs/flutter-apk/app-primary-release.apk
           if-no-files-found: error
           retention-days: 14
