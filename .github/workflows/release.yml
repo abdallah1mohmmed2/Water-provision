@@ -151,21 +151,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          APK="build/app/outputs/flutter-apk/app-release.apk"
+          APK="build/app/outputs/flutter-apk/app-${{ inputs.android_flavor }}-release.apk"
           test -s "$APK"
           mkdir -p dist
           zip -9 -j dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip "$APK"
-          sha256sum dist/Saqia-App-Release.zip > dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip.sha256
-          unzip -t dist/Saqia-App-Release.zip
-          ls -lh "$APK" dist/Saqia-App-Release.zip dist/Saqia-App-Release.zip.sha256
+          sha256sum "dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip" > "dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip.sha256"
+          unzip -t "dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip"
+          ls -lh "$APK" "dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip" "dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip.sha256"
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
           name: Saqia-App-Release-${{ inputs.android_flavor }}-ZIP
           path: |
-            dist/Saqia-App-Release.zip
-            dist/Saqia-App-Release.zip.sha256
+            dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip
+            dist/Saqia-App-Release-${{ inputs.android_flavor }}.zip.sha256
           if-no-files-found: error
           compression-level: 0
           retention-days: 90
