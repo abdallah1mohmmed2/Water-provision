@@ -110,6 +110,7 @@ class PrepareFirebaseDefinesTest(unittest.TestCase):
         )
 
     def test_clone_rejects_primary_package_config(self):
+        self.write_config(self.clone_config_path, self.config)
         with mock.patch.dict(os.environ, {
             "SAQIA_ANDROID_FLAVOR": "clone",
         }, clear=True):
