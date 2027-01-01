@@ -5,6 +5,7 @@ on:
     branches:
       - feature/ai-development
       - feature/firebase-station-foundation
+      - feature/android-dual-installation
   workflow_dispatch:
 
 permissions:
