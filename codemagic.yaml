@@ -9,6 +9,8 @@ workflows:
       - name: Analyze code
         script: flutter analyze
       - name: Build APK
-        script: flutter build apk --release --flavor primary
+        script: |
+          FIREBASE_DEFINES="$(python3 tooling/prepare_firebase_dart_defines.py)"
+          flutter build apk --release --flavor primary $FIREBASE_DEFINES
     artifacts:
       - build/app/outputs/flutter-apk/app-primary-release.apk
