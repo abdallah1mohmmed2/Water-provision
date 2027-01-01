@@ -3251,11 +3251,17 @@ void main() {
     );
     expect(januaryPartner['shared_expenses'], 2000);
     expect(januaryPartnerB['shared_expenses'], 2000);
+    // This report can also include historical allocations for inactive partners
+    // from other integration scenarios sharing the same in-memory test database.
+    // Restrict this assertion to the two partners created by this scenario.
     expect(
-      januaryDistribution.fold<int>(
-        0,
-        (sum, row) => sum + ((row['shared_expenses'] as num?)?.round() ?? 0),
-      ),
+      januaryDistribution
+          .where((row) => row['id'] == p1 || row['id'] == p2)
+          .fold<int>(
+            0,
+            (sum, row) =>
+                sum + ((row['shared_expenses'] as num?)?.round() ?? 0),
+          ),
       4000,
     );
     final januaryPdf = await ReportService(repo).pdf(

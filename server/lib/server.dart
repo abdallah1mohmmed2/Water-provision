@@ -458,7 +458,21 @@ class SaqiaServer {
         db.execute('ALTER TABLE expenses ADD COLUMN ${entry.key} ${entry.value}');
       }
     }
-    db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_expense_daily_accrual_unique ON expenses(station_id,category_id,accrual_date) WHERE category_id IS NOT NULL AND accrual_date IS NOT NULL AND status='posted'");
+    // Lightweight/legacy server databases may not have the full expense
+    // ownership and posting columns. The partial index is valid only when all
+    // referenced columns exist; skip it rather than breaking server startup.
+    final indexColumns = db.select('PRAGMA table_info(expenses)')
+        .map((row) => row['name'].toString())
+        .toSet();
+    const requiredIndexColumns = {
+      'station_id',
+      'category_id',
+      'accrual_date',
+      'status',
+    };
+    if (requiredIndexColumns.every(indexColumns.contains)) {
+      db.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_expense_daily_accrual_unique ON expenses(station_id,category_id,accrual_date) WHERE category_id IS NOT NULL AND accrual_date IS NOT NULL AND status='posted'");
+    }
   }
 
   void _ensureSyncTables() {
