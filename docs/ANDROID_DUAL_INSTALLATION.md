@@ -27,15 +27,13 @@
 تجهيز إعداد Firebase للنسخة الأصلية:
 
 ```bash
-python3 tooling/prepare_firebase_dart_defines.py
-flutter build apk --release --flavor primary
+flutter build apk --release --flavor primary $(python3 tooling/prepare_firebase_dart_defines.py)
 ```
 
 تجهيز إعداد Firebase للنسخة الثانية بعد إضافة ملفها من Firebase Console:
 
 ```bash
-SAQIA_ANDROID_FLAVOR=clone python3 tooling/prepare_firebase_dart_defines.py
-flutter build apk --release --flavor clone
+flutter build apk --release --flavor clone $(SAQIA_ANDROID_FLAVOR=clone python3 tooling/prepare_firebase_dart_defines.py)
 ```
 
 يمكن استخدام `--debug` بدلًا من `--release` للتجربة. ينتج Flutter ملفين باسمَي `app-primary-release.apk` و`app-clone-release.apk` في مجلد `build/app/outputs/flutter-apk/`.
