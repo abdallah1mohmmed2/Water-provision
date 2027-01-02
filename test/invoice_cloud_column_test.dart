@@ -65,14 +65,28 @@ void main() {
   });
 
   // The report page contains repeating visual animations, so pumpAndSettle
-  // can never complete even after its asynchronous data load has finished.
-  // Wait for the report's DataTable instead of waiting for every animation.
+  // cannot be used here. Wait for either the table or the page's explicit error
+  // state; surface the original load error instead of masking it as a timeout.
   Future<void> pumpUntilInvoiceTable(WidgetTester tester) async {
     for (var i = 0; i < 100; i++) {
       await tester.pump(const Duration(milliseconds: 50));
       if (find.byType(DataTable).evaluate().isNotEmpty) return;
+      final error = find.byType(ErrorBox);
+      if (error.evaluate().isNotEmpty) {
+        fail(
+          'InvoicesReportPage failed to load: '
+          '${tester.widget<ErrorBox>(error).text}',
+        );
+      }
     }
-    fail('InvoicesReportPage did not finish loading its DataTable');
+    final error = find.byType(ErrorBox);
+    if (error.evaluate().isNotEmpty) {
+      fail(
+        'InvoicesReportPage failed to load: '
+        '${tester.widget<ErrorBox>(error).text}',
+      );
+    }
+    fail('InvoicesReportPage remained in its loading state for 5 seconds');
   }
 
   testWidgets('invoice cloud column preserves adjacent cells and sort mapping', (tester) async {
