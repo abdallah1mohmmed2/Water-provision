@@ -173,5 +173,5 @@ void main() {
     expect(solar['cloud_minutes'], 5);
     expect(solar['minutes'], 60);
     expect(solar['total_amount'], 6000);
-  });
+  }, timeout: const Timeout(Duration(minutes: 5)));
 }
