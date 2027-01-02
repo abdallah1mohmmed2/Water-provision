@@ -249,7 +249,13 @@ void main() {
           '07:00',
         );
         await tester.tap(find.text('حفظ تعديل السقاية'));
-        await tester.pump();
+        await drain(
+          tester,
+          () => find
+              .text('وقت النهاية يجب أن يكون بعد وقت البداية')
+              .evaluate()
+              .isNotEmpty,
+        );
         expect(
           find.text('وقت النهاية يجب أن يكون بعد وقت البداية'),
           findsOneWidget,
