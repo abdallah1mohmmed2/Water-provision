@@ -64,6 +64,17 @@ void main() {
     await databaseDir.delete(recursive: true);
   });
 
+  // The report page contains repeating visual animations, so pumpAndSettle
+  // can never complete even after its asynchronous data load has finished.
+  // Wait for the report's DataTable instead of waiting for every animation.
+  Future<void> pumpUntilInvoiceTable(WidgetTester tester) async {
+    for (var i = 0; i < 100; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.byType(DataTable).evaluate().isNotEmpty) return;
+    }
+    fail('InvoicesReportPage did not finish loading its DataTable');
+  }
+
   testWidgets('invoice cloud column preserves adjacent cells and sort mapping', (tester) async {
     tester.view.physicalSize = const Size(2200, 2400);
     tester.view.devicePixelRatio = 1;
@@ -73,7 +84,7 @@ void main() {
       invoice('شمسي', 'solar', 5), invoice('ديزل', 'diesel', 0),
     ]);
     await tester.pumpWidget(MaterialApp(home: InvoicesReportPage(repo, autoSelectPeriod: false)));
-    await tester.pumpAndSettle();
+    await pumpUntilInvoiceTable(tester);
     DataTable table() => tester.widget<DataTable>(find.byType(DataTable));
     expect(table().columns.length, 10);
     expect((table().columns[5].label as Text).data, 'الغيم (دقيقة)');
@@ -107,7 +118,7 @@ void main() {
       final showCloud = type != 'diesel';
       final repo = InvoiceRepository([invoice('شخص', type, showCloud ? 5 : 0)], systemType: type);
       await tester.pumpWidget(MaterialApp(home: InvoicesReportPage(repo, autoSelectPeriod: false)));
-      await tester.pumpAndSettle();
+      await pumpUntilInvoiceTable(tester);
       DataTable table() => tester.widget<DataTable>(find.byType(DataTable));
       final hybrid = type == 'equivalent_hybrid';
       final sourceOffset = hybrid ? 1 : 0;
@@ -143,7 +154,7 @@ void main() {
       standaloneReceipts: 2500,
     );
     await tester.pumpWidget(MaterialApp(home: InvoicesReportPage(repo, autoSelectPeriod: false)));
-    await tester.pumpAndSettle();
+    await pumpUntilInvoiceTable(tester);
     expect(find.text('3,500 ريال'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
