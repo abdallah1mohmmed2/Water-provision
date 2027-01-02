@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:saqia_station/services/manual_message_service.dart';
 import 'package:saqia_station/services/beneficiary_irrigation_message_service.dart';
+import 'package:saqia_station/services/message_template_service.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -50,6 +51,16 @@ void main() {
     }.entries) {
       await repo.setSetting(setting.key, setting.value);
     }
+    // The test asserts the complete irrigation SMS, so seed the same explicit
+    // default template a real station receives. An intentionally customized
+    // short template must remain respected by the message renderer.
+    await repo.setSetting(
+      MessageTemplateService.irrigationKey,
+      MessageTemplateService.defaultFor(
+        MessageTemplateService.irrigationKey,
+        systemType: 'diesel',
+      ),
+    );
   });
   tearDownAll(() async {
     await db.close();
