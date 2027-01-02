@@ -69,7 +69,13 @@ void main() {
   // state; surface the original load error instead of masking it as a timeout.
   Future<void> pumpUntilInvoiceTable(WidgetTester tester) async {
     for (var i = 0; i < 100; i++) {
-      await tester.pump(const Duration(milliseconds: 50));
+      // The report performs real SQLite FFI reads after its fake-repository
+      // calls. Widget-test fake time alone does not advance those I/O tasks;
+      // briefly yield to the real event loop, then render their completion.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
       if (find.byType(DataTable).evaluate().isNotEmpty) return;
       final error = find.byType(ErrorBox);
       if (error.evaluate().isNotEmpty) {
