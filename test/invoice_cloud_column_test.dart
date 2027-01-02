@@ -53,6 +53,10 @@ void main() {
       'invoice-cloud-column-',
     );
     await databaseFactory.setDatabasesPath(databaseDir.path);
+    // The invoice page also reads the station id and downtime table while its
+    // report data is supplied by the fake repository. Open the isolated test
+    // database here so those asynchronous reads complete before widget settling.
+    await AppDatabase.instance.db;
   });
 
   tearDownAll(() async {
