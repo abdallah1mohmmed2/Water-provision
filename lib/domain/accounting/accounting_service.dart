@@ -4177,7 +4177,12 @@ class AccountingService {
       "SELECT COUNT(jl.id) entry_count,COALESCE(SUM(jl.debit-jl.credit),0) balance "
       "FROM journal_lines jl JOIN journal_entries je ON je.id=jl.journal_entry_id "
       "JOIN accounts a ON a.id=jl.account_id "
-      "WHERE je.status='posted' AND je.date<? AND a.code='1200' AND jl.beneficiary_id=?",
+      "WHERE je.status='posted' AND "
+      "(CASE "
+      "WHEN je.reference_type='irrigation' THEN COALESCE((SELECT i.start_datetime FROM irrigations i WHERE i.id=je.reference_id),je.date) "
+      "WHEN je.reference_type='payment' THEN COALESCE((SELECT p.date FROM payments p WHERE p.id=je.reference_id),je.date) "
+      "ELSE je.date END)<? "
+      "AND a.code='1200' AND jl.beneficiary_id=?",
       args: [before.toIso8601String(), id],
     );
     if (((ledger.first['entry_count'] as num?)?.toInt() ?? 0) > 0) {
