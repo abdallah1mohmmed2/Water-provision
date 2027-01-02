@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+import 'package:saqia_station/data/local/database.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:saqia_station/data/repositories/repositories.dart';
 import 'package:saqia_station/features/app.dart';
@@ -40,6 +44,21 @@ Map<String, Object?> invoice(String name, String type, int cloud) => {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory databaseDir;
+
+  setUpAll(() async {
+    sqfliteFfiInit();
+    databaseFactory = databaseFactoryFfi;
+    databaseDir = await Directory.systemTemp.createTemp(
+      'invoice-cloud-column-',
+    );
+    await databaseFactory.setDatabasesPath(databaseDir.path);
+  });
+
+  tearDownAll(() async {
+    await AppDatabase.instance.close();
+    await databaseDir.delete(recursive: true);
+  });
 
   testWidgets('invoice cloud column preserves adjacent cells and sort mapping', (tester) async {
     tester.view.physicalSize = const Size(2200, 2400);
